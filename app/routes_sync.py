@@ -57,7 +57,7 @@ from .portal_control import (
     _sync_queue_depth,
 )
 from .reqctx import _client_ip
-from .scope_sync import _scope_sync_state, _scope_sync_trigger
+from .scope_sync import _scope_sync_state, _scope_sync_trigger, scope_sync_due
 from .security import require_login
 from .state import _admit_ip, _charge_ip, _ip_retry_text, _portal_cooldown_remaining, progress, rate_limiter
 
@@ -694,7 +694,8 @@ def api_scope_status():
         ops = ops_for(enabled_features())
     except Exception:
         ops = []
-    return {"ok": True, "state": _scope_sync_state(netid), "ops": len(ops)}
+    return {"ok": True, "state": _scope_sync_state(netid), "ops": len(ops),
+            "sync_due": scope_sync_due(netid)}
 
 # ── Login preflight: browser fires this when the user focuses the
 #    password field — warms the portal session + solves the captcha
