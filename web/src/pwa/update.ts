@@ -251,15 +251,16 @@ export function reloadOnNextBoot(
     if (done || !sw.controller) return;
     if (win.navigator?.onLine === false) return;
     if (idle()) return;
-    done = true;
-    bumpSwaps();                  // spent BEFORE the reload, not after it
     void sw.getRegistration?.call(sw).then((reg) => {
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        win.location.reload();     // queued behind the worker: the new one serves it
-        return;
-      }
-      void reg?.update?.().then(() => win.location.reload(), () => {});
+      // NOTHING WAITING = NOTHING TO INSTALL. Reloading here anyway is a reload
+      // on every boot that never changes the bundle — the "reload absolutely
+      // every page load" bug, and the reason a boot-time swap is allowed only
+      // when a worker is genuinely standing by.
+      if (!reg?.waiting) return;
+      done = true;
+      bumpSwaps();                // spent BEFORE the reload, not after it
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      win.location.reload();       // queued behind the worker: the new one serves it
     }, () => { done = false; });
   };
 
