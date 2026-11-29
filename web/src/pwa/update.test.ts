@@ -335,6 +335,25 @@ describe('reloadOnNextBoot', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('no waiting worker => no reload (the boot must be able to CHANGE nothing)', async () => {
+    const { sw, reg } = fakeSW();
+    reg.waiting = null;                          // nothing is standing by
+    sw.controller = { scriptURL: '/static/sw.js' };
+    const reload = vi.fn();
+    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
+    const syncLine = document.createElement('span');
+    syncLine.className = 'sync-line';
+    document.body.appendChild(syncLine);
+
+    reloadOnNextBoot({ win });
+    await flush();
+
+    // Reloading anyway reloaded EVERY boot and never changed the bundle — the
+    // bug that wiped a live dashboard out from under a browser test.
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(STALE_KEY)).toBeNull();   // no swap spent
+  });
+
   it('a first install is a normal load: nothing is reloaded', async () => {
     const { sw } = fakeSW();                    // controller === null
     const reload = vi.fn();
