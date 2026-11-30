@@ -1,9 +1,9 @@
 {
   "api": {
     "/": {
-      "bytes": 58244,
+      "bytes": 58246,
       "content_type": "text/html; charset=utf-8",
-      "gzip_bytes": 13818,
+      "gzip_bytes": 13825,
       "status": 200
     },
     "/api/data/state": {
@@ -55,9 +55,9 @@
       "status": 200
     },
     "/login": {
-      "bytes": 17975,
+      "bytes": 17980,
       "content_type": "text/html; charset=utf-8",
-      "gzip_bytes": 5122,
+      "gzip_bytes": 5131,
       "status": 200
     },
     "/logout": {
@@ -252,16 +252,22 @@
       "gzip_bytes": 1794,
       "status": 200
     },
-    "/static/logo-rect.png": {
-      "bytes": 9438,
-      "content_type": "image/png",
-      "gzip_bytes": 2890,
-      "status": 200
-    },
     "/static/manifest.json": {
       "bytes": 2923,
       "content_type": "application/json",
       "gzip_bytes": 613,
+      "status": 200
+    },
+    "/static/onesrm-wordmark-chamfer.svg": {
+      "bytes": 920,
+      "content_type": "image/svg+xml; charset=utf-8",
+      "gzip_bytes": 427,
+      "status": 200
+    },
+    "/static/onesrm-wordmark.svg": {
+      "bytes": 880,
+      "content_type": "image/svg+xml; charset=utf-8",
+      "gzip_bytes": 410,
       "status": 200
     },
     "/static/perf.js": {
@@ -279,15 +285,15 @@
     "/static/sw.js": {
       "bytes": 30933,
       "content_type": "text/javascript; charset=utf-8",
-      "gzip_bytes": 9897,
+      "gzip_bytes": 9896,
       "status": 200
     }
   },
   "pages": {
     "/": {
       "dom_nodes": 374,
-      "html_bytes": 58244,
-      "html_gzip_bytes": 13818,
+      "html_bytes": 58246,
+      "html_gzip_bytes": 13825,
       "js_bytes": 46495,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
@@ -295,13 +301,13 @@
         "/static/push.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 15583,
+      "js_gzip_bytes": 15582,
       "script_tags": 5
     },
     "/login": {
       "dom_nodes": null,
-      "html_bytes": 17975,
-      "html_gzip_bytes": 5122,
+      "html_bytes": 17980,
+      "html_gzip_bytes": 5131,
       "js_bytes": 37298,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
@@ -309,11 +315,11 @@
         "/static/perf.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 12613,
+      "js_gzip_bytes": 12612,
       "script_tags": 3
     }
   },
-  "revision": "41b6ad5",
+  "revision": "0d4939e",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -362,13 +368,13 @@
     }
   },
   "totals": {
-    "api_bytes": 610052,
-    "api_gzip_bytes": 195354,
+    "api_bytes": 602421,
+    "api_gzip_bytes": 193316,
     "dom_nodes_all_panels": 2133,
     "dom_nodes_page": 374,
-    "html_bytes": 76219,
-    "html_gzip_bytes": 18940,
+    "html_bytes": 76226,
+    "html_gzip_bytes": 18956,
     "js_bytes": 51372,
-    "js_gzip_bytes": 17377
+    "js_gzip_bytes": 17376
   }
 }

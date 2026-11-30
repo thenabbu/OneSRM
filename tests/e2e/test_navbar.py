@@ -1,8 +1,8 @@
 """Navbar DUT (34 checks): desktop bar sheds the netid echo, the selected tab
 has a perceivable tint (daisyUI .btn-active is a no-op on this dark surface),
 the sync caption is a relative age to the right of the refresh button and
-disappears when fresh, the mobile bar shows no version badge, the wordmark
-carries a 4px minor radius, and the page gutter holds 8px mobile / 15px desktop
+disappears when fresh, the mobile bar shows no version badge, the wordmark is
+the chamfered SVG with no CSS radius, and the page gutter holds 8px mobile / 15px desktop
 with the column flush to the navbar content edge. Server under test: AGENTS.md."""
 import json, math, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -105,6 +105,7 @@ with sync_playwright() as p:
         onBg: getComputedStyle(on).backgroundColor,
         offBg: getComputedStyle(off).backgroundColor,
         onTab: on.dataset.tab,
+        logoSrc: logo.getAttribute('src'),
         logoRadius: getComputedStyle(logo).borderRadius,
         syncText: sync.textContent, syncDisplay: getComputedStyle(sync).display,
         syncTitle: sync.title,
@@ -124,7 +125,9 @@ with sync_playwright() as p:
     nav_bg = rgb(page.evaluate("() => getComputedStyle(document.querySelector('.navbar.hidden')).backgroundColor"))
     # NOTE: translucent fills must composite over the surface they sit on (nav_bg),
     check('desktop: navbar has no (netid) echo', f'({NETID})' not in d['start'], d['start'].replace('\n', ' '))
-    check('desktop: wordmark radius = 4px (minor, not the 8px box token)', d['logoRadius'] == '4px', d['logoRadius'])
+    check('desktop: chamfered wordmark SVG, no CSS rounding',
+          d['logoSrc'].startswith('/static/onesrm-wordmark-chamfer.svg') and d['logoRadius'] == '0px',
+          f"{d['logoSrc']} radius={d['logoRadius']}")
     r_on, r_off = contrast(rgb(d['onBg'], nav_bg), nav_bg), contrast(rgb(d['offBg'], nav_bg), nav_bg)
     check('desktop: selected tab tint vs navbar >= 1.15:1', r_on >= 1.15, f"{d['onTab']} = {d['onBg']} -> {r_on:.3f}:1")
     check('desktop: unselected tab stays flush with navbar', d['offBg'] in ('rgba(0, 0, 0, 0)', 'transparent'), f"{d['offBg']} -> {r_off:.3f}:1")
@@ -271,6 +274,7 @@ with sync_playwright() as p:
       return {
         versionBadges: document.querySelectorAll('.version-badge').length,
         navText: nav.innerText,
+        logoSrc: nav.querySelector('img').getAttribute('src'),
         logoRadius: getComputedStyle(nav.querySelector('img')).borderRadius,
         syncDisplay: getComputedStyle(sync).display,
         endOrder: [...nav.querySelector('.navbar-end').children].map(c => c.tagName),
@@ -323,7 +327,9 @@ with sync_playwright() as p:
     check('mobile: no version badge in the navbar',
           m['versionBadges'] == 0 and f'v{VERSION}' not in m['navText'] and VERSION not in m['navText'],
           f"badges={m['versionBadges']} text={m['navText']!r}")
-    check('mobile: wordmark radius = 4px (minor, not the 8px box token)', m['logoRadius'] == '4px', m['logoRadius'])
+    check('mobile: chamfered wordmark SVG, no CSS rounding',
+          m['logoSrc'].startswith('/static/onesrm-wordmark-chamfer.svg') and m['logoRadius'] == '0px',
+          f"{m['logoSrc']} radius={m['logoRadius']}")
     check('mobile: caption sits after refresh in navbar-start (sync reads left), hidden when fresh, no logout anchor',
           m['startOrder'] == ['BUTTON', 'SPAN'] and m['syncDisplay'] == 'none' and 'Logout' not in m['navText'],
           f"{m['startOrder']} display={m['syncDisplay']}")
