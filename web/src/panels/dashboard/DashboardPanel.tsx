@@ -73,39 +73,75 @@ function Profile({ p }: { p: P['profile'] }) {
 
 /** today.html:3 — `{% if ticker %}`. */
 function Today({ ticker, week }: { ticker: NonNullable<P['ticker']>; week: P['week'] }) {
+  const exam = ticker.state === 'exam' ? (ticker.exam ?? []) : [];
   return (
     <div class="wbox rounded-box p-4">
-      <div class="wlabel">Today</div>
+      <div class="wlabel">
+        Today
+        {exam.length ? <span class={badge('neutral', { softness: 'soft' })}>Exam</span> : null}
+      </div>
       {week.today_absent ? (
         <div class="flex items-center gap-2 mb-2">
           <span class={badge('error')}>Absent</span>
           <span class="text-xs text-base-content/70">marked today</span>
         </div>
       ) : null}
-      {ticker.state !== 'done' && ticker.prev ? (
-        <div class="flex items-center gap-3 h-7 opacity-50">
-          <span class="w-10 shrink-0 font-mono text-xs tabular-nums">{ticker.prev.start}</span>
-          <span class="text-xs min-w-0 truncate" title={ticker.prev.code}>{ticker.prev.code}</span>
-        </div>
-      ) : null}
-      {ticker.now ? (
-        <div class="flex flex-col gap-0.5 px-2 py-2">
-          <div class="flex items-baseline gap-2.5 min-w-0">
-            <span class="font-mono text-[22px] font-bold tabular-nums leading-none shrink-0">{ticker.now.start}</span>
-            <span class="text-sm font-bold min-w-0 truncate" title={ticker.now.code}>{ticker.now.code}</span>
-            <span class="font-mono text-xs text-base-content/50 shrink-0">&ndash;{ticker.now.end}</span>
-          </div>
-          {ticker.now.name ? <div class="text-xs text-base-content/60">{ticker.now.name}</div> : null}
-        </div>
+      {exam.length ? (
+        // exam day: the paper's own metadata replaces the class ticker, the
+        // same branch today.html paints (never both).
+        exam.map((e, i) => {
+          const [start, end] = (e.slot ?? '').split('-');
+          return (
+            <div class={`flex flex-col gap-0.5 px-2 py-2${i ? ' mt-1 border-t border-base-300' : ''}`}>
+              <div class="flex items-baseline gap-2.5 min-w-0">
+                <span class="font-mono text-[22px] font-bold tabular-nums leading-none shrink-0">
+                  {start || e.session_disp}
+                </span>
+                {end ? <span class="font-mono text-xs text-base-content/50 shrink-0">&ndash;{end}</span> : null}
+                {e.session_disp ? (
+                  <span class="text-[11px] uppercase tracking-wider text-base-content/50 shrink-0">{e.session_disp}</span>
+                ) : null}
+              </div>
+              {/* the paper's NAME is the landmark, so it wraps instead of truncating */}
+              <div class="text-sm font-semibold leading-snug text-balance" title={e.name_disp}>
+                {e.name_disp}
+              </div>
+              <div class="text-xs text-base-content/60">
+                {e.code}
+                {e.hall ? <> &middot; Hall {e.hall}</> : null}
+                {e.seat ? <> &middot; Seat {e.seat}</> : null}
+              </div>
+            </div>
+          );
+        })
       ) : (
-        <div class="text-sm text-base-content/50">All done for today</div>
+        <>
+          {ticker.state !== 'done' && ticker.prev ? (
+            <div class="flex items-center gap-3 h-7 opacity-50">
+              <span class="w-10 shrink-0 font-mono text-xs tabular-nums">{ticker.prev.start}</span>
+              <span class="text-xs min-w-0 truncate" title={ticker.prev.code}>{ticker.prev.code}</span>
+            </div>
+          ) : null}
+          {ticker.now ? (
+            <div class="flex flex-col gap-0.5 px-2 py-2">
+              <div class="flex items-baseline gap-2.5 min-w-0">
+                <span class="font-mono text-[22px] font-bold tabular-nums leading-none shrink-0">{ticker.now.start}</span>
+                <span class="text-sm font-bold min-w-0 truncate" title={ticker.now.code}>{ticker.now.code}</span>
+                <span class="font-mono text-xs text-base-content/50 shrink-0">&ndash;{ticker.now.end}</span>
+              </div>
+              {ticker.now.name ? <div class="text-xs text-base-content/60">{ticker.now.name}</div> : null}
+            </div>
+          ) : (
+            <div class="text-sm text-base-content/50">All done for today</div>
+          )}
+          {ticker.next ? (
+            <div class="flex items-center gap-3 h-7 opacity-50">
+              <span class="w-10 shrink-0 font-mono text-xs tabular-nums">{ticker.next.start}</span>
+              <span class="text-xs min-w-0 truncate" title={ticker.next.code}>{ticker.next.code}</span>
+            </div>
+          ) : null}
+        </>
       )}
-      {ticker.next ? (
-        <div class="flex items-center gap-3 h-7 opacity-50">
-          <span class="w-10 shrink-0 font-mono text-xs tabular-nums">{ticker.next.start}</span>
-          <span class="text-xs min-w-0 truncate" title={ticker.next.code}>{ticker.next.code}</span>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -48,7 +48,7 @@ from ..static_data import SLOTS, TIMETABLE_TIME_OFFSETS
 from . import timetable_island
 from .attendance import _join_attendance, _title_case
 from .campus import tools_campus_rows
-from .ticker import _now_next_from_slots
+from .ticker import _exam_today, _now_next_from_slots
 
 log = __import__("logging").getLogger("opensrm")
 
@@ -316,13 +316,16 @@ def _tt_empty(title, sub):
             "</div></div>").format(t=title, s=sub)
 
 
-def timetable_html(group_key, attendance=None):
+def timetable_html(group_key, attendance=None, exams=None):
     """Render the Timetable tab.
 
     Layout follows the approved reference design: one solid hero card, a
     rounded pill day selector, then one solid card per class row — a 3-column
     grid of [mono time pair | code over name | room chip + attendance tag].
     Breaks are dashed rules BETWEEN rendered classes, never a card.
+
+    `exams` is the exams card view model (_exams_view output): a paper dated
+    today replaces the class hero with its own metadata.
 
     Every slot value is user-writable through /api/timetable, so all of it is
     escaped at the single choke point below (audit 2026-09-27)."""
@@ -375,8 +378,21 @@ def timetable_html(group_key, attendance=None):
             today_slots.append(dict(s, code=m["code"], name=m["name"],
                                     location=m["location"],
                                     **({"_att": m["_att"]} if "_att" in m else {})))
+    exam_rows = _exam_today(exams)
     hero_status = _now_next_from_slots(today, today_slots)
-    if hero_status is None or hero_status["kind"] == "done":
+    if exam_rows:
+        # An exam day is not a class day: the paper's own metadata (code,
+        # session, clock slot, hall, seat) replaces "next class in 2h".
+        lines = []
+        for e in exam_rows:
+            parts = [str(e.get(k) or "") for k in ("code", "session_disp", "slot")]
+            parts += [kind + " " + str(e[key]) for key, kind in
+                      (("hall", "Hall"), ("seat", "Seat")) if e.get(key)]
+            lines.append(" &middot; ".join(_hesc(p) for p in parts if p))
+        title = (_title_case(exam_rows[0].get("name") or exam_rows[0].get("code") or "")
+                 if len(exam_rows) == 1 else "Exams today")
+        hero = _tt_hero(_hesc(title), "<br>".join(lines), disc="clock")
+    elif hero_status is None or hero_status["kind"] == "done":
         hero = _tt_hero("Done for today", "No more classes")
     elif hero_status["kind"] == "break":
         hero = _tt_hero("On %s" % hero_status["label"],
