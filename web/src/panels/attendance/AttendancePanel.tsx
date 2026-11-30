@@ -35,7 +35,7 @@ function Row({ c }: { c: AttendanceCourse }) {
   return (
     <div class={`mrow ${c.nudge}`.trim()}>
       <div class="mtop">
-        <span class="mname">{c.description}</span>
+        <span class="mname" title={c.description}>{c.description}</span>
         <span class="mpct">{c.pct_disp}%</span>
       </div>
       {nums}
