@@ -325,11 +325,13 @@ def _head_of(text):
     return _cap(re.sub(r"\s+", " ", head))
 
 
-def _fees_view(scope_json, features, today=None):
+def _fees_view(scope_json, features, today=None, portal_fees=None):
     """Fees tab view model, or None when the 'fees' feature is off or no fee /
     finance rows are stored (=> no navbar item, no panel — same self-hide
     rule as empty cards). `today` is the days-left clock, injectable so tests
-    and screenshots pin it."""
+    and screenshots pin it. `portal_fees` is the portal's own fee page
+    (formId 72) in the getStudentExamFeesDetails shape; it takes over as the
+    dues authority when the SCOPE op is absent."""
     if "fees" not in features:
         return None
     scope_json = scope_json if isinstance(scope_json, dict) else {}
@@ -342,6 +344,11 @@ def _fees_view(scope_json, features, today=None):
     fin_rows = data_of("getFinanceDetails")
     fin_rows = fin_rows if isinstance(fin_rows, list) else []
     exam_total, dues = _exam_dues(data_of("getStudentExamFeesDetails"), today)
+    # The SCOPE backend stopped publishing getStudentExamFeesDetails on
+    # 2026-11-30. StudentFeePayment.jsp carries the same money fields, so the
+    # portal page is the authority whenever the SCOPE op has nothing for us.
+    if not dues and isinstance(portal_fees, list) and portal_fees:
+        exam_total, dues = _exam_dues(portal_fees, today)
     if not fee_rows and not fin_rows and not dues:
         return None
 
