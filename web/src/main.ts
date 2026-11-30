@@ -313,11 +313,16 @@ export async function hydrateAll(root: ParentNode, now: number): Promise<void> {
  * chunks start rejecting. One island failing leaves the others working and its
  * own paint untouched — the old markup swap had no such middle ground.
  */
-export async function refreshIslands(root: ParentNode, now: number): Promise<void> {
+export async function refreshIslands(
+  root: ParentNode,
+  now: number,
+  only?: readonly string[],
+): Promise<void> {
   const netid = currentNetid();
   for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-island]'))) {
     const at = mountedAt.get(el);
     if (!at) continue;                       // never painted: the server's markup stands
+    if (only && !only.includes(at.name)) continue;   // a whitelisted partial repaint
     const props = await refreshProps(at.name, {
       netid: netid ?? '',
       groupKey: sessionGroupKey(),
@@ -435,6 +440,78 @@ void (async () => {
 // cost this task exists to delete.
 (window as unknown as { __osrmRefreshData?: () => Promise<void> }).__osrmRefreshData =
   () => refreshIslands(document, Date.now() / 1000);
+
+// W5.5-scope: the NAV can reveal a route, and a repaint cannot.
+//
+// data-island covers panels that already exist in the DOM. The nav entries for
+// Fees, Academics, Campus and Tools are gated server-side on the SCOPE view
+// models, so on a first sign-in — where the login response is painted while the
+// SCOPE sync is still running — they are simply absent from the markup, and no
+// amount of island repainting brings them back. That was the reported bug: only
+// SP data, until a manual reload.
+//
+// base.html now ships a gated entry as `data-gated="<route>" hidden` with NO
+// href: it is in the DOM (ready) but not a linkable 404, and — critically — the
+// served HTML never contains href="<route>" for a panel that has no data
+// (test_route_panels asserts that).
+//
+// This turns one on. It fetches /api/nav, which is DATA (tab ids), never page
+// markup: W5.1b's rule is that a sync fetches NO markup, so re-reading the page
+// and reconciling its chrome — the first version of this fix — is not allowed
+// and test_nav_routes F1 catches it.
+export const NAV_URL = '/api/nav';
+/**
+ * The ONLY tabs a placeholder may become a link to. A closed vocabulary, so the
+ * href is built here from a constant and never read out of the DOM — DOM text
+ * promoted to a URL is an XSS delivery route (CodeQL js/xss-through-dom) and no
+ * `startsWith` check satisfies it. It is also simply correct: these four are
+ * the whole gated set.
+ */
+export const GATED_TABS = ['campus', 'academics', 'fees', 'tools'] as const;
+const SCOPE_LANDED_ATTR = 'data-scope-sync';
+
+export async function adoptNavigation(
+  doc: Document = document,
+  doFetch: typeof fetch = fetch,
+): Promise<boolean> {
+  let tabs: string[];
+  try {
+    const res = await doFetch(NAV_URL, {
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    });
+    if (!res.ok) return false;               // 401 (logged out) is a normal answer
+    const body = (await res.json()) as { ok?: boolean; tabs?: unknown };
+    if (!body?.ok || !Array.isArray(body.tabs)) return false;
+    tabs = body.tabs.filter((t): t is string => typeof t === 'string');
+  } catch {
+    return false;                            // offline, or a 5xx: keep what is painted
+  }
+  if (!tabs.length) return false;
+
+  let changed = false;
+  for (const tab of tabs) {
+    // Only a known gated tab, and the href is DERIVED from that constant — no
+    // attribute value is ever promoted to a URL.
+    if (!(GATED_TABS as readonly string[]).includes(tab)) continue;
+    // Both bars carry the same data-gated attribute, so one pass arms them all.
+    for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>(`a[data-gated][data-tab="${tab}"]`))) {
+      a.setAttribute('href', `/${tab}`);
+      a.removeAttribute('data-gated');
+      a.removeAttribute('hidden');
+      changed = true;
+    }
+  }
+  if (changed) {
+    doc.body.setAttribute(SCOPE_LANDED_ATTR, 'complete');
+    doc.dispatchEvent(new CustomEvent('osrm:nav-armed'));
+  }
+  return changed;
+}
+
+// The poll's repaint entry: panels first (what the user is looking at), then
+// the nav (what they can reach). The island whitelist keeps the two apart —
+// the nav pass would otherwise repaint every panel a second time.
 
 // W5.2a: the refresh primitive and the error toast live in web/src/data now
 // (refresh.ts, errorToast.ts) instead of dash.js, which three files used to
@@ -607,7 +684,12 @@ bindDetailsDismiss();
 actions.__osrmScopePoll = startScopePoll;
 // The only poll in the app: 1.5 s first, 4 s then 8 s, 150 tries max, one
 // repaint on 'complete'. No-ops unless <body data-scope-sync> is stale/running.
-startScopePoll();
+// Its repaint is panels + nav together: panels show the data, the nav shows the
+// routes that data unlocked (see adoptNavigation).
+startScopePoll(document, fetch, async () => {
+  await refreshIslands(document, Date.now() / 1000);
+  await adoptNavigation();
+});
 
 // W5.4d: background — the three dash.js rows that run with no click: the avatar
 // IO deferral, the feedback dialog's open/submit pair, and the load-time stale

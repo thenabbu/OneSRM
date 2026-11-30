@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'preact';
-import { hydrateAll, mountBounded } from './main';
+import { adoptNavigation, hydrateAll, mountBounded, NAV_URL } from './main';
 
 // W4.3: deliberately NOT ported to @testing-library/preact. The unit under test
 // is main.ts's hydration boundary itself (readProps -> mountBounded -> restore),
@@ -231,5 +231,106 @@ describe('mountBounded clears the mount before rendering', () => {
     const Boom = () => { throw new Error('boom'); };
     expect(mountBounded('t', Boom as never, el, {}, 0)).toBe(false);
     expect(el.textContent).toContain('SERVER');
+  });
+});
+
+// ── W5.5-scope: the nav a first sign-in is missing ────────────────────────
+// The reported bug: a new user sees only SP data, and the SCOPE-backed nav
+// (Academics / Fees / Tools) appears only after a manual reload. Those entries
+// are gated server-side on the SCOPE view models, so they are ABSENT from the
+// markup the login response paints — and refreshIslands() cannot reveal a route
+// that is not in the DOM. adoptNavigation() re-reads the page and reconciles
+// the chrome, which is what makes them appear without a reload.
+describe('adoptNavigation', () => {
+  /** A page the way base.html now ships it: gated entries present, href-less,
+   *  hidden. */
+  const page = () => {
+    const d = new DOMParser().parseFromString(
+      `<!doctype html><html><body data-scope-sync="running">
+         <header class="navbar">
+           <a href="/" data-tab="dashboard">Home</a>
+           <a data-gated="/academics" hidden data-tab="academics">Academics</a>
+           <a data-gated="/fees" hidden data-tab="fees">Fees</a>
+           <a data-gated="/tools" hidden data-tab="tools">Tools</a>
+         </header>
+         <nav class="dock">
+           <a data-gated="/academics" hidden data-tab="academics">Academics</a>
+           <a data-gated="/tools" hidden data-tab="tools">Tools</a>
+         </nav>
+         <main><div data-island="dashboard"></div></main>
+       </body></html>`, 'text/html');
+    return d;
+  };
+
+  /** JSON reply, the only kind this is allowed to read (W5.1b). */
+  const reply = (tabs: string[] | null, opts: { ok?: boolean; status?: number } = {}) =>
+    vi.fn(async () => ({
+      ok: opts.ok ?? true,
+      status: opts.status ?? 200,
+      json: async () => (tabs === null ? { ok: false } : { ok: true, tabs }),
+    })) as unknown as typeof fetch;
+
+  it('arms the links the server reports available, in BOTH bars', async () => {
+    const doc = page();
+    expect(doc.querySelector('a[href="/academics"]')).toBeNull();   // not a link yet
+
+    const changed = await adoptNavigation(doc, reply(['academics', 'tools']));
+
+    expect(changed).toBe(true);
+    // desktop navbar + dock
+    expect(doc.querySelectorAll('a[href="/academics"]')).toHaveLength(2);
+    expect(doc.querySelectorAll('a[href="/tools"]')).toHaveLength(2);
+    // fees was NOT reported: stays href-less and hidden (no dead link, no 404)
+    expect(doc.querySelector('a[href="/fees"]')).toBeNull();
+    expect(doc.querySelector('a[data-tab="fees"]')!.hasAttribute('hidden')).toBe(true);
+    expect(doc.body.getAttribute('data-scope-sync')).toBe('complete');
+  });
+
+  it('never fetches page markup — the URL is an /api/ slice', async () => {
+    // W5.1b: a sync carries DATA. Re-reading the route's HTML is the cost that
+    // contract exists to delete, and test_nav_routes F1 fails on any non-/api
+    // fetch. Pinned here so the regression cannot come back silently.
+    const spy = reply(['academics']);
+    await adoptNavigation(page(), spy);
+    const url = (spy as unknown as { mock: { calls: [string][] } }).mock.calls[0][0];
+    expect(url).toContain('/api/');
+    expect(url).toBe(NAV_URL);
+  });
+
+  it('leaves a non-available tab alone when nothing is reported', async () => {
+    const doc = page();
+    expect(await adoptNavigation(doc, reply([]))).toBe(false);
+    expect(doc.querySelector('a[href="/academics"]')).toBeNull();
+    expect(doc.body.getAttribute('data-scope-sync')).toBe('running');   // still owed
+  });
+
+  it('builds the href from the tab allowlist, never from the attribute', async () => {
+    // DOM text promoted to a URL is an XSS route (CodeQL js/xss-through-dom), and
+    // a `startsWith('/')` check does not satisfy it. The href is derived from the
+    // known tab id, so a hostile attribute value cannot become the destination.
+    const d = new DOMParser().parseFromString(
+      `<!doctype html><html><body data-scope-sync="running">
+         <header class="navbar"><a data-gated="javascript:alert(1)" hidden data-tab="academics">A</a></header>
+       </body></html>`, 'text/html');
+    expect(await adoptNavigation(d, reply(['academics']))).toBe(true);
+    expect(d.querySelector('a[href^="javascript"]')).toBeNull();
+    expect(d.querySelector('a[data-tab="academics"]')!.getAttribute('href')).toBe('/academics');
+  });
+
+  it('ignores a tab id outside the gated vocabulary', async () => {
+    const d = new DOMParser().parseFromString(
+      `<!doctype html><html><body data-scope-sync="running">
+         <header class="navbar"><a data-gated="/evil" hidden data-tab="evil">E</a></header>
+       </body></html>`, 'text/html');
+    expect(await adoptNavigation(d, reply(['evil']))).toBe(false);
+    expect(d.querySelector('a[data-tab="evil"]')!.hasAttribute('href')).toBe(false);
+  });
+
+  it('keeps the painted nav when the request fails or 401s', async () => {
+    const doc = page();
+    const boom = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
+    await expect(adoptNavigation(doc, boom)).resolves.toBe(false);
+    expect(doc.querySelector('a[data-tab="dashboard"]')).not.toBeNull();
+    expect(await adoptNavigation(page(), reply(null, { ok: false, status: 401 }))).toBe(false);
   });
 });
