@@ -182,7 +182,9 @@
 .mtop{display:flex;align-items:baseline;gap:8px}
 .mname{flex:1 1 auto;min-w:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mpct{flex:0 0 auto;font-size:16px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--color-base-content)}
-.mrows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px 28px}
+/* Two meters across wherever the pane is wide enough; 280px forced a single
+   column inside the left pane's card and one tall strip that ran off screen. */
+.mrows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:16px 18px}
 /* flat track; faint status tint on the FILL only — red = below 75,
    orange(warn) = pct ≥ 75 AND skip-now == 0, gray = comfortable */
 .meter{position:relative;height:14px;border-radius:2px;background:var(--color-base-300);margin-top:6px}
@@ -270,7 +272,11 @@
    render. The meter grid's auto-fit then spreads the rows across the width. */
 .att-panes--single{display:block}
 @media (min-width:1024px){
-  .att-panes{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:0 20px}
+  /* explicit 2-up: auto-fit would fit 3 once the pane grew to 3/5 */
+  .att-panes:not(.att-panes--single) .att-sub .mrows{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (min-width:1024px){
+  .att-panes{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:0 20px}
   .att-sub-in{position:sticky;top:87px}   /* clears the 79px tab bar */
 }
 
