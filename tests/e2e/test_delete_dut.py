@@ -30,7 +30,7 @@ TOK = mint_token()
 BASE = os.environ.get('DUT_BASE', 'http://127.0.0.1:18177')
 require_own_server(BASE)
 results = []
-EXPECTED_KIDS = ['personal-details', 'push-card', 'a', 'delete-account-btn']
+EXPECTED_KIDS = ['brand-banner', 'personal-details', 'push-card', 'a', 'delete-account-btn']
 
 
 def check(name, ok, detail=""):
