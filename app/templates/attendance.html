@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set active_tab = "attendance" %}
 {% block main %}<main class="px-2 pt-[84px] pb-24 lg:pt-[79px] lg:pb-[15px] edge-x">
-  <div id="tab-attendance" role="tabpanel" aria-labelledby="tab-attendance-tab" data-tabpanel class="max-w-3xl lg:max-w-6xl mx-auto" style="">
+  <div id="tab-attendance" role="tabpanel" aria-labelledby="tab-attendance-tab" data-tabpanel class="max-w-3xl lg:max-w-7xl mx-auto" style="">
    {# Two panes from 1024px up (att-panes in timetable.css): subjects left,
       detail right. One column stacked below that, in DOM order. #}
    <div class="att-panes{% if not hourwise and not monthly %} att-panes--single{% endif %}">
@@ -35,7 +35,7 @@
            this paint about label placement or the aria-label prose. #}
         {% set nudge = att_nudge(fill, gap) %}
         <div class="mrow {{ nudge }}">
-          <div class="mtop"><span class="mname">{{ c.description }}</span><span class="mpct">{{ c.pct_disp }}%</span></div>
+          <div class="mtop"><span class="mname" title="{{ c.description }}">{{ c.description }}</span><span class="mpct">{{ c.pct_disp }}%</span></div>
           {% set hatch_l = (fill if fill < 75 else 75)|round(2) %}
           {% set hatch_w = ((75 - fill) if fill < 75 else (fill - 75))|round(2) %}
           {% if att_pole(fill) %}
@@ -88,7 +88,7 @@
     <div class="att-det">
 
     {% if hourwise %}
-    <div class="att-h flex items-center gap-2">Detailed attendance
+    <div class="att-h flex items-center gap-2">Hourly Attendance
       <span class="sync-line text-xs text-base-content/60 leading-5 whitespace-nowrap" data-ts="{{ hourwise.ts }}" data-full="{{ hourwise.full }}"></span>
     </div>
     <div class="bg-base-200 border border-base-300 rounded-box p-4" id="hourwise-months">

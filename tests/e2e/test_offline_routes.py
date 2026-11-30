@@ -200,14 +200,31 @@ ALL_STORES_EMPTY_JS = """async () => {
 }"""
 
 
-def wait_settled(page, timeout_s=20):
+def _eval_poll(page, js, timeout_s, ok, step_ms):
+    """Poll `js` until `ok(value)`; a navigation mid-poll is "not ready yet".
+
+    After a deploy the newly activated worker claims the client and the shell
+    re-warms, so the page CAN navigate while the poll is in flight. Playwright
+    then raises `Execution context was destroyed` — this suite failed twice in
+    CI on exactly that race (the waiter is used right after the fake deploy).
+    A poll loop's job is to keep asking, so only a real error escapes.
+    """
     end = time.time() + timeout_s
     while time.time() < end:
-        st = page.evaluate(SETTLED_JS)
-        if st["n"] and st["done"] == st["n"]:
-            return True
-        page.wait_for_timeout(250)
+        try:
+            if ok(page.evaluate(js)):
+                return True
+        except Exception as e:                      # noqa: BLE001 — narrowed below
+            msg = str(e)
+            if "Execution context was destroyed" not in msg and "navigating" not in msg:
+                raise
+        page.wait_for_timeout(step_ms)
     return False
+
+
+def wait_settled(page, timeout_s=20):
+    return _eval_poll(page, SETTLED_JS, timeout_s,
+                      lambda st: bool(st["n"]) and st["done"] == st["n"], 250)
 
 
 def rows(page, sel, tries=30):
@@ -244,12 +261,8 @@ def wait_snapshot(page, panel="attendance", timeout_s=45):
 
 
 def wait_controlled(page, timeout_s=20):
-    end = time.time() + timeout_s
-    while time.time() < end:
-        if page.evaluate("() => navigator.serviceWorker.controller !== null"):
-            return True
-        page.wait_for_timeout(400)
-    return False
+    return _eval_poll(page, "() => navigator.serviceWorker.controller !== null",
+                      timeout_s, bool, 400)
 
 
 def main():
