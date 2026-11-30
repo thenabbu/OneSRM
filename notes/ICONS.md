@@ -54,7 +54,9 @@ All files in `app/static/` unless noted:
 | `icon-maskable-512.png` | **1024x1024** | manifest `maskable` | **BROKEN** — `manifest.json:30-35` declares `512x512`, file is 1024x1024 |
 | `apple-touch-icon.png` | 180x180 | iOS home-screen icon | keep |
 | `icon-badge.png` | 96x96 | push notification small icon (`sw.js:152`) | keep |
-| `logo-rect.png` | 1500x500 | wordmark in templates (`login.html:41`, `dashboard.html:85,149`) | keep |
+| `onesrm-wordmark-chamfer.svg` | 1458x500 | navbar wordmark, desktop + phone (`base.html`) | keep |
+| `onesrm-wordmark.svg` | 1458x500 | login card wordmark (`login.html`) | keep |
+| `logo-rect.png` | 1500x500 | retired bitmap — kept for the `check_icons.py` inventory + README only | keep |
 | `favicon.ico` | 1 entry: **16x16** | tab/taskbar icon | weak — regenerate multi-size |
 | `apple-touch-startup-750x1334.png` … `-1290x2796.png` (6 files) | as named | iOS splash | **DEAD** — no template references them |
 
@@ -121,7 +123,8 @@ is the practical flagship bar.
 
 33 files generated (2 web maskable + 1 favicon + 23 splash + 7 Windows tiles);
 6 kept unchanged (192/512/1024, apple-touch-icon, icon-badge, logo-rect).
-`icon-badge.png` and `logo-rect.png` are live references — never regenerate them.
+`icon-badge.png` is a live reference — never regenerate it. `logo-rect.png` is the
+retired wordmark bitmap, kept only for the inventory + README.
 
 ## 4. iOS splash — per device class (portrait)
 
