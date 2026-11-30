@@ -632,6 +632,67 @@ def t_sync_hot_cold_split():
     assert not (set(two_h) & SYNC.COLD_OPS), "cold op re-fetched at 2h"
 
 
+def t_dispatch_fault_is_permanent_not_transport():
+    """A 'Cannot find dispatch method' fault names a missing op, not a dead
+    upstream: it must be a plain ScopeError so the run survives it."""
+    fault = (b'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+             b'<soap:Body><soap:Fault><faultcode>soap:Server</faultcode>'
+             b'<faultstring>Cannot find dispatch method for '
+             b'{http://ws.fipl.com/}getStudentExamFeesDetails</faultstring>'
+             b'</soap:Fault></soap:Body></soap:Envelope>')
+    try:
+        C._checked_text(200, fault)
+    except C.ScopeTransportError as e:
+        raise AssertionError(f"dispatch fault read as transport: {e}")
+    except C.ScopeError as e:
+        assert "permanent" in str(e), e
+    else:
+        raise AssertionError("dispatch fault did not raise")
+    # an ordinary SOAP fault is still transport: that pass must not regress
+    try:
+        C._checked_text(200, b'<faultstring>Service unavailable</faultstring>')
+    except C.ScopeTransportError:
+        pass
+    else:
+        raise AssertionError("ordinary SOAP fault no longer transport")
+
+
+def t_dead_op_backs_off_instead_of_looping():
+    """One unpublished op must not freeze the run: the others store, the dead
+    op is stamped, and the next run does not call it again. That retry loop
+    was the staging incident (scope_fetched_at stuck at 0)."""
+    _seed_user()
+    os.environ["SCOPE_FEATURES"] = "fees,marks"
+    calls = []
+    orig = SYNC.data_op
+
+    def fake(op, sid):
+        calls.append(op)
+        if op == "getStudentExamFeesDetails":
+            raise C.ScopeError("SOAP permanent fault: Cannot find dispatch method")
+        return {"op": op}
+
+    SYNC.data_op = fake
+    try:
+        res = SYNC.scope_cold_sync(NETID, "pw")
+        assert res["aborted"] is False, res
+        assert res["ok"] == 3, res       # getFeeDetails, getFinanceDetails, getInternalMarkDetails
+        assert res["skipped"] == 1, res
+        stored = json.loads(_scope_row()[1])
+        assert stored["getStudentExamFeesDetails"]["err_ts"] > 0, stored
+        assert "data" not in stored["getStudentExamFeesDetails"], stored
+        assert stored["getInternalMarkDetails"]["data"] == {"op": "getInternalMarkDetails"}
+        # next visit: the dead op is inside its 24h backoff, so no new call
+        calls.clear()
+        _seed_user(scope_json=json.dumps(stored))
+        res2 = SYNC.scope_cold_sync(NETID, "pw")
+    finally:
+        SYNC.data_op = orig
+        os.environ.pop("SCOPE_FEATURES", None)
+    assert "getStudentExamFeesDetails" not in calls, f"dead op retried next run: {calls}"
+    assert res2["ok"] == 0, res2
+
+
 TESTS = [
     ("envelope byte-identity vs pcap FLOW 18", t_envelope_byte_identity),
     ("blob AES round-trip (unicode + 1KB)", t_blob_roundtrip),
@@ -660,6 +721,8 @@ TESTS = [
     ("sync fetches ops concurrently (pool overlaps them)", t_sync_fetches_concurrently),
     ("sync has no inter-op pacing", t_sync_no_inter_op_pacing),
     ("sync hot/cold split: 30min hot, 24h cold", t_sync_hot_cold_split),
+    ("dispatch fault is permanent, not transport", t_dispatch_fault_is_permanent_not_transport),
+    ("dead op backs off instead of looping", t_dead_op_backs_off_instead_of_looping),
 ]
 
 if __name__ == "__main__":
