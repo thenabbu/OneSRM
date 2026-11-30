@@ -123,7 +123,7 @@ EXPECTED = {
     "/api/attendance", "/api/fees", "/api/campus", "/api/academics",
     # P7: island-shaped feeds for the panels whose legacy endpoints carry a
     # different payload (raw JSON / the write API the user POSTs through)
-    "/api/attendance/island", "/api/marks/island", "/api/timetable/island", "/api/tools/island",
+    "/api/attendance/island", "/api/marks/island", "/api/timetable/island",
     # W5.1b: the dashboard grid's own slice, so a sync repaints it from data
     # instead of re-fetching "/" and swapping <main> out
     "/api/dashboard",
@@ -131,11 +131,11 @@ EXPECTED = {
     "/api/nav",
     # offline shell: the PII-free markup the service worker caches
     "/shell/", "/shell/dashboard", "/shell/attendance", "/shell/timetable", "/shell/marks",
-    "/shell/campus", "/shell/academics", "/shell/fees", "/shell/tools",
+    "/shell/campus", "/shell/academics", "/shell/fees",
     "/shell/settings",
     # P3.1: nine real panel routes
     "/attendance", "/timetable", "/marks", "/campus",
-    "/academics", "/fees", "/tools", "/settings",
+    "/academics", "/fees", "/settings",
 }
 got = {r.rule for r in a1.url_map.iter_rules()}
 check("factory: every app route registered", got == EXPECTED,
@@ -185,7 +185,6 @@ EXPECTED_EP = {
     "/api/attendance/island": {("api_attendance_island", "api_attendance_island")},
     "/api/marks/island": {("api_marks_island", "api_marks_island")},
     "/api/timetable/island": {("api_timetable", "api_timetable")},
-    "/api/tools/island": {("api_tools", "api_tools")},
     "/shell/": {("shell_dashboard", "shell_dashboard")},
     "/shell/dashboard": {("shell_dashboard", "shell_dashboard")},
     "/shell/attendance": {("shell_attendance", "shell_attendance")},
@@ -194,7 +193,6 @@ EXPECTED_EP = {
     "/shell/campus": {("shell_campus", "shell_campus")},
     "/shell/academics": {("shell_academics", "shell_academics")},
     "/shell/fees": {("shell_fees", "shell_fees")},
-    "/shell/tools": {("shell_tools", "shell_tools")},
     "/shell/settings": {("shell_settings", "shell_settings")},
     "/api/account/delete": {("account_delete", "account_delete")},
     "/logout": {("logout", "logout")},
@@ -205,7 +203,6 @@ EXPECTED_EP = {
     "/campus": {("campus", "campus")},
     "/academics": {("academics", "academics")},
     "/fees": {("fees", "fees")},
-    "/tools": {("tools", "tools")},
     "/settings": {("settings", "settings")},
 }
 got_ep = {}

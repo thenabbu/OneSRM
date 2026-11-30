@@ -1,7 +1,7 @@
 """Fabricated SCOPE blob for tests: makes every data-gated surface eligible.
 
 `scope_json` is the one input that decides which panels can exist (campus /
-academics / fees / tools all self-hide without it), so any suite that wants
+academics / fees all self-hide without it), so any suite that wants
 "the full app" has to put a blob on the users row. This is that blob, built
 INSIDE the repo from `tests/fixtures/` + literals — no path outside the tree,
 so it works on a clean CI checkout.

@@ -52,7 +52,7 @@ class FakeCaches {
   }
 }
 
-const PANELS = 9;
+const PANELS = 8;
 
 let store: FakeCaches;
 

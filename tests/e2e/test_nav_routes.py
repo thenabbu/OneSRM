@@ -1,6 +1,6 @@
 """P3.5 — dash.js on the routed model (F1/F2/F3/F8).
 
-Four regressions, each red on the pre-split tab machine:
+Three regressions, each red on the pre-split tab machine:
 
   F1  a refresh re-fetched a page and swapped <main> out. It once fetched '/'
       on every route (dashboard content under a /marks URL); the markup swap it
@@ -11,11 +11,9 @@ Four regressions, each red on the pre-split tab machine:
       stale '#dashboard' onto the new URL.
   F3  switchTab() set tabIndex 0/-1, so only the current nav link was
       Tab-reachable.
-  F8  every Tools row was stripped to inert because its '#panel' anchor did
-      not exist on /tools any more (fees/academics are routes now).
 
 Runs against a live server with a FULL seed (seed_rich + the scope blob) so
-the gated Tools panel exists. DATA_DIR must be shared with the server under
+the gated panels exist. DATA_DIR must be shared with the server under
 test; BASE_URL defaults to the port scripts/ci_e2e_http.sh assigns.
 """
 import json
@@ -35,13 +33,13 @@ from _seed import seed_rich, mint_token, require_own_server  # noqa: E402
 
 
 def seed_full():
-    """Rich seed + the SCOPE blob that makes the gated Tools rows render.
+    """Rich seed + the SCOPE blob the gated panels gate on.
 
     The blob comes from tests/_scope_fixture (fabricated, built from the repo's
     own fixtures). It used to import an absolute lab path
     (/opt/data/missions/opensrm-preact/scripts/capture.py): on CI, and on any
-    clean checkout, that file does not exist, so the block silently did nothing,
-    /tools rendered no rows, and this suite failed on its own precondition.
+    clean checkout, that file does not exist, so the block silently did nothing
+    and this suite failed on its own precondition.
     """
     seed_rich(with_payload=True)
     import _scope_fixture
@@ -92,14 +90,6 @@ def _get(path):
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read().decode("utf-8", "replace")
 
-
-try:
-    tools_html = _get("/tools")
-except urllib.error.HTTPError:
-    tools_html = ""
-check("seed precondition: /tools renders Tools rows",
-      'data-tool-tab="fees"' in tools_html and 'data-tool-tab="academics"' in tools_html,
-      f"rows={tools_html.count('data-tool-tab')}")
 
 with sync_playwright() as p:
     b = p.chromium.launch()
@@ -191,24 +181,6 @@ with sync_playwright() as p:
     pg.close()
     ctx2.close()
 
-    # ── F8: a Tools row whose panel is now a route stays a working link ──
-    pg = ctx.new_page()
-    pg.goto(BASE + "/tools", wait_until="networkidle")
-    pg.wait_for_timeout(400)
-    rows = pg.evaluate("""() => [...document.querySelectorAll('[data-tool-tab]')]
-        .map(a => ({tab: a.dataset.toolTab, href: a.getAttribute('href'),
-                    disabled: a.getAttribute('aria-disabled')}))""")
-    fees = next((r for r in rows if r["tab"] == "fees"), None)
-    check("F8: Tools row for a routed panel keeps a live link (not inert)",
-          fees is not None and fees["href"] == "/fees" and fees["disabled"] is None,
-          json.dumps(rows))
-    pg.click('[data-tool-tab="fees"]')
-    pg.wait_for_load_state("networkidle")
-    pg.wait_for_timeout(300)
-    dest = pg.evaluate("""() => ({path: location.pathname, hash: location.hash,
-                                   fees: !!document.getElementById('tab-fees')})""")
-    check("F8: clicking that row lands on the route, not a dead hash",
-          dest["path"] == "/fees" and dest["hash"] == "", json.dumps(dest))
     b.close()
 
 fails = [n for n, ok in results if not ok]
