@@ -347,3 +347,15 @@ def m018_scope_session(conn):
         except sqlite3.OperationalError as e:
             if "duplicate column name" not in str(e):
                 raise
+
+@migration(version=20, description="portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)")
+def m020_portal_fees(conn):
+    # ALTER-only and idempotent like m013/m016/m018. The SCOPE backend removed
+    # getStudentExamFeesDetails on 2026-11-30 (live WSDL: 45 ops, only
+    # getFeeDetails left among the fee calls). StudentFeePayment.jsp carries
+    # the same money fields, so the dues authority moves to the portal.
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN portal_fees_json TEXT DEFAULT '[]'")
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e):
+            raise
