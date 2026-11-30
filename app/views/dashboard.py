@@ -23,7 +23,7 @@ from flask import abort, redirect, render_template
 
 from ..auth import get_current_user
 from ..auto_sync import auto_sync_kick_if_stale
-from ..db import component_tags, day_slots, group_id, group_slots, group_subjects, user_dashboard, user_password, user_scope_data
+from ..db import component_tags, day_slots, group_id, group_slots, group_subjects, user_dashboard, user_password, user_portal_fees, user_scope_data
 from ..db import jload as _jload
 from ..portal.parsers.common import _class_key, _group_key
 from ..portal.parsers.feedback import _fb_plan
@@ -375,8 +375,10 @@ def panel_data(netid, active_panel="dashboard"):
     # -> the template renders no navbar item and no panel (empty=hidden,
     # DESIGN §4.12 — same self-hide rule as empty cards).
     srow = user_scope_data(netid)
+    pfrow = user_portal_fees(netid)
     fees = _fees_view(_jload(srow["scope_json"] if srow else None, {}),
-                      enabled_features())
+                      enabled_features(),
+                      portal_fees=_jload(pfrow["portal_fees_json"] if pfrow else None, []))
 
     # End-sem schedule card (official iden=126 table primary, scribe probe as
     # fallback; None -> card hidden). Rows are kept: _exam_stop needs the raw
