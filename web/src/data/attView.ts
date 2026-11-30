@@ -75,22 +75,43 @@ export function applyAttView(view: AttView, doc: Document = document): boolean {
 }
 
 /**
- * Restore the saved view on load and write it on every click. Bound from
- * main.ts, once per document.
+ * Buttons already wired, per ELEMENT.
+ *
+ * A soft navigation (nav/softNav.ts) swaps the attendance route's markup in, so
+ * the buttons after the swap are NEW nodes while any page-level flag still says
+ * "bound" — and a repeated bind on the SAME markup must not stack a second
+ * listener (two handlers = two writes per click). A WeakSet keyed on the element
+ * answers both, and unlike a `data-*` flag it cannot be pre-set by markup and
+ * never lands in the rendered DOM for a golden capture to read as drift.
+ */
+const bound = new WeakSet<Element>();
+
+/**
+ * Restore the saved view and wire both buttons. Returns false when the page has
+ * no toggle (every route except /attendance), so `rebindAfterSwap` in main.ts
+ * knows to retry once the route swap has landed.
  *
  * `store` is a parameter and not a hard-coded `localStorage` on purpose: the
  * click handlers need the same store the restore read from, and a test has to
  * be able to supply one (a module that reads the global and writes a private
  * copy is two stores pretending to be one).
  */
-export function bindAttView(doc: Document = document, store?: Storage): void {
-  if (!applyAttView(readAttView(store), doc)) return;
-  doc.getElementById(NODES.graphBtn)?.addEventListener('click', () => {
-    applyAttView('graph', doc);
-    writeAttView('graph', store);
-  });
-  doc.getElementById(NODES.tableBtn)?.addEventListener('click', () => {
-    applyAttView('table', doc);
-    writeAttView('table', store);
-  });
+export function bindAttView(doc: Document = document, store?: Storage): boolean {
+  // Restore on EVERY successful bind, not just at boot: the markup a soft
+  // navigation swaps in carries the server's default (graph), so the saved
+  // choice has to be re-applied to the new nodes.
+  if (!applyAttView(readAttView(store), doc)) return false;
+  for (const [id, view] of [
+    [NODES.graphBtn, 'graph'],
+    [NODES.tableBtn, 'table'],
+  ] as const) {
+    const btn = doc.getElementById(id);
+    if (!btn || bound.has(btn)) continue;
+    btn.addEventListener('click', () => {
+      applyAttView(view, doc);
+      writeAttView(view, store);
+    });
+    bound.add(btn);
+  }
+  return true;
 }

@@ -9,6 +9,10 @@ import { ATT_VIEW_KEY, applyAttView, bindAttView, readAttView, writeAttView } fr
 //      and the a11y assertions read the attribute);
 //   4. the saved value SURVIVES A RELOAD — a fresh DOM, same store;
 //   5. a throwing localStorage (private-mode Safari) does not kill the toggle.
+// And the sixth, which shipped broken: the buttons live INSIDE the route, so a
+// soft navigation replaces them with NEW nodes. The binder must therefore report
+// whether it found them (so main.ts can retry), must bind the new ones, and must
+// not stack a second listener when it is called again on the same markup.
 
 /** A reload: same store, brand-new document as the server would render it. */
 const page = (): Document => {
@@ -145,5 +149,56 @@ describe('bindAttView', () => {
   it('is a no-op on a page without the toggle', () => {
     const doc = document.implementation.createHTMLDocument('dashboard');
     expect(() => bindAttView(doc)).not.toThrow();
+  });
+
+  // ── the soft-navigation class (the bug this file shipped with) ──────────
+  it('says "not bound" on a page without the toggle, so the caller retries', () => {
+    const doc = document.implementation.createHTMLDocument('dashboard');
+    doc.body.innerHTML = '<div id="att-graph"></div>';   // half the nodes only
+    expect(bindAttView(doc, ls)).toBe(false);
+  });
+
+  it('says "bound" when the toggle is there', () => {
+    const doc = page();
+    expect(bindAttView(doc, ls)).toBe(true);
+  });
+
+  it('binds the NEW nodes a route swap put on the page', () => {
+    // What softNav.ts does: the old route's markup is replaced wholesale, so the
+    // buttons the first bind saw no longer exist and the new ones have no
+    // listener. A page-level "already bound" flag would refuse this second bind.
+    const first = page();
+    expect(bindAttView(first, ls)).toBe(true);
+    (first.getElementById('att-view-table') as HTMLElement).click();
+    expect(ls.getItem(ATT_VIEW_KEY)).toBe('table');
+
+    const swapped = page();                       // fresh nodes, server default
+    expect(state(swapped).tableHidden).toBe(true);
+    expect(bindAttView(swapped, ls)).toBe(true);  // must bind, not refuse
+    expect(state(swapped).tableHidden).toBe(false);  // and restore the saved view
+
+    (swapped.getElementById('att-view-graph') as HTMLElement).click();
+    expect(ls.getItem(ATT_VIEW_KEY)).toBe('graph');
+  });
+
+  it('a second bind on the SAME markup does not stack a second listener', () => {
+    // Two listeners on one button = two writes per click, and the last one wins
+    // by accident rather than by design. The guard is per ELEMENT, so this is
+    // the case a page-level flag would get wrong in the other direction.
+    const doc = page();
+    const writes: string[] = [];
+    const spy = store();
+    const realSet = spy.setItem.bind(spy);
+    (spy as { setItem: (k: string, v: string) => void }).setItem = (k, v) => {
+      writes.push(v);
+      realSet(k, v);
+    };
+
+    bindAttView(doc, spy);
+    bindAttView(doc, spy);      // the re-arm runs on mounts AND swaps
+    bindAttView(doc, spy);
+
+    (doc.getElementById('att-view-table') as HTMLElement).click();
+    expect(writes).toEqual(['table']);           // exactly one write, not three
   });
 });
