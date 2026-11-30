@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, within } from '@testing-library/preact';
 import { hydrateAll } from '../../main';
-import { dashboardProps } from './contract';
+import { dashboardProps, type DashboardProps } from './contract';
 
 // W4.3 port: the reader-facing assertions go through @testing-library/preact's
 // query layer (getByText proves the text is a discrete, findable thing; queryByText
@@ -25,7 +25,7 @@ const PROPS = {
     email: 'zz9999@srmist.edu.in',
     reg_no: 'RA2500000000',
   },
-  ticker: null as null,
+  ticker: null as DashboardProps['ticker'],
   week: {
     days: 2,
     hours: 3,
@@ -250,6 +250,34 @@ describe('P6.2 dashboard island', () => {
     expect(q().queryByText(/to 75%/)).toBeNull();       // attendance widget absent
     expect(q().queryByText(/End sem exams/)).toBeNull(); // exams widget absent
     expect(q().getByText('This week')).toBeTruthy();     // week is unconditional in its partial
+  });
+
+  it('an exam day paints the paper, never the class ticker', async () => {
+    // ticker.state==='exam' (server: _today_ticker with today's exam rows).
+    // The widget swaps branches: "next class" must not survive, and the
+    // metadata a student needs at the hall door must be on screen.
+    const ticker: NonNullable<DashboardProps['ticker']> = {
+      state: 'exam',
+      prev: null,
+      now: null,
+      next: null,
+      exam: [
+        {
+          code: '21MAB206T', name_disp: 'Numerical Methods And Analysis', short: '14 Oct',
+          day: '14', dow: 'Wed', session_disp: 'AN', slot: '02:00-05:00', hall: '219', seat: '6',
+        },
+      ],
+    };
+    document.body.innerHTML = newPage({ ...PROPS, ticker });
+    expect(dashboardProps.safeParse({ ...PROPS, ticker }).success).toBe(true);
+    await hydrateAll(document, Date.now() / 1000);
+    const today = Array.from(grid().querySelectorAll<HTMLElement>('.wbox'))
+      .find((w) => text(w).includes('Numerical Methods And Analysis'))!;
+    expect(today).toBeTruthy();
+    expect(text(today)).toContain('02:00');
+    expect(text(today)).toContain('Hall 219');
+    expect(text(today)).toContain('Seat 6');
+    expect(q().queryByText('All done for today')).toBeNull();
   });
 
   it('the CTA is absent when there is no feedback plan', async () => {
