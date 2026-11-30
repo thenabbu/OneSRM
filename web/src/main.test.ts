@@ -304,15 +304,26 @@ describe('adoptNavigation', () => {
     expect(doc.body.getAttribute('data-scope-sync')).toBe('running');   // still owed
   });
 
-  it('refuses a data-gated value that is not a same-origin path', async () => {
-    // DOM text promoted to a URL: `javascript:` must never become an href.
+  it('builds the href from the tab allowlist, never from the attribute', async () => {
+    // DOM text promoted to a URL is an XSS route (CodeQL js/xss-through-dom), and
+    // a `startsWith('/')` check does not satisfy it. The href is derived from the
+    // known tab id, so a hostile attribute value cannot become the destination.
     const d = new DOMParser().parseFromString(
       `<!doctype html><html><body data-scope-sync="running">
          <header class="navbar"><a data-gated="javascript:alert(1)" hidden data-tab="academics">A</a></header>
        </body></html>`, 'text/html');
-    expect(await adoptNavigation(d, reply(['academics']))).toBe(false);
+    expect(await adoptNavigation(d, reply(['academics']))).toBe(true);
     expect(d.querySelector('a[href^="javascript"]')).toBeNull();
-    expect(d.querySelector('a[data-tab="academics"]')!.hasAttribute('hidden')).toBe(true);
+    expect(d.querySelector('a[data-tab="academics"]')!.getAttribute('href')).toBe('/academics');
+  });
+
+  it('ignores a tab id outside the gated vocabulary', async () => {
+    const d = new DOMParser().parseFromString(
+      `<!doctype html><html><body data-scope-sync="running">
+         <header class="navbar"><a data-gated="/evil" hidden data-tab="evil">E</a></header>
+       </body></html>`, 'text/html');
+    expect(await adoptNavigation(d, reply(['evil']))).toBe(false);
+    expect(d.querySelector('a[data-tab="evil"]')!.hasAttribute('href')).toBe(false);
   });
 
   it('keeps the painted nav when the request fails or 401s', async () => {

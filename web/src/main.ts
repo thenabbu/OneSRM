@@ -460,6 +460,14 @@ void (async () => {
 // and reconciling its chrome — the first version of this fix — is not allowed
 // and test_nav_routes F1 catches it.
 export const NAV_URL = '/api/nav';
+/**
+ * The ONLY tabs a placeholder may become a link to. A closed vocabulary, so the
+ * href is built here from a constant and never read out of the DOM — DOM text
+ * promoted to a URL is an XSS delivery route (CodeQL js/xss-through-dom) and no
+ * `startsWith` check satisfies it. It is also simply correct: these four are
+ * the whole gated set.
+ */
+export const GATED_TABS = ['campus', 'academics', 'fees', 'tools'] as const;
 const SCOPE_LANDED_ATTR = 'data-scope-sync';
 
 export async function adoptNavigation(
@@ -483,15 +491,12 @@ export async function adoptNavigation(
 
   let changed = false;
   for (const tab of tabs) {
+    // Only a known gated tab, and the href is DERIVED from that constant — no
+    // attribute value is ever promoted to a URL.
+    if (!(GATED_TABS as readonly string[]).includes(tab)) continue;
     // Both bars carry the same data-gated attribute, so one pass arms them all.
     for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>(`a[data-gated][data-tab="${tab}"]`))) {
-      const href = a.getAttribute('data-gated');
-      // Only a same-origin absolute path. The attribute is server-rendered, but
-      // this is DOM text being promoted to a URL: `javascript:` here would be an
-      // XSS delivery route if anything upstream ever got it wrong (CodeQL
-      // js/xss-through-dom flags exactly this line).
-      if (!href || !href.startsWith('/') || href.startsWith('//')) continue;
-      a.setAttribute('href', href);
+      a.setAttribute('href', `/${tab}`);
       a.removeAttribute('data-gated');
       a.removeAttribute('hidden');
       changed = true;
