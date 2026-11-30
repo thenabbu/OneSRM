@@ -814,7 +814,17 @@ def browser_capture(base: str, token: str, out: Path, blob_ts: int) -> dict:
                 # the pre-island baseline (synchronous), a real MPA navigation on
                 # HEAD. wait_for_load_state is a no-op for the former.
                 if idx:
+                    # A phone dock hides the rarer pages behind its More
+                    # expansion, so the tab is not :visible until that is open.
+                    # Desktop is unaffected: the tab is visible before this runs
+                    # and the trigger does not exist there.
                     btn = page.locator(f'[data-tab="{tab}"]:visible').first
+                    if btn.count() == 0:
+                        more = page.locator('#dock-more-btn:visible')
+                        if more.count():
+                            more.first.click()
+                            page.wait_for_timeout(400)   # --t-sheet is 320ms
+                            btn = page.locator(f'[data-tab="{tab}"]:visible').first
                     try:
                         btn.click(timeout=10000)
                     except Exception:
