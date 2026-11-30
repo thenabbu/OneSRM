@@ -425,9 +425,8 @@ bindRefreshButtons();
 // late would miss the first mount, which is the one that repaints them.
 bindCopyTargets(document);
 
-// W5.2c: the attendance view toggle. Bound once, here, like the copy cluster —
-// the two buttons are server-rendered and never repainted, so no re-arm is
-// needed; the restore-on-load happens inside the binder.
+// W5.2c: the attendance view toggle. Bound here for the direct-load case; the
+// soft-navigation case is re-armed below, with the other route-level binders.
 //
 // The bridge is what tells dash.js to stand down: it keeps a PREACT_ISLANDS=0
 // toggle that flips the nodes but persists nothing, and without this marker
@@ -485,9 +484,20 @@ const rearmTimetableEditor = rebindAfterSwap(
 // which is why the DUT (it opens the page it tests) never saw it.
 const rearmDeleteAccount = rebindAfterSwap(
   bindDeleteAccount, () => !!document.getElementById('delete-account-btn'));
+// The attendance view toggle is the same class again, and it shipped broken in a
+// way the DUT could not see: the buttons live INSIDE the route, so a soft
+// navigation swaps them for new nodes while the boot-time bind above sits on the
+// detached ones. Measured on srm-dev (2026-11-27): land on /attendance, tap
+// Marks, tap Attendance, tap Table — nothing flips and localStorage stays empty,
+// because that bind ran against markup that carried no #att-graph yet and
+// returned early. Direct-loading /attendance worked, which is exactly why the
+// DUT (it opens the page it tests) never caught it.
+const rearmAttView = rebindAfterSwap(
+  bindAttView, () => !!document.getElementById('att-view-graph'));
 for (const ev of ['osrm:island-mounted', 'osrm:route-swapped'] as const) {
   document.addEventListener(ev, rearmTimetableEditor);
   document.addEventListener(ev, rearmDeleteAccount);
+  document.addEventListener(ev, rearmAttView);
 }
 
 // W5.4b: page chrome — the five dash.js behaviours that belong to the page
