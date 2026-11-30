@@ -53,6 +53,10 @@ JSPS = {
     "32": "/students/courseReg/studentFeedback.jsp",
     "126": "/students/transaction/StudentExamTimeTable.jsp",  # official Exam Time Table (verified live Oct 7 2026)
     "10": "/students/report/studentTimeTableDetails.jsp",  # daily Timetable menu (verified live Oct 12 2026; was a server-side "No Time Table Found" gap before)
+    # The portal's own fee page (menu: Fee Payment -> Fee Details). Verified
+    # live 2026-11-30: post iden=72. This is the dues authority now that the
+    # SCOPE backend stopped publishing getStudentExamFeesDetails.
+    "72": "/students/feekart/StudentFeePayment.jsp",
 }
 HOT_FORMIDS = {"9", "13", "10"}  # attendance + marks + daily timetable: every sync
 # (no "126": the official exam timetable is fetched PER exam window by
@@ -61,7 +65,7 @@ HOT_FORMIDS = {"9", "13", "10"}  # attendance + marks + daily timetable: every s
 # (no "1"/"32": ScribeInner was demoted to the exam probe, and _fb_harvest
 # posts iden=32 itself — nothing reads those batch results; both rode along
 # on every cold sync for nothing)
-COLD_FORMIDS = {"17", "7"}  # personal/courses: re-fetch only when stale > COLD_TTL
+COLD_FORMIDS = {"17", "7", "72"}  # personal/courses/fees: re-fetch only when stale > COLD_TTL
 COLD_TTL = 24 * 3600  # seconds
 
 MAX_CAPTCHA_RETRIES = 3
@@ -730,6 +734,87 @@ def _jsp_post(opener, base, xheaders, path, form_id):
         return form_id, body.decode("utf-8", errors="replace")
     except HttpScraperError:
         return form_id, ""
+
+
+# Portal fee page columns -> the SCOPE key names `_exam_dues` already reads.
+# Order matters: the first label that matches a column wins, so the pair
+# "With Late Fee" / "Fee + Late Fee(" cannot steal each other's index.
+_FEE_COLS = (
+    ("feetype", "fee type"),
+    ("academicyear", "year"),
+    ("amounttopay", "amount to pay"),
+    ("paidamount", "paid amount"),
+    ("concessionamount", "concession"),
+    ("minamount", "minimum"),
+    ("lastdateforfeepaymentwithoutlatefee", "without late fee"),
+    ("enddate", "with late fee"),
+    ("penaltydate", "with penalty"),
+    ("feewithlatefee", "fee + late fee("),
+)
+
+
+def _fee_num(text):
+    """'₹3,150.00' / '3150' / '' -> float or None. Never raises."""
+    if not text:
+        return None
+    m = re.sub(r"[^0-9.\-]", "", str(text))
+    if m in ("", "-", ".", "-."):
+        return None
+    try:
+        return float(m)
+    except ValueError:
+        return None
+
+
+def parse_fee_dues(html):
+    """StudentFeePayment.jsp -> rows in the getStudentExamFeesDetails shape.
+
+    Header-driven on purpose: the portal reorders columns without notice, and
+    a positional parser would silently swap Raised for Paid. An empty page
+    ("No fee Due Raised") returns [] — a real zero-dues answer, not a failure.
+    Never raises; junk rows are skipped.
+    """
+    idx, out = None, []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
+        # The header is <th>, the rows are <td>. _cells reads only <td>, so
+        # the header row is extracted here as well — otherwise the labels are
+        # invisible and every row is skipped (measured: parser returned []).
+        cells = [re.sub(r"<[^>]+>", "", c).replace("&nbsp;", " ").strip()
+                 for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S)]
+        if not any(cells):
+            continue
+        low = [c.lower() for c in cells]
+        if idx is None:
+            if not any("amount to pay" in c for c in low):
+                continue        # header row lives in the table head, not here
+            idx = {}
+            for key, label in _FEE_COLS:
+                for i, c in enumerate(low):
+                    if label in c and key not in idx:
+                        idx[key] = i
+            continue
+
+        def at(key, _cells=cells, _idx=idx):
+            i = _idx.get(key)
+            return _cells[i] if i is not None and i < len(_cells) else ""
+
+        owe = _fee_num(at("amounttopay"))
+        if owe is None:
+            continue        # not a data row (spacer, total, junk)
+        out.append({
+            "feetype": at("feetype"),
+            "academicyear": at("academicyear"),
+            "amounttopay": owe,
+            "paidamount": _fee_num(at("paidamount")) or 0.0,
+            "concessionamount": _fee_num(at("concessionamount")) or 0.0,
+            "minamount": _fee_num(at("minamount")),
+            "feewithlatefee": _fee_num(at("feewithlatefee")),
+            "lastdateforfeepaymentwithoutlatefee": at("lastdateforfeepaymentwithoutlatefee"),
+            "enddate": at("enddate"),
+            "penaltydate": at("penaltydate"),
+            "penaltystatus": 0,
+        })
+    return out
 
 
 # End-sem schedule probe: ScribeInner.jsp (iden=1) accepts ANY hdnExamMonth/
@@ -1510,6 +1595,20 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     if not marks:
         metrics.inc("opensrm_parse_empty_total", page="marks", pipeline="http")
 
+    # Portal fee page (formId 72): the dues authority now that the SCOPE
+    # backend stopped publishing getStudentExamFeesDetails. A missing page
+    # (hot sync / cold disabled) or a dead session leaves this None -> the
+    # caller preserves the stored rows. [] is a real zero-dues answer.
+    portal_fees = None
+    fh = parallel_html.get("72", "")
+    if fh and "youLogin" not in fh:
+        try:
+            portal_fees = parse_fee_dues(fh)
+            if not portal_fees:
+                metrics.inc("opensrm_parse_empty_total", page="fees", pipeline="http")
+        except Exception as e:
+            log.debug("fees parse err=%r", e)
+
     _prog("Preparing your dashboard…", 92)
     log.info("http scrape complete netid=%s courses=%d marks=%d personal=%d "
              "cold=%s total_ms=%d", netid, len(data["courses"]), len(marks),
@@ -1517,6 +1616,8 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     out = {"ok": True, "data": data, "personal": personal,
            "courses": courses, "marks": marks, "subjects": subject_map,
            "fetched": int(time.time())}
+    if portal_fees is not None:  # absent key = preserve stored portal_fees_json
+        out["portal_fees"] = portal_fees
     if exams is not None:  # absent key = preserve stored exam_schedule_json
         out["exams"] = exams
     if fb is not None:  # absent key = feedback window closed / harvest failed
