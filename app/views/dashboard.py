@@ -207,14 +207,15 @@ def nav_tabs(vm):
     /api/nav (which data-gated links the client may activate). Keeping it in one
     function is why those three can never disagree.
 
-    NOTE: "tools" is NOT a SCOPE feature flag — it's a UI tab that shows campus
-    cards. Gate it only by data presence (vm["tools"]), not by a feature flag.
+    The feature gate is NOT repeated here: campus_view(), academics_view() and
+    _fees_view() already return nothing when their feature is off, so "has data"
+    IS "the feature is on and there is something to show". Re-gating on
+    enabled_features() made this disagree with a view model built under a
+    different SCOPE_FEATURES and 404'd /campus on a seeded account.
+    nav_on() is the one that answers "is the feature enabled".
     """
-    from app.scope.ops import enabled_features
-    feats = enabled_features()
-    has = {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
-           "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
-    return {tab: (has[tab] and (tab in feats)) if tab != "tools" else has[tab] for tab in has}
+    return {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
+            "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
 
 
 def nav_on(vm):
