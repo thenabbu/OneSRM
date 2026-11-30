@@ -417,7 +417,7 @@ freezing the screen behind a dialog.
 
 - Icons are **inline SVG**, Heroicons outline style: `fill="none" stroke="currentColor"`, stroke width 1.5–2, `w-4 h-4` (in buttons) or `w-5 h-5`. Never fixed fill colors, never emoji, never an icon font or library (CSP).
 - Avatar: `avatar` → `div.bg-base-300.w-9.rounded-full` holding an `<img>` (blobatar via the local `/avatar/<name>` route; CSP `img-src 'self' data:` allows no remote image hosts).
-- Wordmark (`logo-rect.png`, a hard-cornered 1500×500 bitmap): the navbar copies take `rounded-sm` (4px) so the corners don't read as a cut-out against the bar. Measured: 4px on an `h-8` logo is 12.5% of its height — visible, still a corner. `rounded-box` (0.5rem = 8px) was tried first and reads as **over-curled** at `h-8`/`h-6` (25% of the height), so the box token is NOT the logo's radius; keep the wordmark at 4px.
+- Wordmark: two SVGs, both 1458×500. The navbar (desktop `h-8`, phone `h-6`) uses `onesrm-wordmark-chamfer.svg` — the notch IS the corner shape, so the `<img>` carries **no radius utility at all**: a 4px `rounded-sm` on top of a chamfer shaves the points off again (measured 4px on `h-8` is 12.5% of the height). The login card uses the square-cornered `onesrm-wordmark.svg`. Never re-add `rounded-*` to either; `rounded-box` (0.5rem = 8px, 25% at `h-8`) was already rejected as over-curled.
 
 ### 4.11 Timetable (server-rendered, `tt-*` classes)
 
