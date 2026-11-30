@@ -486,7 +486,11 @@ export async function adoptNavigation(
     // Both bars carry the same data-gated attribute, so one pass arms them all.
     for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>(`a[data-gated][data-tab="${tab}"]`))) {
       const href = a.getAttribute('data-gated');
-      if (!href) continue;
+      // Only a same-origin absolute path. The attribute is server-rendered, but
+      // this is DOM text being promoted to a URL: `javascript:` here would be an
+      // XSS delivery route if anything upstream ever got it wrong (CodeQL
+      // js/xss-through-dom flags exactly this line).
+      if (!href || !href.startsWith('/') || href.startsWith('//')) continue;
       a.setAttribute('href', href);
       a.removeAttribute('data-gated');
       a.removeAttribute('hidden');

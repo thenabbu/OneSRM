@@ -304,6 +304,17 @@ describe('adoptNavigation', () => {
     expect(doc.body.getAttribute('data-scope-sync')).toBe('running');   // still owed
   });
 
+  it('refuses a data-gated value that is not a same-origin path', async () => {
+    // DOM text promoted to a URL: `javascript:` must never become an href.
+    const d = new DOMParser().parseFromString(
+      `<!doctype html><html><body data-scope-sync="running">
+         <header class="navbar"><a data-gated="javascript:alert(1)" hidden data-tab="academics">A</a></header>
+       </body></html>`, 'text/html');
+    expect(await adoptNavigation(d, reply(['academics']))).toBe(false);
+    expect(d.querySelector('a[href^="javascript"]')).toBeNull();
+    expect(d.querySelector('a[data-tab="academics"]')!.hasAttribute('hidden')).toBe(true);
+  });
+
   it('keeps the painted nav when the request fails or 401s', async () => {
     const doc = page();
     const boom = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;

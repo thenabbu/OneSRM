@@ -91,6 +91,9 @@ details[open]>summary .acad-chev{transform:rotate(180deg)}
       <a href="/timetable" id="tab-timetable-tab" class="btn btn-ghost btn-sm{% if active_tab=='timetable' %} tab-active{% endif %}" data-tab="timetable"{% if active_tab=='timetable' %} aria-current="page"{% endif %}>Timetable</a>
       <a href="/marks" id="tab-marks-tab" class="btn btn-ghost btn-sm{% if active_tab=='marks' %} tab-active{% endif %}" data-tab="marks"{% if active_tab=='marks' %} aria-current="page"{% endif %}>Marks</a>
       <a href="/attendance" id="tab-attendance-tab" class="btn btn-ghost btn-sm{% if active_tab=='attendance' %} tab-active{% endif %}" data-tab="attendance"{% if active_tab=='attendance' %} aria-current="page"{% endif %}>Attendance</a>
+      {# campus keeps a plain gate: its cards come from ops most accounts do
+         not have, so a placeholder would advertise a panel that 404s for
+         almost every first-time user (scope_ui_smoke's self-hide rule). #}
       {% if campus.show %}
       <a href="/campus" id="tab-campus-tab" class="btn btn-ghost btn-sm{% if active_tab=='campus' %} tab-active{% endif %}" data-tab="campus"{% if active_tab=='campus' %} aria-current="page"{% endif %}>Campus</a>
       {% endif %}
