@@ -279,7 +279,7 @@
     "/static/sw.js": {
       "bytes": 30933,
       "content_type": "text/javascript; charset=utf-8",
-      "gzip_bytes": 9898,
+      "gzip_bytes": 9900,
       "status": 200
     }
   },
@@ -295,7 +295,7 @@
         "/static/push.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 15584,
+      "js_gzip_bytes": 15586,
       "script_tags": 5
     },
     "/login": {
@@ -309,11 +309,11 @@
         "/static/perf.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 12614,
+      "js_gzip_bytes": 12616,
       "script_tags": 3
     }
   },
-  "revision": "70e74b5",
+  "revision": "2d25a7d",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -322,8 +322,8 @@
     },
     "attendance": {
       "panel_dom_nodes": 894,
-      "panel_html_bytes": 126541,
-      "panel_html_gzip_bytes": 6448
+      "panel_html_bytes": 126820,
+      "panel_html_gzip_bytes": 6450
     },
     "campus": {
       "panel_dom_nodes": 92,
@@ -363,12 +363,12 @@
   },
   "totals": {
     "api_bytes": 609337,
-    "api_gzip_bytes": 195045,
+    "api_gzip_bytes": 195047,
     "dom_nodes_all_panels": 2133,
     "dom_nodes_page": 374,
     "html_bytes": 76234,
     "html_gzip_bytes": 18939,
     "js_bytes": 51372,
-    "js_gzip_bytes": 17378
+    "js_gzip_bytes": 17380
   }
 }
