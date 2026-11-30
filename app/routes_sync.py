@@ -230,7 +230,7 @@ def _merge_fetch_result(existing, res, netid=None):
     marks-page failure that preserved marks_json (R1). One copy now.
     `existing` = current users row (dict row, or None on first fetch).
     Returns (personal_json, marks_json, subjects_json, exams_json,
-    faculty_json, fb_open, exam_events, attendance_json). attendance_json follows
+    faculty_json, fb_open, exam_events, attendance_json, portal_fees_json). attendance_json follows
     the same absent/empty-equals-preserve contract (audit run-1), with daily_absent
     merged per month. Any column kept because the fresh payload was empty/absent
     is logged once as `preserve kept stored data netid=… columns=…` (INFO) so
@@ -334,12 +334,32 @@ def _merge_fetch_result(existing, res, netid=None):
             except (IndexError, KeyError):
                 v = None
             fb_open = v if v is not None else 1
+    # Portal fee page (formId 72, StudentFeePayment.jsp): the dues authority
+    # now that the SCOPE backend stopped publishing getStudentExamFeesDetails
+    # (2026-11-30). Absent key = page not fetched (hot sync / cold off) or a
+    # dead session -> caller preserves the stored rows. A present but empty
+    # list is a REAL answer ("No fee Due Raised"), so it overwrites.
+    if "portal_fees" in res:
+        portal_fees_json = json.dumps(res["portal_fees"])
+    else:
+        # A pre-v20 restore or a hand-made test row lacks that column: read
+        # defensively, exactly like fb_open above, so a missing key can never
+        # 500 the login path.
+        try:
+            stored_fees = existing["portal_fees_json"] if existing else None
+        except (IndexError, KeyError):
+            stored_fees = None
+        if stored_fees:
+            _pres("portal_fees_json")
+            portal_fees_json = stored_fees
+        else:
+            portal_fees_json = "[]"
     if preserved and netid:
         # visibility: a keep because the fresh payload was empty is otherwise
         # silent — the subjects wipe (R1) shipped with no trace in the logs
         log_with_kv(log_auth, logging.INFO, "preserve kept stored data",
                     netid=netid, columns=",".join(preserved))
-    return personal_json, marks_json, subjects_json, exams_json, faculty_json, fb_open, exam_events, attendance_json
+    return personal_json, marks_json, subjects_json, exams_json, faculty_json, fb_open, exam_events, attendance_json, portal_fees_json
 
 
 def persist_sync(netid, res, password=None):
@@ -354,10 +374,10 @@ def persist_sync(netid, res, password=None):
     t_persist = time.monotonic()
     existing = user_sync_state(netid)
     (personal_json, marks_json, subjects_json, exams_json, faculty_json,
-     fb_open, exam_events, attendance_json) = _merge_fetch_result(existing, res, netid=netid)
+     fb_open, exam_events, attendance_json, portal_fees_json) = _merge_fetch_result(existing, res, netid=netid)
     write_user_sync(netid, encrypt_pw(password) if password is not None else None,
                     attendance_json, res["fetched"], personal_json, marks_json,
-                    subjects_json, exams_json, faculty_json, fb_open)
+                    subjects_json, exams_json, faculty_json, fb_open, portal_fees_json)
     # one-shot exam pushes (official release / room allotment): post-commit,
     # background thread — detection already read pre-write rows, and the
     # single gunicorn worker must not wait on a push round-trip
