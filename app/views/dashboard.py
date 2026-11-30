@@ -175,7 +175,7 @@ def dashboard_island_payload(vm, netid):
     return _island_props(
         profile={"netid": netid, "name": vm["student_name"] or netid,
                  "email": vm["dash"]["email"], "reg_no": vm["dash"]["reg_no"]},
-        ticker=_today_ticker(vm["group_key"]), week=vm["dash"]["week"],
+        ticker=_today_ticker(vm["group_key"], vm["exams"]), week=vm["dash"]["week"],
         budgets=vm["wctx"]["budgets"], marks_summary=vm["marks_summary"],
         exams=vm["exams"], teach_groups=vm["wctx"]["teach_groups"],
         fb_plan=vm["fb_plan"])
@@ -264,10 +264,10 @@ def presentation(vm):
         # card/widget engine: layout registry + derived widget data (route-side
         # joins — partials consume flat dicts only)
         layout=vm["layout"], widget_specs=WIDGETS,
-        ticker=_today_ticker(vm["group_key"]), budgets=vm["wctx"]["budgets"],
+        ticker=_today_ticker(vm["group_key"], vm["exams"]), budgets=vm["wctx"]["budgets"],
         teach_groups=vm["wctx"]["teach_groups"],
         version=APP_VERSION,
-        timetable=timetable_html(vm["group_key"], vm["attendance"]),
+        timetable=timetable_html(vm["group_key"], vm["attendance"], vm["exams"]),
         tt_fetched_at=_tt_fetched_at(vm["group_key"]),
         tt_editor_enabled=_tt_editor_enabled(),
         # scope-filled copy of personal (portal values win, scope gaps only);

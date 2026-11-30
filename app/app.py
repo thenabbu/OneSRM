@@ -179,6 +179,7 @@ from .views.profile import (  # noqa: F401 — re-exported from app.app
     scope_profile,
 )
 from .views.ticker import (
+    _exam_today,  # noqa: F401 — re-exported from app.app
     _now_next_from_slots,  # noqa: F401 — re-exported from app.app
     _today_ticker,  # noqa: F401 — re-exported from app.app
 )

@@ -101,6 +101,8 @@ jobs:
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exams.py
       - name: test_exams_view (exam card view model)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exams_view.py
+      - name: test_exam_day_today (exam day replaces ticker + hero)
+        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exam_day_today.py
       - name: test_tt_history (timetable edit log)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_tt_history.py
       - name: test_tt_hero (hero attendance join passthrough)
