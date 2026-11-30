@@ -201,14 +201,17 @@ def panel_has_data(vm):
 
 
 def nav_tabs(vm):
-    """Gated tab id -> does its panel have data? ONE source for the nav.
+    """Gated tab id -> does its panel have data AND is the feature enabled?
 
     Read by presentation() (the page's 404), /api/<panel> (the feed's 404) and
     /api/nav (which data-gated links the client may activate). Keeping it in one
     function is why those three can never disagree.
     """
-    return {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
-            "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
+    from app.scope.ops import enabled_features
+    feats = enabled_features()
+    has = {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
+           "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
+    return {tab: has[tab] and (tab in feats) for tab in has}
 
 
 def presentation(vm):

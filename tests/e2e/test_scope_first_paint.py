@@ -65,11 +65,30 @@ ROWS = {
     "getExamDetails": "exam-details.json",
     "getStudentExamProvisionalResult": "exam-provisional.json",
     "getStudentExamRevaluationResult": "exam-revaluation.json",
+    "getFeeDetails": [{"year": "2026-27", "semester": "3", "due": "0", "paid": "0"}],
+    "getFinanceDetails": [{"date": "01-Oct-2026", "particulars": "Tuition", "amount": "0"}],
+    "getHourwiseAttendance": [{"hour": "1", "present": "1"}],
+    "getCummulativeAttendance": [{"code": "21CSC201J", "attended": "10"}],
+    "getSubjectwiseAttendance": [{"code": "21CSC201J", "attended": "10"}],
+    "getInternalMarkDetails": [{"code": "21CSC201J", "marks": "4"}],
+    "getPersonalDetails": {"StudentName": "Test Student"},
+    "getStudentPersonalDetails": {"FatherName": "X"},
+    "getFinanceDetails": [{"date": "01-Oct-2026", "particulars": "Tuition", "amount": "0"}],
+    "getProgramSubCategoryWiseSubjects": [{"course": "21CSC201J", "grade": "A", "credits": "3"}],
+    "getSubCategoryWiseStatus": [{"category": "Program Core", "credits": "3", "gpa": "9.5"}],
+    "getSubCategorySemesterWiseStatus": [{"category": "Program Core", "credits": "3", "gpa": "9.5"}],
+    "getStudentExamProvisionalResult": [],
+    "getStudentExamRevaluationResult": [],
+    "getSubjects": [{"course": "21CSC201J", "grade": "A", "credits": "3"}],
+    "getStudentPersonalDetails": {"StudentName": "Test Student"},
+    "getStudentAllOfferedJobs": [{"company": "X"}],
+    "getLibraryTransaction": [{"title": "Book"}],
+    "getHostelDetails": {"Room": "A1"},
+    "getTransportDetails": {"Route": "101"},
+    "getViewNotificationListJson": [{"title": "Notice"}],
 }
 
-# These ops have no JSON fixture; their shapes live in Python in the fees DUT,
-# which is the source of truth for what the fees view model accepts. Importing
-# them beats copying row shapes into a second place that can silently rot.
+
 def _row_data(op):
     try:
         import _fees_seed as F
@@ -89,14 +108,14 @@ def _make_blob(op_names):
     """
     out = {}
     for op in op_names:
-        fx = ROWS.get(op)
-        if fx:
-            with open(os.path.join(_FIX, fx), encoding="utf-8") as fh:
+        val = ROWS.get(op)
+        if val is None:
+            out[op] = {"data": [], "ts": int(time.time())}
+        elif isinstance(val, str):  # fixture filename
+            with open(os.path.join(_FIX, val), encoding="utf-8") as fh:
                 out[op] = {"data": json.load(fh), "ts": int(time.time())}
-        else:
-            shared = _row_data(op)
-            out[op] = {"data": shared if shared is not None else [],
-                       "ts": int(time.time())}
+        else:  # bare payload (list/dict)
+            out[op] = {"data": val, "ts": int(time.time())}
     return out
 
 
