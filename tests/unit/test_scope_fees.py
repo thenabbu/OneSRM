@@ -188,14 +188,20 @@ def t_feature_gate_off_no_tab():
             os.environ.pop("SCOPE_FEATURES", None)
         else:
             os.environ["SCOPE_FEATURES"] = old
-    # template side: the navbar item is guarded in base.html (it owns the nav)
-    # and the panel is guarded in fees.html - each asserted where it is written.
-    for path, needle in (("base.html", 'id="tab-fees-tab"'), ("fees.html", 'id="tab-fees"')):
-        tpl = (REPO / "app" / "templates" / path).read_text()
-        i = tpl.index(needle)
-        guard = tpl.rfind("{% if fees %}", 0, i)
-        endif = tpl.rfind("{% endif %}", 0, i)
-        assert guard != -1 and guard > endif, f"{needle} in {path} not inside {{% if fees %}} guard"
+    # Template side, asserted where it is written. The navbar item gates its
+    # OWN href on the feature ({% if fees %}href=...{% else %}data-gated+hidden),
+    # so /api/nav can arm it after a first sign-in without a reload (PR #286)
+    # and a disabled feature still renders no link at all. The panel keeps its
+    # plain top-level guard.
+    tpl = (REPO / "app" / "templates" / "base.html").read_text()
+    i = tpl.index('id="tab-fees-tab"')
+    anchor = tpl[tpl.rindex("<a", 0, i):tpl.index("</a>", i)]
+    assert '{% if fees %}' in anchor and 'href="/fees"' in anchor, (
+        'the navbar fees item must gate its own href on the fees feature, '
+        f'got: {anchor[:160]}')
+
+    tpl = (REPO / "app" / "templates" / "fees.html").read_text()
+    assert "{% if fees %}" in tpl, "the fees panel must stay behind {% if fees %}"
 
 
 def t_exam_dues_beat_the_paid_row():

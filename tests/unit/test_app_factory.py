@@ -127,6 +127,8 @@ EXPECTED = {
     # W5.1b: the dashboard grid's own slice, so a sync repaints it from data
     # instead of re-fetching "/" and swapping <main> out
     "/api/dashboard",
+    # which data-gated nav entries may be armed — DATA, not the page's markup
+    "/api/nav",
     # offline shell: the PII-free markup the service worker caches
     "/shell/", "/shell/dashboard", "/shell/attendance", "/shell/timetable", "/shell/marks",
     "/shell/campus", "/shell/academics", "/shell/fees", "/shell/tools",
@@ -179,6 +181,7 @@ EXPECTED_EP = {
     "/api/campus": {("api_campus", "api_campus")},
     "/api/academics": {("api_academics", "api_academics")},
     "/api/dashboard": {("api_dashboard", "api_dashboard")},
+    "/api/nav": {("api_nav", "api_nav")},
     "/api/attendance/island": {("api_attendance_island", "api_attendance_island")},
     "/api/marks/island": {("api_marks_island", "api_marks_island")},
     "/api/timetable/island": {("api_timetable", "api_timetable")},

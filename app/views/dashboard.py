@@ -28,7 +28,7 @@ from ..db import jload as _jload
 from ..portal.parsers.common import _class_key, _group_key
 from ..portal.parsers.feedback import _fb_plan
 from ..scope.ops import enabled_features
-from ..scope_sync import _scope_sync_kick_if_stale, _scope_sync_state
+from ..scope_sync import _scope_sync_kick_if_stale, _scope_sync_state, scope_sync_running
 from ..security import require_login
 from ..usage_metrics import _track
 from . import academics_island, campus_island, fees_island, settings_island, tools_island
@@ -181,6 +181,57 @@ def dashboard_island_payload(vm, netid):
         fb_plan=vm["fb_plan"])
 
 
+def panel_has_data(vm):
+    """Does the active gated panel have anything to render? ONE rule.
+
+    Used by presentation() for the page's 404 and by /api/<panel>
+    (blueprints/panels.py) for its 404, so the page and its data can never
+    disagree about whether a panel exists.
+
+    A panel with no rows still "exists" while a SCOPE sync is IN FLIGHT: a
+    first sign-in paints "/" before the background SCOPE fetch has run, and
+    404ing a link the user then clicks is a blank screen instead of "loading".
+
+    Deliberately `sync_running`, not `scope_sync_due`: the latter is derived
+    from the blob, so an account that synced and genuinely has nothing is just
+    as "due" as one that never synced. Only a live run knows more is coming.
+    When it ends with nothing behind it, the 404 is honest again.
+    """
+    return nav_tabs(vm).get(vm["panel"], True) or scope_sync_running(vm["netid"])
+
+
+def nav_tabs(vm):
+    """Gated tab id -> does its panel have data AND is the feature enabled?
+
+    Read by presentation() (the page's 404), /api/<panel> (the feed's 404) and
+    /api/nav (which data-gated links the client may activate). Keeping it in one
+    function is why those three can never disagree.
+
+    The feature gate is NOT repeated here: campus_view(), academics_view() and
+    _fees_view() already return nothing when their feature is off, so "has data"
+    IS "the feature is on and there is something to show". Re-gating on
+    enabled_features() made this disagree with a view model built under a
+    different SCOPE_FEATURES and 404'd /campus on a seeded account.
+    nav_on() is the one that answers "is the feature enabled".
+    """
+    return {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
+            "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
+
+
+def nav_on(vm):
+    """Gated tab id -> is its FEATURE enabled (regardless of current data)?
+
+    nav_tabs() answers "should the link be live now". This answers "may the
+    link exist at all". A placeholder is only honest for a tab that can still
+    arrive: rendering one for a DISABLED feature leaks a tab the server will
+    never serve, which the unit suite catches as "disabled tab leaked".
+    """
+    from app.scope.ops import enabled_features
+    feats = enabled_features()
+    return {"campus": "campus" in feats, "academics": "academics" in feats,
+            "fees": "fees" in feats, "tools": True}  # tools is not a SCOPE flag
+
+
 def presentation(vm):
     """Render one panel from panel_data()'s view model.
 
@@ -227,9 +278,13 @@ def presentation(vm):
     # a URL that renders nothing is a broken link, not a page: 404 (all four
     # gated routes alike). /attendance's hourwise/marks/exams sections have
     # independent fallbacks, so it is not gated this way.
-    gated = {"campus": vm["campus"]["show"], "academics": vm["academics"],
-             "fees": vm["fees"], "tools": vm["tools"]}
-    if not gated.get(vm["panel"], True):
+    #
+    # ONE predicate, page and API alike — see panel_has_data(). The "sync still
+    # owed" half exists because a first sign-in reaches a gated route before the
+    # background SCOPE fetch has run: 404ing there is a blank screen on a link
+    # the user just clicked, and /api/<panel> must agree or the page and its
+    # data disagree about whether the panel exists.
+    if not panel_has_data(vm):
         abort(404)
     return render_template(
         tpl, netid=netid, courses=vm["courses"], monthly=monthly_abs,
@@ -278,6 +333,7 @@ def presentation(vm):
         # stuck on "Loading…" with JS blocked (push.js repaints the same text).
         push_state=_push_ssr_state(netid),
         campus=vm["campus"],
+        nav_on=nav_on(vm),
         campus_props=_shell_off(vm, campus_island.block(campus_island.props(vm["campus"]))),
         tools=vm["tools"],
         # P7.1: whose IndexedDB rows this page may read. See layout.session_netid.

@@ -91,7 +91,9 @@ with sync_playwright() as p:
     d = page.evaluate("""() => {
       const nav = document.querySelector('.navbar.hidden');
       // P3.1 route model: real <a href> nav links, active carries aria-current="page"
-      const tabs = [...nav.querySelectorAll('nav a[data-tab]')];
+      // :not([hidden]) — a gated page ships as a hidden data-gated placeholder
+      // that /api/nav arms after a first sign-in (PR #286); it is not a tab yet.
+      const tabs = [...nav.querySelectorAll('nav a[data-tab]:not([hidden])')];
       const on = tabs.find(t => t.getAttribute('aria-current') === 'page');
       const off = tabs.find(t => t.getAttribute('aria-current') !== 'page');
       const end = [...nav.querySelector('.navbar-end').children];
@@ -182,7 +184,9 @@ with sync_playwright() as p:
     }""", timeout=5000)
     moved = page.evaluate("""() => {
       const nav = document.querySelector('.navbar.hidden');
-      const tabs = [...nav.querySelectorAll('nav a[data-tab]')];
+      // :not([hidden]) — a gated page ships as a hidden data-gated placeholder
+      // that /api/nav arms after a first sign-in (PR #286); it is not a tab yet.
+      const tabs = [...nav.querySelectorAll('nav a[data-tab]:not([hidden])')];
       const bg = t => getComputedStyle(t).backgroundColor;
       const on = tabs.find(t => t.getAttribute('aria-current') === 'page');
       return {path: location.pathname, on: on.dataset.tab, onBg: bg(on),
@@ -195,7 +199,9 @@ with sync_playwright() as p:
     # also draws the same currentColor bar the mobile dock uses
     ind = page.evaluate("""() => {
       const nav = document.querySelector('.navbar.hidden');
-      const tabs = [...nav.querySelectorAll('nav a[data-tab]')];
+      // :not([hidden]) — a gated page ships as a hidden data-gated placeholder
+      // that /api/nav arms after a first sign-in (PR #286); it is not a tab yet.
+      const tabs = [...nav.querySelectorAll('nav a[data-tab]:not([hidden])')];
       const style = t => { const cs = getComputedStyle(t, '::after');
         return {h: cs.height, bg: cs.backgroundColor, pos: cs.position,
                 w: cs.width, left: cs.left, right: cs.right}; };
@@ -361,9 +367,12 @@ with sync_playwright() as p:
         dockTop: Math.round(dr.top),
         sheetTop: Math.round(r.top),
         viewportH: window.innerHeight,
-        rows: [...sheet.querySelectorAll('a')].length,
-        rowLabels: [...sheet.querySelectorAll('a .dock-tile-label')].map(x => x.textContent.trim()),
-        tiles: sheet.querySelectorAll('.dock-tile').length,
+        // Only the rows a user can SEE. A gated page ships as a data-gated +
+        // hidden placeholder so /api/nav can arm it after a first sign-in
+        // without a reload (PR #286); it is not a tappable row until then.
+        rows: [...sheet.querySelectorAll('a:not([hidden])')].length,
+        rowLabels: [...sheet.querySelectorAll('a:not([hidden]) .dock-tile-label')].map(x => x.textContent.trim()),
+        tiles: sheet.querySelectorAll('.dock-tile:not([hidden])').length,
         cols: getComputedStyle(sheet.firstElementChild).gridTemplateColumns.split(' ').length,
         // The expansion must ANIMATE. A jump still passes a height check, so
         // assert the transition itself is wired to grid-template-rows.
@@ -392,7 +401,7 @@ with sync_playwright() as p:
 
     # A row tap must navigate AND leave the sheet closed behind the new route.
     first_row = sh['rowLabels'][0]
-    page.click('#dock-more-sheet a')
+    page.click('#dock-more-sheet a:not([hidden])')
     page.wait_for_load_state('networkidle')
     page.wait_for_timeout(300)
     after = page.evaluate("""() => ({
