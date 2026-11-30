@@ -342,7 +342,7 @@ def _merge_fetch_result(existing, res, netid=None):
     if "portal_fees" in res:
         portal_fees_json = json.dumps(res["portal_fees"])
     else:
-        # A pre-v20 restore or a hand-made test row has no such column: read
+        # A pre-v20 restore or a hand-made test row lacks that column: read
         # defensively, exactly like fb_open above, so a missing key can never
         # 500 the login path.
         try:
