@@ -366,6 +366,65 @@ def t_garbage_amounts_never_crash_or_print_none():
     assert "None" not in str(v)
 
 
+def t_portal_fee_page_parses_by_header():
+    """StudentFeePayment.jsp -> the SCOPE dues shape, mapped by header LABEL.
+
+    The header row is the live one (verified 2026-11-30). The data row is
+    synthetic: both available accounts render "No fee Due Raised", so this
+    pins the column mapping, not real money.
+    """
+    from app.http_scraper import parse_fee_dues
+    html = (
+        "<table><thead><tr>"
+        "<th></th><th>Fee Type</th><th>Year / Month</th>"
+        "<th>Raised Amount (&#8377;)</th>"
+        "<th>Last Date for Fee Payment - Without Late Fee</th>"
+        "<th>Last Date for Fee Payment - With Late Fee</th>"
+        "<th>Fee + Late Fee(&#8377;)</th>"
+        "<th>Last Date for Fee Payment - With Penalty</th>"
+        "<th>Fee + Late Fee + Penalty (&#8377;)</th>"
+        "<th>Paid amount (&#8377;)</th><th>Concession amount (&#8377;)</th>"
+        "<th>Amount To Pay (&#8377;)</th><th>Minimum amount allowed (&#8377;)</th>"
+        "<th>Enter Amount to Pay (&#8377;)</th></tr></thead><tbody><tr>"
+        "<td></td><td>Exam Fees</td><td>NOVEMBER-2026</td>"
+        "<td>3,150.00</td><td>23-11-2026</td><td>24-11-2026</td><td>4,150.00</td>"
+        "<td>24-11-2026</td><td>5,150.00</td><td>0.00</td><td>0.00</td>"
+        "<td>3,150.00</td><td>3,150.00</td><td></td></tr></tbody></table>")
+    rows = parse_fee_dues(html)
+    assert len(rows) == 1, rows
+    r = rows[0]
+    assert r["amounttopay"] == 3150.0, r
+    assert r["paidamount"] == 0.0, r
+    assert r["feetype"] == "Exam Fees", r
+    assert r["academicyear"] == "NOVEMBER-2026", r
+    assert r["lastdateforfeepaymentwithoutlatefee"] == "23-11-2026", r
+    assert r["penaltydate"] == "24-11-2026", r
+    assert r["feewithlatefee"] == 4150.0, r      # "Fee + Late Fee(", not the penalty column
+
+
+def t_portal_fee_page_empty_is_zero_dues():
+    """The live empty answer ("No fee Due Raised") is [] — not an error."""
+    from app.http_scraper import parse_fee_dues
+    html = ("<table><tr><th>Fee Type</th><th>Amount To Pay (&#8377;)</th></tr>"
+            "<tr><td colspan=6>No fee Due Raised</td></tr></table>")
+    assert parse_fee_dues(html) == []
+
+
+def t_portal_fees_are_the_dues_authority_when_scope_op_is_gone():
+    """With the SCOPE op unpublished, the portal rows carry the dues."""
+    portal = [{"feetype": "Exam Fees", "academicyear": "NOVEMBER-2026",
+               "amounttopay": 3150.0, "paidamount": 0.0,
+               "lastdateforfeepaymentwithoutlatefee": "23-11-2026",
+               "penaltydate": "24-11-2026", "enddate": "24-11-2026",
+               "feewithlatefee": 4150.0, "penaltystatus": 0}]
+    v = _fees_view(_scope(exam_rows=[]), {"fees"}, portal_fees=portal)
+    assert v is not None and v["due"] == 3150.0, v
+    assert len(v["dues"]) == 1, v
+    # no portal rows -> unchanged: nothing owed, nothing rendered
+    assert _fees_view({"getStudentExamFeesDetails": {"data": [], "ts": 1}},
+                      {"fees"}, portal_fees=[]) is None
+
+
 TESTS = [
     ("##-split parser: fixture row -> fields (+ junk rows)", t_parser_fixture_row_fields),
     ("dues: paid==total + trailing 0 -> 0", t_dues_zero_when_paid_equals_total),
@@ -388,6 +447,10 @@ TESTS = [
     ("dates parse day-first, render one way", t_dates_parse_day_first_and_render_one_way),
     ("year header never duplicates the total", t_year_header_never_duplicates_the_total),
     ("garbage amounts never crash or print None", t_garbage_amounts_never_crash_or_print_none),
+    ("portal fee page parses by header label", t_portal_fee_page_parses_by_header),
+    ("portal fee page empty = zero dues", t_portal_fee_page_empty_is_zero_dues),
+    ("portal fees are the dues authority when the SCOPE op is gone",
+     t_portal_fees_are_the_dues_authority_when_scope_op_is_gone),
 ]
 
 if __name__ == "__main__":
