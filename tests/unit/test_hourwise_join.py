@@ -1,6 +1,6 @@
 """Hourwise join — self-contained suite (temp DATA_DIR, seeded in-test).
 
-Covers the join contract (DESIGN-followed grid, "Detailed attendance"):
+Covers the join contract (DESIGN-followed grid, "Hourly Attendance"):
 weekday match against the user's group slots, missing hour key = no class
 (never an absence), OD never counted as absent, slot-miss fallback (NULL code
 / CL / custom / no row) = state kept but no subject name, period 7 unknown
@@ -246,7 +246,7 @@ def t_feature_off_no_join():
             os.environ.pop("SCOPE_FEATURES", None)
         else:
             os.environ["SCOPE_FEATURES"] = prev
-    assert "Detailed attendance" not in html, "section must be hidden"
+    assert "Hourly Attendance" not in html, "section must be hidden"
     assert "15 Oct · 1h" in html, "old count chip must render verbatim"
 
 
@@ -255,7 +255,7 @@ def t_feature_on_grid_render():
     data = _hourwise_data(NETID, GK)
     assert data and data[3] > 0, data
     for want in (
-        "Detailed attendance",                       # section title
+        "Hourly Attendance",                       # section title
         'id="hourwise-months"',
         'data-month="Oct 2026"',                     # month dropdown row
         # the section's month rows come from SCOPE months, never the portal guard
@@ -281,7 +281,7 @@ def t_scope_empty_renders_as_today():
     try:
         assert _hourwise_data(NETID, GK) is None, "empty scope -> no join"
         html = _get(env="hourwise")
-        assert "Detailed attendance" not in html and "15 Oct · 1h" in html, \
+        assert "Hourly Attendance" not in html and "15 Oct · 1h" in html, \
             "empty scope must render today's Absences card unchanged"
     finally:
         row = A.db()
@@ -301,7 +301,7 @@ def t_no_group_renders_as_today():
     try:
         assert _hourwise_data(NETID, GK) is None, "no slots -> no join"
         html = _get(env="hourwise")
-        assert "Detailed attendance" not in html and "15 Oct · 1h" in html, \
+        assert "Hourly Attendance" not in html and "15 Oct · 1h" in html, \
             "no timetable group must render today's Absences card unchanged"
     finally:
         row = A.db()
