@@ -1,4 +1,4 @@
-"""Navbar DUT (18 checks): desktop bar sheds the netid echo, the selected tab
+"""Navbar DUT (34 checks): desktop bar sheds the netid echo, the selected tab
 has a perceivable tint (daisyUI .btn-active is a no-op on this dark surface),
 the sync caption is a relative age to the right of the refresh button and
 disappears when fresh, the mobile bar shows no version badge, the wordmark
@@ -90,9 +90,10 @@ with sync_playwright() as p:
 
     d = page.evaluate("""() => {
       const nav = document.querySelector('.navbar.hidden');
-      const tabs = [...nav.querySelectorAll('[role="tab"]')];
-      const on = tabs.find(t => t.getAttribute('aria-selected') === 'true');
-      const off = tabs.find(t => t.getAttribute('aria-selected') === 'false');
+      // P3.1 route model: real <a href> nav links, active carries aria-current="page"
+      const tabs = [...nav.querySelectorAll('nav a[data-tab]')];
+      const on = tabs.find(t => t.getAttribute('aria-current') === 'page');
+      const off = tabs.find(t => t.getAttribute('aria-current') !== 'page');
       const end = [...nav.querySelector('.navbar-end').children];
       const sync = nav.querySelector('.sync-line');
       const refresh = nav.querySelector('[data-refresh]');
@@ -107,7 +108,15 @@ with sync_playwright() as p:
         syncTitle: sync.title,
         endOrder: end.map(c => c.tagName + (c.dataset && c.dataset.refresh ? ':refresh' : '')),
         overflow: document.documentElement.scrollWidth - window.innerWidth,
-        gutter: parseFloat(getComputedStyle(document.querySelector('main')).paddingLeft)
+        gutter: parseFloat(getComputedStyle(document.querySelector('main')).paddingLeft),
+        navTabs: tabs.map(t => t.dataset.tab),
+        // The phone dock must not exist here. This is the check that was
+        // missing: an ungated unlayered `display:flex` on the anchor outranked
+        // the `lg:hidden` utility and parked the mobile dock over the desktop
+        // page while every other desktop assertion still passed.
+        dockAnchor: getComputedStyle(document.querySelector('.dock-sheet-anchor')).display,
+        dockBox: (() => { const r = document.querySelector('.dock').getBoundingClientRect();
+                          return {w: Math.round(r.width), h: Math.round(r.height)}; })()
       };
     }""")
     nav_bg = rgb(page.evaluate("() => getComputedStyle(document.querySelector('.navbar.hidden')).backgroundColor"))
@@ -117,31 +126,38 @@ with sync_playwright() as p:
     r_on, r_off = contrast(rgb(d['onBg'], nav_bg), nav_bg), contrast(rgb(d['offBg'], nav_bg), nav_bg)
     check('desktop: selected tab tint vs navbar >= 1.15:1', r_on >= 1.15, f"{d['onTab']} = {d['onBg']} -> {r_on:.3f}:1")
     check('desktop: unselected tab stays flush with navbar', d['offBg'] in ('rgba(0, 0, 0, 0)', 'transparent'), f"{d['offBg']} -> {r_off:.3f}:1")
+    # endOrder is [pill?, refresh, sync-caption]. The offline pill leads the
+    # cluster and is hidden online, so drop exactly one leading SPAN before the
+    # order assertion; a logout anchor or a second caption still fails.
+    order = list(d['endOrder'])
+    if order[:1] == ['SPAN'] and order.count('SPAN') == 2:
+        order = order[1:]
     check('desktop: caption follows the refresh button in the DOM (no logout anchor — it lives in Settings now)',
-          d['endOrder'] == ['BUTTON', 'SPAN'], str(d['endOrder']))
+          order == ['BUTTON', 'SPAN'], f"{d['endOrder']} -> {order}")
     check('desktop: fresh sync shows no caption', d['syncText'] == '' and d['syncDisplay'] == 'none',
           f"text={d['syncText']!r} display={d['syncDisplay']}")
 
-    # caption formatting across every age bucket (drives renderSyncLines directly)
+    # caption formatting across every age bucket. W5.4: renderSyncLines() died with
+    # dash.js; a quiet revalidate is what re-writes the caption now (refresh.ts).
     ages = [(900, '(15m ago)'), (7200, '(2h ago)'), (200000, '(2d ago)'), (0, 'Never synced'), (120, '')]
     got = []
     for age, want in ages:
         ts = 0 if age == 0 else int(__import__('time').time()) - age
-        got.append(page.evaluate("""(ts) => {
+        got.append(page.evaluate("""async (ts) => {
           const el = document.querySelector('.navbar.hidden .sync-line');
           el.dataset.ts = String(ts);
-          renderSyncLines();
+          window.__osrmSyncCaption();
           return {text: el.textContent, display: getComputedStyle(el).display, title: el.title !== ''};
         }""", ts) | {'want': want})
     check('desktop: caption format per age bucket',
           all(g['text'] == g['want'] for g in got) and got[-1]['display'] == 'none' and all(g['title'] for g in got),
           json.dumps([(g['want'], g['text']) for g in got]))
 
-    geo = page.evaluate("""() => {
+    geo = page.evaluate("""async () => {
       const nav = document.querySelector('.navbar.hidden');
       const sync = nav.querySelector('.sync-line'), refresh = nav.querySelector('[data-refresh]');
       sync.dataset.ts = String(Math.floor(Date.now() / 1000) - 900);
-      renderSyncLines();
+      window.__osrmSyncCaption();
       const sr = sync.getBoundingClientRect(), rr = refresh.getBoundingClientRect();
       return {visible: getComputedStyle(sync).display !== 'none',
               gap: sr.x - rr.right, within: sr.right <= nav.getBoundingClientRect().right};
@@ -151,25 +167,40 @@ with sync_playwright() as p:
     page.reload(wait_until='networkidle')   # restore server-rendered state
 
     page.click('#tab-attendance-tab')
-    page.wait_for_timeout(300)
+    # A soft swap (web/src/nav/softNav.ts) fires no load event, and the tint is a
+    # background-color TRANSITION: 300 ms after the click it can still be mid-flight
+    # (measured as prevBg oklab(1 0 0 / 0.0066) instead of transparent — the flake
+    # this replaced). Wait for the route AND for the transition to land.
+    page.wait_for_function(
+        "() => location.pathname === '/attendance' && !!document.getElementById('tab-attendance')",
+        timeout=10000)
+    page.wait_for_function("""() => {
+      const nav = document.querySelector('.navbar.hidden');
+      const d = [...nav.querySelectorAll('nav a[data-tab]')].find(t => t.dataset.tab === 'dashboard');
+      const bg = getComputedStyle(d).backgroundColor;
+      return bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
+    }""", timeout=5000)
     moved = page.evaluate("""() => {
-      const tabs = [...document.querySelectorAll('.navbar.hidden [role="tab"]')];
+      const nav = document.querySelector('.navbar.hidden');
+      const tabs = [...nav.querySelectorAll('nav a[data-tab]')];
       const bg = t => getComputedStyle(t).backgroundColor;
-      return {on: tabs.find(t => t.getAttribute('aria-selected') === 'true').dataset.tab,
-              onBg: bg(tabs.find(t => t.getAttribute('aria-selected') === 'true')),
+      const on = tabs.find(t => t.getAttribute('aria-current') === 'page');
+      return {path: location.pathname, on: on.dataset.tab, onBg: bg(on),
               prevBg: bg(tabs.find(t => t.dataset.tab === 'dashboard'))};
     }""")
-    check('desktop: tint follows the tab you select', moved['on'] == 'attendance'
+    check('desktop: tint follows the route you navigate to', moved['path'] == '/attendance'
+          and moved['on'] == 'attendance'
           and moved['prevBg'] in ('rgba(0, 0, 0, 0)', 'transparent'), json.dumps(moved))
-    # state must not be carried by color alone (WCAG 1.4.1): the selected tab
+    # state must not be carried by color alone (WCAG 1.4.1): the selected route
     # also draws the same currentColor bar the mobile dock uses
     ind = page.evaluate("""() => {
-      const tabs = [...document.querySelectorAll('.navbar.hidden [role="tab"]')];
+      const nav = document.querySelector('.navbar.hidden');
+      const tabs = [...nav.querySelectorAll('nav a[data-tab]')];
       const style = t => { const cs = getComputedStyle(t, '::after');
         return {h: cs.height, bg: cs.backgroundColor, pos: cs.position,
                 w: cs.width, left: cs.left, right: cs.right}; };
-      const on = tabs.find(t => t.getAttribute('aria-selected') === 'true');
-      const off = tabs.find(t => t.getAttribute('aria-selected') === 'false');
+      const on = tabs.find(t => t.getAttribute('aria-current') === 'page');
+      const off = tabs.find(t => t.getAttribute('aria-current') !== 'page');
       return {on: style(on), off: style(off),
               pillW: Math.round(on.getBoundingClientRect().width),
               padW: on.clientWidth};   /* ::after offsets resolve against the PADDING box */
@@ -193,24 +224,30 @@ with sync_playwright() as p:
     # content, and pinned the navbars to the viewport edges — so the bar can
     # neither take layout width nor sit above the navbar, and one navW value
     # must hold across a marks round-trip.
-    cycle = page.evaluate("""async () => {
-      const navW = () => +[...document.querySelectorAll('.navbar')].filter(n => getComputedStyle(n).display !== 'none')[0].getBoundingClientRect().width.toFixed(1);
-      const out = {gutter: getComputedStyle(document.documentElement).scrollbarGutter, widths: []};
-      const sleep = ms => new Promise(r => setTimeout(r, ms));
-      for (const tab of ['dashboard', 'marks', 'dashboard']) {
-        document.getElementById('tab-' + tab + '-tab').click();
-        await sleep(150);
-        out.widths.push(navW());
-      }
-      return out;
-    }""")
+    # P3.1: real routes — navbar width must hold across a marks round-trip.
+    # marks is taller than the viewport; its overlay scrollbar appearing must
+    # not resize/narrow the bar (DESIGN §10.14). Measure per real navigation.
+    navw = []
+    for rt in ['/', '/marks', '/']:
+        page.goto(f'{BASE}{rt}', wait_until='networkidle')
+        page.wait_for_timeout(400)
+        navw.append(page.evaluate("""() => +[...document.querySelectorAll('.navbar')]
+            .filter(n => getComputedStyle(n).display !== 'none')[0]
+            .getBoundingClientRect().width.toFixed(1)"""))
+    gutter_mode = page.evaluate("() => getComputedStyle(document.documentElement).scrollbarGutter")
     check('desktop: no reserved gutter + navbar width identical across a marks round-trip',
-          cycle['gutter'] == 'auto' and len(set(cycle['widths'])) == 1,
-          json.dumps(cycle))
+          gutter_mode == 'auto' and len(set(navw)) == 1,
+          json.dumps({'gutter': gutter_mode, 'widths': navw}))
+    page.goto(f'{BASE}/', wait_until='networkidle')
+    page.wait_for_timeout(300)
     check('desktop: no horizontal overflow', d['overflow'] <= 0, str(d['overflow']))
+    check('desktop: every page is in the navbar, and no phone dock leaks onto the page',
+          d['navTabs'] == ['dashboard', 'timetable', 'marks', 'attendance', 'settings']
+          and d['dockAnchor'] == 'none' and d['dockBox'] == {'w': 0, 'h': 0},
+          f"{d['navTabs']} anchor={d['dockAnchor']} dock={d['dockBox']}")
     # DESIGN.md §5: uniform 15px edge — main and navbar share .edge-x, whose
     # left inset = max(15px, reserved scrollbar strip) (headless overlay
-    # scrollbars reserve 0 -> 15px; see dashboard.html style block)
+    # scrollbars reserve 0 -> 15px; see home.html style block)
     check('desktop: page gutter = 15px (lg column, matches navbar edge-x)',
           d['gutter'] == 15, f"gutter={d['gutter']}px")
     ctx.close()
@@ -249,6 +286,8 @@ with sync_playwright() as p:
         logoCentre: (() => { const r = nav.querySelector('img').getBoundingClientRect(); return Math.round((r.x + r.right) / 2 * 10) / 10; })(),
         navCentre: (() => { const r = nav.getBoundingClientRect(); return Math.round((r.x + r.right) / 2 * 10) / 10; })(),
         dockTabs: [...document.querySelectorAll('.dock [data-tab]')].map(x => x.dataset.tab),
+        dockMoreSlot: !!document.getElementById('dock-more-btn'),
+        dockButtons: document.querySelectorAll('.dock > *').length,
         overflow: document.documentElement.scrollWidth - window.innerWidth,
         // On failure the FAIL line must NAME the overflowing element (env
         // font-metric changes moved this by 8px on the Ubuntu 26 runner):
@@ -296,46 +335,131 @@ with sync_playwright() as p:
     check('mobile: wordmark centred in the bar (both icon controls sit outside it)',
           abs(m['logoCentre'] - m['navCentre']) <= 1,
           f"logoCentre={m['logoCentre']} navCentre={m['navCentre']}")
-    # Dock carries Settings' old slot to Tools. With no SCOPE feature seeded
-    # the Tools tab hides entirely, so the dock is the four core tabs and
-    # Settings must still be reachable — via the gear, its only route.
-    check('mobile: dock is Dashboard/Attendance/Timetable/Marks (+Tools when SCOPE data exists) and never Settings',
-          m['dockTabs'][:4] == ['dashboard', 'attendance', 'timetable', 'marks']
-          and m['dockTabs'] in (['dashboard', 'attendance', 'timetable', 'marks'],
-                                ['dashboard', 'attendance', 'timetable', 'marks', 'tools'])
-          and 'settings' not in m['dockTabs'],
-          str(m['dockTabs']))
+    # Five slots, and the middle one is More. The four daily pages keep their
+    # one-tap slot; everything else opens in the More sheet, so Settings is no
+    # longer a dock entry (it is a sheet row + the navbar gear).
+    check('mobile: dock is exactly Dashboard/Timetable/More/Marks/Attendance',
+          m['dockTabs'] == ['dashboard', 'timetable', 'marks', 'attendance']
+          and m['dockMoreSlot'] and m['dockButtons'] == 5,
+          f"{m['dockTabs']} more={m['dockMoreSlot']} buttons={m['dockButtons']}")
+
+    # ── The More sheet: closed by default, grows up, rows reachable ────────
+    page.click('#dock-more-btn')
+    page.wait_for_timeout(450)          # --t-sheet is 320ms
+    sh = page.evaluate("""() => {
+      const sheet = document.getElementById('dock-more-sheet');
+      const btn = document.getElementById('dock-more-btn');
+      const dock = document.querySelector('.dock');
+      const r = sheet.getBoundingClientRect(), dr = dock.getBoundingClientRect();
+      return {
+        open: sheet.hasAttribute('data-open'),
+        expanded: btn.getAttribute('aria-expanded'),
+        height: Math.round(r.height),
+        // grows UP: the sheet's bottom edge meets the bar's top edge, so the
+        // sheet paints above the bar and never below the viewport.
+        sheetBottom: Math.round(r.bottom),
+        dockTop: Math.round(dr.top),
+        sheetTop: Math.round(r.top),
+        viewportH: window.innerHeight,
+        rows: [...sheet.querySelectorAll('a')].length,
+        rowLabels: [...sheet.querySelectorAll('a .dock-tile-label')].map(x => x.textContent.trim()),
+        tiles: sheet.querySelectorAll('.dock-tile').length,
+        cols: getComputedStyle(sheet.firstElementChild).gridTemplateColumns.split(' ').length,
+        // The expansion must ANIMATE. A jump still passes a height check, so
+        // assert the transition itself is wired to grid-template-rows.
+        dur: getComputedStyle(sheet).transitionDuration,
+        animProp: getComputedStyle(sheet).transitionProperty,
+        inert: sheet.firstElementChild.hasAttribute('inert'),
+        visible: getComputedStyle(sheet).visibility
+      };
+    }""")
+    check('mobile: More grows the dock up out of the bar (bottom edge meets the bar top)',
+          sh['open'] and sh['height'] >= 58
+          and abs(sh['sheetBottom'] - sh['dockTop']) <= 1
+          and sh['sheetTop'] < sh['dockTop'] and sh['sheetTop'] >= 0
+          and sh['visible'] == 'visible',
+          f"h={sh['height']} rows={sh['rows']} sheetTop={sh['sheetTop']} sheetBottom={sh['sheetBottom']} dockTop={sh['dockTop']} vis={sh['visible']}")
+    check('mobile: the expansion is a transition on grid-template-rows, not a jump',
+          'grid-template-rows' in sh['animProp'] and sh['dur'].startswith('0.32'),
+          f"property={sh['animProp']} duration={sh['dur']}")
+    check('mobile: More sets aria-expanded=true and un-inerts the expansion',
+          sh['expanded'] == 'true' and not sh['inert'],
+          f"expanded={sh['expanded']} inert={sh['inert']}")
+    check('mobile: the expansion is dock tiles (3 per row), one per remaining page + Settings',
+          sh['tiles'] == sh['rows'] and sh['cols'] == 3 and sh['rows'] >= 1
+          and 'Settings' in sh['rowLabels'] and 'More' not in sh['rowLabels'],
+          f"tiles={sh['tiles']} cols={sh['cols']} {sh['rowLabels']}")
+
+    # A row tap must navigate AND leave the sheet closed behind the new route.
+    first_row = sh['rowLabels'][0]
+    page.click('#dock-more-sheet a')
+    page.wait_for_load_state('networkidle')
+    page.wait_for_timeout(300)
+    after = page.evaluate("""() => ({
+      path: location.pathname,
+      open: document.getElementById('dock-more-sheet').hasAttribute('data-open'),
+      expanded: document.getElementById('dock-more-btn').getAttribute('aria-expanded')
+    })""")
+    check('mobile: a More row navigates and the sheet closes on the way out',
+          after['path'] != '/' and not after['open'] and after['expanded'] == 'false',
+          f"{first_row} -> {json.dumps(after)}")
+
+    # Escape closes (keyboard exit) — reopen first.
+    page.click('#dock-more-btn')
+    page.wait_for_timeout(400)
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(400)
+    esc = page.evaluate("""() => ({
+      open: document.getElementById('dock-more-sheet').hasAttribute('data-open'),
+      expanded: document.getElementById('dock-more-btn').getAttribute('aria-expanded'),
+      h: Math.round(document.getElementById('dock-more-sheet').getBoundingClientRect().height),
+      // what is actually PAINTED: the inner grid item's height. The sheet
+      // itself keeps a 1px border + the inner's padding even at 0fr — that
+      // strip is invisible (visibility:hidden), so height alone is the wrong
+      // signal. Zero inner height is what "collapsed" really means.
+      inner: Math.round(document.getElementById('dock-more-sheet').firstElementChild.getBoundingClientRect().height),
+      vis: getComputedStyle(document.getElementById('dock-more-sheet')).visibility
+    })""")
+    check('mobile: Escape closes the More sheet to nothing visible',
+          not esc['open'] and esc['expanded'] == 'false'
+          and esc['inner'] == 0 and esc['vis'] == 'hidden',
+          json.dumps(esc))
     page.click('.navbar-end [data-tab=settings]')
-    page.wait_for_timeout(250)
+    page.wait_for_load_state('networkidle')
+    page.wait_for_timeout(300)
     st = page.evaluate("""() => ({
-        shown: getComputedStyle(document.getElementById('tab-settings')).display,
-        hash: location.hash,
-        dashboardShown: getComputedStyle(document.getElementById('tab-dashboard')).display,
+        path: location.pathname,
+        settingsPresent: !!document.getElementById('tab-settings'),
+        dashboardPresent: !!document.getElementById('tab-dashboard'),
+        gearCurrent: document.querySelector('.navbar-end [data-tab=settings]').getAttribute('aria-current'),
         gearActive: document.querySelector('.navbar-end [data-tab=settings]').classList.contains('dock-active')
       })""")
-    check('mobile: settings gear is the only route to Settings and it switches the tab',
-          st['shown'] != 'none' and st['dashboardShown'] == 'none' and st['hash'] == '#settings',
+    check('mobile: settings gear is the only route to Settings and it navigates',
+          st['path'] == '/settings' and st['settingsPresent'] and not st['dashboardPresent']
+          and st['gearCurrent'] == 'page',
           json.dumps(st))
-    page.go_back()
-    page.wait_for_timeout(250)
-    page.goto(f'{BASE}/#settings', wait_until='networkidle')
-    page.wait_for_timeout(400)
+    # Settings is reachable twice on a phone: the navbar gear and a More row.
+    # It is NOT a dock slot any more — the middle slot is More.
+    gear = page.evaluate("() => ({inSheet: !!document.querySelector('#dock-more-sheet a[data-tab=settings]'), inDock: !!document.querySelector('.dock a[data-tab=settings]')})")
+    check('mobile: Settings has two routes (navbar gear + More row), not a dock slot',
+          gear['inSheet'] and not gear['inDock'],
+          json.dumps(gear))
     back = page.evaluate("""() => ({
-        shown: getComputedStyle(document.getElementById('tab-settings')).display,
-        active: document.querySelector('.navbar-end [data-tab=settings]').getAttribute('aria-selected'),
+        path: location.pathname,
+        gearCurrent: document.querySelector('.navbar-end [data-tab=settings]').getAttribute('aria-current'),
         overflow: document.documentElement.scrollWidth - window.innerWidth
       })""")
-    check('mobile: #settings hash restores the tab with the gear marked selected',
-          back['shown'] != 'none' and back['active'] == 'true' and back['overflow'] <= 0,
+    check('mobile: /settings route keeps the gear marked current (aria-current=page)',
+          back['path'] == '/settings' and back['gearCurrent'] == 'page' and back['overflow'] <= 0,
           json.dumps(back))
     # A visible caption grows the left cell; it must not push the wordmark off
     # centre or the settings gear off the right edge (the widest caption is
     # '(3d ago)' — pin the stale state, not just the fresh one).
-    stale = page.evaluate("""() => {
+    stale = page.evaluate("""async () => {
         const nav = document.querySelector('.navbar.lg\\\\:hidden');
         const el = nav.querySelector('.sync-line');
         el.dataset.ts = String(Math.floor(Date.now() / 1000) - 86400 * 3);
-        renderSyncLines();
+        window.__osrmSyncCaption();
         const lg = nav.querySelector('img').getBoundingClientRect();
         const n = nav.getBoundingClientRect();
         const gear = nav.querySelector('.navbar-end [data-tab=settings]').getBoundingClientRect();
