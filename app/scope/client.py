@@ -318,6 +318,13 @@ def _checked_text(status, body):
         msg = html.unescape(m.group(1)).strip()
         if "NumberFormatException" in msg:
             raise ScopeAuthError(f"SOAP credential fault: {msg}")
+        # A fault naming a method the service does not publish is PERMANENT:
+        # the upstream answered, this op just no longer exists. Raising it as
+        # a transport fault aborted the whole run, and an aborted run never
+        # stamps freshness — so one dead op froze every account at
+        # scope_fetched_at=0 and re-synced on every page visit (2026-11-30).
+        if "Cannot find dispatch method" in msg:
+            raise ScopeError(f"SOAP permanent fault: {msg}")
         raise ScopeTransportError(f"SOAP fault: {msg}")
     if status != 200:
         raise ScopeTransportError(f"HTTP {status}: {text[:200]}")
