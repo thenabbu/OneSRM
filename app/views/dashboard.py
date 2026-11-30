@@ -217,6 +217,20 @@ def nav_tabs(vm):
     return {tab: (has[tab] and (tab in feats)) if tab != "tools" else has[tab] for tab in has}
 
 
+def nav_on(vm):
+    """Gated tab id -> is its FEATURE enabled (regardless of current data)?
+
+    nav_tabs() answers "should the link be live now". This answers "may the
+    link exist at all". A placeholder is only honest for a tab that can still
+    arrive: rendering one for a DISABLED feature leaks a tab the server will
+    never serve, which the unit suite catches as "disabled tab leaked".
+    """
+    from app.scope.ops import enabled_features
+    feats = enabled_features()
+    return {"campus": "campus" in feats, "academics": "academics" in feats,
+            "fees": "fees" in feats, "tools": True}  # tools is not a SCOPE flag
+
+
 def presentation(vm):
     """Render one panel from panel_data()'s view model.
 
@@ -318,6 +332,7 @@ def presentation(vm):
         # stuck on "Loading…" with JS blocked (push.js repaints the same text).
         push_state=_push_ssr_state(netid),
         campus=vm["campus"],
+        nav_on=nav_on(vm),
         campus_props=_shell_off(vm, campus_island.block(campus_island.props(vm["campus"]))),
         tools=vm["tools"],
         # P7.1: whose IndexedDB rows this page may read. See layout.session_netid.
