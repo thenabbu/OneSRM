@@ -109,6 +109,109 @@ button, a, summary, label, [role=tab], .dock > * { touch-action: manipulation; u
   .pressable, .pressable:active { transition: none; transform: none; }
 }
 
+/* ── Dock "More" expansion ────────────────────────────────────────────────
+   Five dock slots; the middle one grows the dock upward to reveal the pages
+   that do not fit. The sheet and the bar are siblings inside
+   `.dock-sheet-anchor`, a container pinned to the bottom edge: the sheet is the
+   anchor's FIRST child and the bar its LAST, so the sheet renders immediately
+   above the bar and neither needs the other's height. (A hard-coded offset was
+   tried once and drifted: the bar measures 79px, not the 56px that was guessed.)
+
+   EVERYTHING here sits inside `@media (width < 64rem)`, and that is load
+   bearing. Unlayered custom CSS outranks Tailwind's utilities layer regardless
+   of source order, so an ungated `display:flex` on the anchor beat the
+   `lg:hidden` utility and left the phone dock parked over the desktop page.
+
+   The animation is a grid row going 0fr -> 1fr — the only way CSS animates to
+   the content's own height without JS measuring it. `display:none` is not used
+   because a display:none element cannot transition; closed is 0fr plus
+   visibility:hidden, and `inert` (dockMore.ts) keeps the tiles out of the tab
+   order. */
+@media (width < 64rem) {
+  .dock-sheet-anchor {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    pointer-events: none;              /* the gap above the bar stays tappable */
+    isolation: isolate;
+  }
+  .dock-sheet {
+    order: 0;
+    pointer-events: auto;
+    display: grid;
+    grid-template-rows: 0fr;
+    background: var(--color-base-200);
+    border-top: 1px solid var(--color-base-300);
+    visibility: hidden;
+    transition: grid-template-rows var(--t-sheet) var(--ease-out),
+                visibility 0s linear var(--t-sheet);
+  }
+  .dock-sheet[data-open] {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    transition: grid-template-rows var(--t-sheet) var(--ease-out),
+                visibility 0s;
+  }
+  .dock-sheet-inner {
+    overflow: hidden;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 8px;
+    /* Padding does NOT collapse with the 0fr track: the closed box still
+       measured 16px tall from its padding alone, which leaves an invisible
+       strip. Zero it while closed so collapsed means a 0-height box. */
+    transition: padding var(--t-sheet) var(--ease-out);
+  }
+  .dock-sheet:not([data-open]) .dock-sheet-inner { padding-block: 0; }
+  /* A tile, not a list row: the same icon-over-label language as the bar, so
+     the expansion reads as the dock growing rather than a panel opening. */
+  .dock-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 58px;                  /* DESIGN §5: 44px floor for a thumb */
+    padding: 6px 4px;
+    border-radius: var(--radius-box);
+    color: var(--color-base-content);
+  }
+  .dock-tile:active { background: var(--color-base-300); }
+  .dock-tile[aria-current="page"] {
+    background: color-mix(in oklab, var(--color-base-content) 10%, transparent);
+  }
+  .dock-tile-label { font-size: 0.6875rem; line-height: 1; }
+  /* The bar keeps its daisyUI geometry but stops being fixed itself: it is the
+     anchor's last child, so the sheet stacks on top of it. */
+  .dock-sheet-anchor > .dock {
+    order: 1;
+    position: static;
+    pointer-events: auto;
+    background: var(--color-base-200);
+  }
+  /* While open the two are ONE surface: the bar's own top border is the seam
+     between "bar" and "expansion", and keeping it made the expansion read as a
+     panel stacked on the dock instead of the dock growing. */
+  .dock-sheet[data-open] ~ .dock { border-top-color: transparent; }
+  .dock-more-slot { position: relative; }
+  .dock-more-slot[aria-expanded="true"] { color: var(--color-base-content); }
+  .dock-more-slot[aria-expanded="true"]::before {
+    content: "";
+    position: absolute;
+    left: 0.5rem; right: 0.5rem; top: 0;
+    height: 2px;
+    background: currentColor;          /* same cue as .dock-active */
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dock-sheet, .dock-sheet[data-open] { transition: none; }
+  }
+}
+
 /* ── Phase 6: avatar idle loops pause on weak devices and offscreen ──
    Pausing preserves the resolved pose (motion.css explains why). The tier
    is set by perf.js before first paint; .is-offscreen is toggled by the
