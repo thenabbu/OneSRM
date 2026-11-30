@@ -3,15 +3,15 @@
     "file": "assets/design-m1uS3-4X.js",
     "name": "design"
   },
-  "_jsxRuntime.module-CGY2FXwX.js": {
-    "file": "assets/jsxRuntime.module-CGY2FXwX.js",
+  "_jsxRuntime.module-tSRoX7n3.js": {
+    "file": "assets/jsxRuntime.module-tSRoX7n3.js",
     "name": "jsxRuntime.module",
     "imports": [
       "src/main.ts"
     ]
   },
   "src/islands/sync-age.tsx": {
-    "file": "assets/sync-age-CDsu8_BC.js",
+    "file": "assets/sync-age-BKeP5OmI.js",
     "name": "sync-age",
     "src": "src/islands/sync-age.tsx",
     "isDynamicEntry": true,
@@ -20,7 +20,7 @@
     ]
   },
   "src/main.ts": {
-    "file": "assets/app-CYs4aoNC.js",
+    "file": "assets/app-BDPPiwwZ.js",
     "name": "app",
     "src": "src/main.ts",
     "isEntry": true,
@@ -41,100 +41,100 @@
     ]
   },
   "src/panels/academics/AcademicsPanel.tsx": {
-    "file": "assets/AcademicsPanel-BvjyFbsG.js",
+    "file": "assets/AcademicsPanel-DzTl8Aav.js",
     "name": "AcademicsPanel",
     "src": "src/panels/academics/AcademicsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/attendance/AttendancePanel.tsx": {
-    "file": "assets/AttendancePanel-DU--KKUD.js",
+    "file": "assets/AttendancePanel-VnS0DKmR.js",
     "name": "AttendancePanel",
     "src": "src/panels/attendance/AttendancePanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/campus/CampusPanel.tsx": {
-    "file": "assets/CampusPanel-DarR_g1h.js",
+    "file": "assets/CampusPanel-pZ6LAH1L.js",
     "name": "CampusPanel",
     "src": "src/panels/campus/CampusPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/dashboard/DashboardPanel.tsx": {
-    "file": "assets/DashboardPanel-CJtTFSQO.js",
+    "file": "assets/DashboardPanel-DHPLgMPu.js",
     "name": "DashboardPanel",
     "src": "src/panels/dashboard/DashboardPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js",
+      "_jsxRuntime.module-tSRoX7n3.js",
       "_design-m1uS3-4X.js"
     ]
   },
   "src/panels/fees/FeesPanel.tsx": {
-    "file": "assets/FeesPanel-WLb_xURf.js",
+    "file": "assets/FeesPanel-D7A0UPDk.js",
     "name": "FeesPanel",
     "src": "src/panels/fees/FeesPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/marks/MarksPanel.tsx": {
-    "file": "assets/MarksPanel-C9X_lG9u.js",
+    "file": "assets/MarksPanel-hy0eYd-T.js",
     "name": "MarksPanel",
     "src": "src/panels/marks/MarksPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/settings/SettingsPanel.tsx": {
-    "file": "assets/SettingsPanel-Dl1zkdpZ.js",
+    "file": "assets/SettingsPanel-BDhSD3zY.js",
     "name": "SettingsPanel",
     "src": "src/panels/settings/SettingsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/timetable/TimetablePanel.tsx": {
-    "file": "assets/TimetablePanel-Cf_Y3-XK.js",
+    "file": "assets/TimetablePanel-DS547NVF.js",
     "name": "TimetablePanel",
     "src": "src/panels/timetable/TimetablePanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   },
   "src/panels/tools/ToolsPanel.tsx": {
-    "file": "assets/ToolsPanel-ByP8blNJ.js",
+    "file": "assets/ToolsPanel-CqCzZbWX.js",
     "name": "ToolsPanel",
     "src": "src/panels/tools/ToolsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-CGY2FXwX.js"
+      "_jsxRuntime.module-tSRoX7n3.js"
     ]
   }
 }
