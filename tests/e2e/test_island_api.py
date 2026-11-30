@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The 3 island read endpoints added in P7 (marks/timetable/tools).
+"""The island read endpoints added in P7 (marks/timetable).
 
 Why these three exist at all: /api/marks (app.py:741) serves raw stored JSON
 from before the island contract, and /api/timetable (blueprints/timetable.py)
@@ -57,8 +57,7 @@ def json_of(body):
         return None
 
 
-ISLAND_PATHS = ["/api/marks/island", "/api/timetable/island", "/api/tools/island",
-                "/api/dashboard"]
+ISLAND_PATHS = ["/api/marks/island", "/api/timetable/island", "/api/dashboard"]
 
 
 def check_anonymous():
@@ -78,7 +77,6 @@ def check_authenticated(token, label):
     expectations = {
         "/api/marks/island": ("subjects",),
         "/api/timetable/island": ("days",),
-        "/api/tools/island": ("rows",),
         # W5.1b: the dashboard grid repaints from this instead of re-fetching /.
         "/api/dashboard": ("profile",),
     }

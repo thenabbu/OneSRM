@@ -40,7 +40,6 @@ ROUTES = [
     ("/campus", "campus"),
     ("/academics", "academics"),
     ("/fees", "fees"),
-    ("/tools", "tools"),
     ("/settings", "settings"),
 ]
 
