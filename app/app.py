@@ -689,7 +689,6 @@ from .views.timetable import (  # noqa: E402,F401 — re-exported
     _day_slots,
     _save_timetable_group,
     _teacher_groups,
-    _tools_entries,
     _tt_att_sig,
     _tt_countdown,
     _tt_editor_enabled,
@@ -1027,7 +1026,7 @@ from .routes_push import (  # noqa: E402,F401 — re-exported
 # ignores it, and every failure path still returns 204 — a dropped click
 # beacon must never surface as an error in a student's console.
 _TAB_NAMES = frozenset({"dashboard", "attendance", "timetable", "marks",
-                        "campus", "academics", "fees", "tools", "settings"})
+                        "campus", "academics", "fees", "settings"})
 
 # The fixed vocabulary for "what inside a tab did they touch". A CLOSED set is
 # the whole point: `item` arrives from the browser, and an open vocabulary
@@ -1046,8 +1045,6 @@ _ITEM_NAMES = frozenset({
     "fees-breakdown",
     "academics-transcript",
     "academics-credits",
-    "tools-feedback",        # feedback fill flow
-    "tools-push",            # reminder settings
     "profile-card",
     "sync-button",           # the manual refresh control
     "settings-device",

@@ -47,7 +47,6 @@ from ..portal.parsers.timetable import DAY_ORDER
 from ..static_data import SLOTS, TIMETABLE_TIME_OFFSETS
 from . import timetable_island
 from .attendance import _join_attendance, _title_case
-from .campus import tools_campus_rows
 from .ticker import _exam_today, _now_next_from_slots
 
 log = __import__("logging").getLogger("opensrm")
@@ -88,30 +87,6 @@ def _budget_rows(courses):
 # cards campus_view() itself built. A row therefore cannot link to a page that
 # hides itself, and with nothing qualifying there is no list, no tab, no route
 # (the panel 404s). `op` is carried for the API contract, not as a gate.
-
-
-def _tools_entries(campus, fees, academics, hourwise):
-    """Rows for the Tools panel: [{"slug","label","hint","op","tab"}].
-
-    Takes the already-built panel view models — no second read of the cold
-    blob. Each argument is the data its destination renders, so None/falsy
-    means "that surface has nothing" and the row would be a dead link.
-    """
-    rows = []
-    if fees is not None:
-        rows.append({"slug": "fees", "label": "Fees", "hint": "Dues, payments and receipts",
-                     "op": "getFeeDetails", "tab": "fees"})
-    if academics is not None:
-        rows.append({"slug": "academics", "label": "Academics",
-                     "hint": "Results, grades and credits",
-                     "op": "getExamDetails", "tab": "academics"})
-    # hourwise renders inside the Attendance tab, not a panel of its own.
-    if hourwise:
-        rows.append({"slug": "hourwise", "label": "Attendance by hour",
-                     "hint": "Every period, joined to your timetable",
-                     "op": "getHourwiseAttendance", "tab": "attendance"})
-    rows.extend(tools_campus_rows((campus or {}).get("cards")))
-    return rows
 
 
 def _teacher_groups(faculty):

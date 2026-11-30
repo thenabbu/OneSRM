@@ -11,7 +11,7 @@ so this works on a clean CI checkout.
 Two passes, because the app's shape is data-dependent:
   full    — every route 200 and renders exactly its own panel.
   default — the same server, scope blob cleared: /campus /academics /fees
-            /tools must 404, never 200 with an empty <main>.
+            must 404, never 200 with an empty <main>.
 
 DATA_DIR must be shared with the gunicorn under test. BASE_URL defaults to the
 port the CI harness assigns.
@@ -42,10 +42,9 @@ ROUTES = {
     "/campus": "campus",
     "/academics": "academics",
     "/fees": "fees",
-    "/tools": "tools",
     "/settings": "settings",
 }
-GATED = ("/campus", "/academics", "/fees", "/tools")
+GATED = ("/campus", "/academics", "/fees")
 # A seeded zz9999 always has these (timetable slots, marks, personal details),
 # so the gate must not touch them.
 PLENTY_ANYWAY = ("/", "/attendance", "/timetable", "/marks", "/settings")

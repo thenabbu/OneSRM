@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""W6.3 + W7.5 — the network-cut suite: all nine routes offline, two-student
+"""W6.3 + W7.5 — the network-cut suite: all eight routes offline, two-student
 isolation, four SEPARATE logout-time wipe assertions, and W7's five exit
 assertions (no HTML precached is asserted by tests/unit/test_sw_precache_no_html.py;
 D, E and F below are the browser half).
@@ -8,7 +8,7 @@ Self-booting (test_dash_fit pattern): fresh DATA_DIR, rich seed + the SCOPE
 fixture blob, gunicorn on a free port, require_own_server guard. Served bytes are
 app/static/dist — the committed build — never a vite dev server, and the seed is
 the scope-enabled one: without SCOPE_FEATURES + scope_json /campus /academics
-/fees /tools 404 and the legs below would pass against four blank pages.
+/fees 404 and the legs below would pass against three blank pages.
 
 The seed env is DERIVED, not copied: SCOPE_FEATURES comes from
 app.scope.ops.FEATURES, which is the registry the server itself gates on. CI
@@ -16,15 +16,15 @@ already exports the same list; this file only needs to agree with the app, so it
 reads the app.
 
 Legs
-  A. nine routes: online load (island + rows, the positive control), cut the
+  A. eight routes: online load (island + rows, the positive control), cut the
      network, reload -> the WARMED SNAPSHOT is served (not the browser's error
      page and not the "no saved copy" 503), zero page exceptions, the student's
      own rendered data present (owner decision 2026-11-27: the cached document is
      the real page), another student's data absent, and:
        * the six Dexie-backed panels paint exactly the rows they painted online
          (`/` included, from its own cache path),
-       * /tools and /settings carry their own snapshot now, so they are asserted
-         the same way (offline rows == online rows).
+       * /settings carries its own snapshot now, so it is asserted the same
+         way (offline rows == online rows).
   B. two students on ONE device: A's rows cache, cookie swaps to B, B's page must
      paint B's rows and never A's — online AND with the network cut, which is the
      case a cache key without netid would fail. Plus the raw IndexedDB proof that
@@ -150,10 +150,9 @@ ROUTES = {
     "/campus":     ("campus",     "[data-island=campus] .card",                   "cache"),
     "/academics":  ("academics",  "[data-island=academics] .acad-srow",           "cache"),
     "/fees":       ("fees",       "[data-island=fees] section .grid", "cache"),
-    # Every route now carries its own warmed snapshot, so /tools and /settings
-    # are asserted the same way as the six Dexie panels: the offline document is
-    # the real page, so the row count must match the online one.
-    "/tools":      ("tools",      "[data-island=tools] > li",                     "cache"),
+    # /settings carries its own warmed snapshot, so it is asserted the same way
+    # as the six Dexie panels: the offline document is the real page, so the row
+    # count must match the online one.
     "/settings":   ("settings",   "[data-island=settings] [data-copy]",           "cache"),
 }
 
@@ -291,8 +290,8 @@ def run(ctx, pw):
     page_errors = []
     page.on("pageerror", lambda e: page_errors.append(str(e).splitlines()[0][:120]))
 
-    # ══ LEG A — nine routes with the network cut ═══════════════════════════
-    section("A. network cut on all nine routes")
+    # ══ LEG A — eight routes with the network cut ═══════════════════════════
+    section("A. network cut on all eight routes")
     page.goto(BASE + "/", wait_until="domcontentloaded")
     controlled = wait_controlled(page)
     check("A0: service worker takes control of the first page",
@@ -303,7 +302,7 @@ def run(ctx, pw):
     page.reload(wait_until="domcontentloaded")
     wait_settled(page)
 
-    # Warm the nine page snapshots; the suite asserts they are there rather than
+    # Warm the eight page snapshots; the suite asserts they are there rather than
     # trusting warmShells' log line.
     shell_keys = []
     for _ in range(80):
@@ -313,11 +312,11 @@ def run(ctx, pw):
                  const c = await caches.open(k);
                  return (await c.keys()).map(r => new URL(r.url).pathname)
                           .filter(p => p.startsWith('/__snap/') && !p.endsWith('/__owner')).sort(); }""")
-        if len(shell_keys) >= 9:
+        if len(shell_keys) >= 8:
             break
         page.wait_for_timeout(400)
-    check("A1: all nine page snapshots are warmed before the cut",
-          len(shell_keys) >= 9, f"{len(shell_keys)} snapshots: {shell_keys}")
+    check("A1: all eight page snapshots are warmed before the cut",
+          len(shell_keys) >= 8, f"{len(shell_keys)} snapshots: {shell_keys}")
 
     online_rows = {}
     for route, (island, sel, _mode) in ROUTES.items():
@@ -512,7 +511,7 @@ def run(ctx, pw):
     check("C0: pre-logout state is dirty on all four fronts (control)",
           pre["dbs"] and pre["shells"] >= 6,
           f"dbs={pre['dbs']} caches={pre['caches']} snapshot keys={pre['shells']} "
-          "(B's sparser seed renders fewer than nine routes)")
+          "(B's sparser seed renders fewer than eight routes)")
     page.evaluate("""() => { localStorage.setItem('attView', 'table');
                              sessionStorage.setItem('pwa-banner-dismissed', '1'); }""")
 
@@ -630,10 +629,10 @@ def run(ctx, pw):
                  const c = await caches.open(k);
                  return (await c.keys()).map(r => new URL(r.url).pathname)
                           .filter(p => p.startsWith('/__snap/') && !p.endsWith('/__owner')).sort(); }""")
-        if len(warmed) >= 9:
+        if len(warmed) >= 8:
             break
         page.wait_for_timeout(400)
-    check("D0b: nine page snapshots warmed on this device", len(warmed) >= 9,
+    check("D0b: eight page snapshots warmed on this device", len(warmed) >= 8,
           f"{len(warmed)} snapshots: {warmed}")
 
     # What a deploy changes, from the worker's point of view: a new precache
