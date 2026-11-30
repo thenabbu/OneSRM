@@ -93,39 +93,22 @@ jobs:
           # service. A bare `docker compose up -d` would reconcile the whole
           # project and recreate PROD from OPENSRM_TAG - they share one compose
           # file and one .env on that box.
-          ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "ubuntu@$OCLAB_HOST" "deploy-dev $SHA"
-
-      # The old probe curled the PUBLIC URL from the runner. Cloudflare answers a
-      # GitHub runner with 403 (every attempt, both deploys on 2026-11-26), so the
-      # job went red on a deploy that had in fact recreated the container and was
-      # serving the new bundle. Ask the box instead: the container's own
-      # HEALTHCHECK is the same /healthz, and comparing the running image id with
-      # `:dev-<sha>` proves the deploy shipped THIS build, not the previous one.
-      - name: Verify staging runs this build
-        env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
-          OCLAB_DEPLOY_SSH: ${{ secrets.OCLAB_DEPLOY_SSH }}
-          SHA: ${{ steps.ref.outputs.sha }}
-        run: |
-          set -eu
-          KEY="$(mktemp)"
-          trap 'rm -f "$KEY"' EXIT
-          printf '%s\n' "$OCLAB_DEPLOY_SSH" > "$KEY"
-          chmod 600 "$KEY"
-          for i in $(seq 1 24); do
-            OUT="$(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-              "ubuntu@$OCLAB_HOST" \
-              "docker inspect --format '{{.State.Health.Status}} {{.Image}}' opensrm-dev; docker image inspect --format '{{.Id}}' ghcr.io/thenabbu/opensrm:dev-$SHA" || true)"
-            HEALTH="$(printf '%s\n' "$OUT" | sed -n 1p | awk '{print $1}')"
-            RUNNING="$(printf '%s\n' "$OUT" | sed -n 1p | awk '{print $2}')"
-            WANT="$(printf '%s\n' "$OUT" | sed -n 2p)"
-            if [ "$HEALTH" = "healthy" ] && [ -n "$WANT" ] && [ "$RUNNING" = "$WANT" ]; then
-              echo "staging runs dev-$SHA, healthy after $i attempt(s)"
-              exit 0
-            fi
-            echo "attempt $i: health=$HEALTH running=$RUNNING want=$WANT"
-            sleep 5
-          done
-          echo "::error::staging never ran dev-$SHA healthy (see the attempts above)"
-          exit 1
+          #
+          # It already proves the deploy: it pulls :dev-<sha>, retags the local
+          # name the compose file uses, recreates the service, polls staging
+          # /healthz from the box until 200, and exits non-zero on any failure.
+          #
+          # The key is a FORCED COMMAND. It runs this one script and refuses
+          # everything else ("refused: unknown verb 'docker'"), so a verification
+          # step cannot `docker inspect` over it - the previous attempt here did
+          # exactly that and went red 24/24 on a deploy that had worked. Verify
+          # from the verb's own output instead.
+          OUT="$(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+            "ubuntu@$OCLAB_HOST" "deploy-dev $SHA")"
+          printf '%s\n' "$OUT"
+          # The identity the box just deployed, in its own words.
+          printf '%s\n' "$OUT" | grep -qx "deployed=$SHA" \
+            || { echo "::error::the box deployed something other than dev-$SHA"; exit 1; }
+          printf '%s\n' "$OUT" | grep -q "^healthz 200" \
+            || { echo "::error::staging never answered /healthz with 200"; exit 1; }
+          echo "staging is on dev-$SHA and healthy"
