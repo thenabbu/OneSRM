@@ -52,10 +52,12 @@ export const dashboardProps = z.object({
   profile: profileProps,
   ticker: z
     .object({
-      state: z.enum(['now', 'up', 'done']),
+      state: z.enum(['now', 'up', 'done', 'exam']),
       prev: classRow.nullable(),
       now: classRow.nullable(),
       next: classRow.nullable(),
+      /** exam day — the rows replace the class ticker (today.html's branch). */
+      exam: z.array(examRow).nullish(),
     })
     .nullable(),
   week: z.object({
