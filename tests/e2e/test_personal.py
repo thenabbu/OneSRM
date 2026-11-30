@@ -230,7 +230,7 @@ with sync_playwright() as p:
     s = page.evaluate(STRUCT)
 
     check('desktop: Settings = personal row + Notifications card + Log out row + Delete my data row',
-          s['stackKids'] == ['personal-details', 'push-card', 'a', 'delete-account-btn'],
+          s['stackKids'] == ['brand-banner', 'personal-details', 'push-card', 'a', 'delete-account-btn'],
           str(s['stackKids']))
     check('desktop: exactly one /logout link, inside Settings, none in navbar',
           s['logoutN'] == 1 and s['logoutInSettings'] and not s['logoutInNavbar'] and s['hasPushCard'],
@@ -291,7 +291,7 @@ with sync_playwright() as p:
     s = page.evaluate(STRUCT)
     check('mobile: personal row collapsed by default', s['rowChecked'] is False, str(s['rowChecked']))
     check('mobile: same Settings row list, logout only there',
-          s['stackKids'] == ['personal-details', 'push-card', 'a', 'delete-account-btn']
+          s['stackKids'] == ['brand-banner', 'personal-details', 'push-card', 'a', 'delete-account-btn']
           and s['logoutN'] == 1 and s['logoutInSettings'] and not s['logoutInNavbar'],
           f"kids={s['stackKids']} logoutN={s['logoutN']} navbar={s['logoutInNavbar']}")
 
