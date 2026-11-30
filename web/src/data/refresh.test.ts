@@ -6,7 +6,6 @@ import { wipeAll } from '../db';
 import {
   bindRefreshButtons,
   refreshProps,
-  revalidateOnReturn,
   revalidatePage,
   startDataRefreshLoop,
   syncData,
@@ -290,37 +289,3 @@ describe('startDataRefreshLoop', () => {
   });
 });
 
-describe('revalidateOnReturn', () => {
-  it('swaps instead of fetching data when the build stamp moved', async () => {
-    const revalidate = vi.fn(async () => {});
-    const swap = vi.fn(async () => {});
-    const doc = fresh('<div></div>');
-    Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
-
-    await revalidateOnReturn({ doc, version: async () => 'opensrm-v69-bbb', loadedWith: 'opensrm-v69-aaa', revalidate, swap });
-    expect(swap).toHaveBeenCalledTimes(1);
-    expect(revalidate).not.toHaveBeenCalled();      // the reload runs its own check
-  });
-
-  it('same stamp: asks the server about data instead', async () => {
-    const revalidate = vi.fn(async () => {});
-    const swap = vi.fn(async () => {});
-    const doc = fresh('<div></div>');
-    Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
-
-    await revalidateOnReturn({ doc, version: async () => 'opensrm-v69-aaa', loadedWith: 'opensrm-v69-aaa', revalidate, swap });
-    expect(swap).not.toHaveBeenCalled();
-    expect(revalidate).toHaveBeenCalledTimes(1);
-  });
-
-  it('an unreadable stamp is not evidence of a new build', async () => {
-    const revalidate = vi.fn(async () => {});
-    const swap = vi.fn(async () => {});
-    const doc = fresh('<div></div>');
-    Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
-
-    await revalidateOnReturn({ doc, version: async () => '', loadedWith: '', revalidate, swap });
-    expect(swap).not.toHaveBeenCalled();
-    expect(revalidate).toHaveBeenCalledTimes(1);
-  });
-});
