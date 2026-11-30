@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyUpdate, refreshOnVisible, reloadOnNextBoot, STALE_KEY, watchForUpdate } from './update';
+import { applyUpdate, refreshOnVisible, STALE_KEY, swapWhenHidden, watchForUpdate } from './update';
 
 /**
  * P8.3 — update banner.
@@ -252,27 +252,53 @@ describe('refreshOnVisible', () => {
   });
 });
 
-describe('reloadOnNextBoot', () => {
-  const state = (): string => sessionStorage.getItem(STALE_KEY) ?? '';
+describe('swapWhenHidden', () => {
+  const hide = (): void => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const show = (): void => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  };
+  const caption = (): void => {
+    const el = document.createElement('span');
+    el.className = 'sync-line';
+    el.dataset.ts = '0';
+    document.body.appendChild(el);
+  };
+  const win = (reload: () => void): Window & typeof globalThis =>
+    ({ document, navigator, location: { reload } }) as unknown as Window & typeof globalThis;
 
-  it('swaps a waiting worker at boot and reloads ONCE, unasked', async () => {
+  it('takes a waiting worker while the tab is hidden and reloads ONCE, unasked', async () => {
     const { sw, reg } = fakeSW();
     const waitingPost = vi.fn();
     reg.waiting = { postMessage: waitingPost };
     sw.controller = { scriptURL: '/static/sw.js' };
     const reload = vi.fn();
-    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
-    // The swap only runs on pages with a sync caption; the test needs one.
-    const syncLine = document.createElement('span');
-    syncLine.className = 'sync-line';
-    syncLine.dataset.ts = '0';
-    document.body.appendChild(syncLine);
+    caption();
 
-    reloadOnNextBoot({ win });
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
 
     expect(waitingPost).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does NOT reload on a fresh load the student is looking at', async () => {
+    const { sw, reg } = fakeSW();
+    reg.waiting = { postMessage: vi.fn() };
+    sw.controller = { scriptURL: '/static/sw.js' };
+    const reload = vi.fn();
+    caption();
+    show();
+
+    swapWhenHidden({ win: win(reload) });
+    await flush();
+
+    // A boot reload destroyed a live test's execution context and blinked the
+    // page for no reason: the swap waits for the tab to go hidden.
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it('does not swap while a field is focused — a typed value is never lost', async () => {
@@ -280,86 +306,74 @@ describe('reloadOnNextBoot', () => {
     reg.waiting = { postMessage: vi.fn() };
     sw.controller = { scriptURL: '/static/sw.js' };
     const reload = vi.fn();
-    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
-
+    caption();
     const input = document.createElement('input');
     document.body.append(input);
     input.focus();
 
-    reloadOnNextBoot({ win });
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
-    expect(sw.controller).toBeTruthy();
-    expect(reload).not.toHaveBeenCalled();      // stood down: the field is in use
-
-    input.remove();                             // this doc's focus is NOT the next test's
+    expect(reload).not.toHaveBeenCalled();
+    input.remove();
   });
 
-  it('never reloads twice in one session, so a failed takeover cannot loop', async () => {
+  it('never spends a second swap in one session, so a failed takeover cannot loop', async () => {
     const { sw, reg } = fakeSW();
     reg.waiting = { postMessage: vi.fn() };
     sw.controller = { scriptURL: '/static/sw.js' };
     const reload = vi.fn();
-    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
-    const syncLine = document.createElement('span');
-    syncLine.className = 'sync-line';
-    syncLine.dataset.ts = '0';
-    document.body.appendChild(syncLine);
+    caption();
 
-    reloadOnNextBoot({ win });
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
     expect(reload).toHaveBeenCalledTimes(1);
 
     // The reload came back on the SAME document (the old worker answered it).
-    // A second boot must not try again — that is the infinite reload.
-    // The first boot spent swap #1 (bumpSwaps sets counter to 1). The guard
-    // reads the counter, not a boolean, so a pre-seeded value > 0 also works.
-    sessionStorage.setItem(STALE_KEY, '2');   // counter > 0, not "1"
-    reloadOnNextBoot({ win });
+    // A second hidden transition must not try again — that is the infinite reload.
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(state()).toBe('2');   // counter is 2 (test seeded it), first boot spent 1
   });
 
-  it('a THIRD boot still refuses — the guard counts, it does not compare to "1"', async () => {
+  it('a counter above 1 also refuses — the guard counts, it does not compare to "1"', async () => {
     const { sw, reg } = fakeSW();
     reg.waiting = { postMessage: vi.fn() };
     sw.controller = { scriptURL: '/static/sw.js' };
     const reload = vi.fn();
-    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
-
-    // The loop the browser test caught: the counter had climbed to "2", an
-    // equality check against "1" missed it, and every boot reloaded again.
+    caption();
     sessionStorage.setItem(STALE_KEY, '2');
-    reloadOnNextBoot({ win });
+
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('no waiting worker => no reload (the boot must be able to CHANGE nothing)', async () => {
+  it('no waiting worker => no reload', async () => {
     const { sw, reg } = fakeSW();
-    reg.waiting = null;                          // nothing is standing by
+    reg.waiting = null;
     sw.controller = { scriptURL: '/static/sw.js' };
     const reload = vi.fn();
-    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
-    const syncLine = document.createElement('span');
-    syncLine.className = 'sync-line';
-    document.body.appendChild(syncLine);
+    caption();
 
-    reloadOnNextBoot({ win });
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
 
-    // Reloading anyway reloaded EVERY boot and never changed the bundle — the
-    // bug that wiped a live dashboard out from under a browser test.
     expect(reload).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(STALE_KEY)).toBeNull();   // no swap spent
+    expect(sessionStorage.getItem(STALE_KEY)).toBeNull();
   });
 
   it('a first install is a normal load: nothing is reloaded', async () => {
     const { sw } = fakeSW();                    // controller === null
     const reload = vi.fn();
-    const win = { document, navigator, location: { reload } } as unknown as Window & typeof globalThis;
+    caption();
 
-    reloadOnNextBoot({ win });
+    swapWhenHidden({ win: win(reload) });
+    hide();
     await flush();
     expect(reload).not.toHaveBeenCalled();
   });
