@@ -445,61 +445,57 @@ void (async () => {
 //
 // data-island covers panels that already exist in the DOM. The nav entries for
 // Fees, Academics, Campus and Tools are gated server-side on the SCOPE view
-// models (`{% if academics %}` in base.html), so on a first sign-in — where the
-// login response is painted while the SCOPE sync is still running — they are
-// simply absent from the markup, and no amount of island repainting brings them
-// back. The result was the reported bug: only SP data, until a manual reload.
+// models, so on a first sign-in — where the login response is painted while the
+// SCOPE sync is still running — they are simply absent from the markup, and no
+// amount of island repainting brings them back. That was the reported bug: only
+// SP data, until a manual reload.
 //
-// So once the SCOPE sync lands, the page re-reads its own HTML and reconciles
-// ONLY the chrome (`<head>` + the two navbars + the dock) with DOMParser.
-// scrollY, focus, open panels and every panel node are untouched — nothing is
-// replaced, nodes that already exist are identical and Preact-free.
+// base.html now ships a gated entry as `data-gated="<route>" hidden` with NO
+// href: it is in the DOM (ready) but not a linkable 404, and — critically — the
+// served HTML never contains href="<route>" for a panel that has no data
+// (test_route_panels asserts that).
+//
+// This turns one on. It fetches /api/nav, which is DATA (tab ids), never page
+// markup: W5.1b's rule is that a sync fetches NO markup, so re-reading the page
+// and reconciling its chrome — the first version of this fix — is not allowed
+// and test_nav_routes F1 catches it.
+export const NAV_URL = '/api/nav';
 const SCOPE_LANDED_ATTR = 'data-scope-sync';
 
 export async function adoptNavigation(
   doc: Document = document,
   doFetch: typeof fetch = fetch,
 ): Promise<boolean> {
-  let fresh: Document;
+  let tabs: string[];
   try {
-    const res = await doFetch(location.pathname + location.search, {
+    const res = await doFetch(NAV_URL, {
       credentials: 'same-origin',
-      headers: { accept: 'text/html' },
+      headers: { accept: 'application/json' },
     });
-    if (!res.ok) return false;
-    // A redirect (session expired) hands back /login's markup: adopting that
-    // nav onto a dashboard is worse than leaving the stale nav in place.
-    if (res.redirected || res.url !== location.href.split('#')[0]) return false;
-    fresh = new DOMParser().parseFromString(await res.text(), 'text/html');
+    if (!res.ok) return false;               // 401 (logged out) is a normal answer
+    const body = (await res.json()) as { ok?: boolean; tabs?: unknown };
+    if (!body?.ok || !Array.isArray(body.tabs)) return false;
+    tabs = body.tabs.filter((t): t is string => typeof t === 'string');
   } catch {
     return false;                            // offline, or a 5xx: keep what is painted
   }
-  if (!fresh.body || !doc.body) return false;
-  // ONE gate: the server's own view of "is this the same page". Compare the
-  // route's island set — a panel that landed adds its island, which is exactly
-  // what we are here to pick up.
-  const was = new Set(Array.from(doc.querySelectorAll('[data-island]')).map((e) => e.getAttribute('data-island')));
-  const now = new Set(Array.from(fresh.querySelectorAll('[data-island]')).map((e) => e.getAttribute('data-island')));
-  // A Set has `.has`, not `.includes` — calling includes here threw a TypeError
-  // that the caller's .catch() swallowed, so the nav silently never adopted.
-  const samePage = [...was].every((n) => now.has(n));
-  if (!samePage) return false;               // route changed under us: let the browser navigate
+  if (!tabs.length) return false;
 
   let changed = false;
-  // The chrome, keyed by its own landmark element so a template change that
-  // reorders the bars still lands on the right node.
-  const CHROME = ['header.navbar', '.navbar.lg\\:hidden', '.dock'] as const;
-  for (const sel of CHROME) {
-    const src = fresh.querySelector(sel);
-    const dst = doc.querySelector(sel);
-    if (!src || !dst) continue;
-    if (src.outerHTML === dst.outerHTML) continue;
-    dst.replaceWith(doc.importNode(src, true));
-    changed = true;
+  for (const tab of tabs) {
+    // Both bars carry the same data-gated attribute, so one pass arms them all.
+    for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>(`a[data-gated][data-tab="${tab}"]`))) {
+      const href = a.getAttribute('data-gated');
+      if (!href) continue;
+      a.setAttribute('href', href);
+      a.removeAttribute('data-gated');
+      a.removeAttribute('hidden');
+      changed = true;
+    }
   }
   if (changed) {
     doc.body.setAttribute(SCOPE_LANDED_ATTR, 'complete');
-    doc.dispatchEvent(new CustomEvent('osrm:nav-swapped'));
+    doc.dispatchEvent(new CustomEvent('osrm:nav-armed'));
   }
   return changed;
 }

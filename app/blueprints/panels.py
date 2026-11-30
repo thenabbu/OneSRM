@@ -20,7 +20,7 @@ from flask import jsonify
 
 from ..app import get_current_user
 from ..views import attendance_island, marks_island, timetable_island, tools_island
-from ..views.dashboard import dashboard_island_payload, panel_data, panel_has_data
+from ..views.dashboard import dashboard_island_payload, nav_tabs, panel_data, panel_has_data
 from ..views.timetable import _day_slots, _now, _tt_grid
 from . import FlatBlueprint
 
@@ -150,6 +150,26 @@ def api_dashboard():
                   "no dashboard data yet — sync first")
 
 
+def api_nav():
+    """/api/nav — which data-gated nav entries the client may activate.
+
+    DATA, never markup: base.html ships a gated entry as `data-gated` + hidden
+    (no href, so it is not a linkable 404 and never appears in the served HTML
+    as href="<route>"), and this tells the client when to swap in the href.
+
+    W5.1b is why this is JSON: a sync must fetch NO page markup, so the old
+    "re-read the page and reconcile the chrome" approach is not allowed here.
+    """
+    netid = get_current_user()
+    if not netid:
+        return jsonify(ok=False, error="not logged in"), 401
+    tabs = nav_tabs(panel_data(netid))
+    resp = jsonify(ok=True, tabs=[t for t, has in tabs.items() if has])
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+bp.add_url_rule("/api/nav", methods=["GET"], view_func=api_nav)
 bp.add_url_rule("/api/dashboard", methods=["GET"], view_func=api_dashboard)
 bp.add_url_rule("/api/attendance", methods=["GET"], view_func=api_attendance)
 bp.add_url_rule("/api/attendance/island", methods=["GET"], view_func=api_attendance_island)

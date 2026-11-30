@@ -201,14 +201,19 @@ def main():
         check("Academics nav appears without a reload", after["academics"] > 0, str(after))
         check("Fees nav appears without a reload", after["fees"] > 0, str(after))
         check("Tools nav appears without a reload", after["tools"] > 0, str(after))
-        # Two bars, not three: base.html renders the desktop navbar and the
-        # dock for academics/fees, but the dock has NO tools entry (it caps at
-        # five tabs and Settings lives in the gear) — asserting 3 was this
-        # test's own bug, not the app's.
-        check("both bars that carry it got it (desktop navbar + dock)",
-              after["academics"] == 2, f"academics anchors = {after['academics']}")
-        check("the dock entry for Academics is a working link",
-              page.locator('.dock a[href="/academics"]').count() == 1)
+        # The desktop navbar carries every gated entry (one each). The dock is
+        # capped at five labelled tabs by design, so it carries only ONE gated
+        # placeholder: Tools, the mobile gateway (its rows link to Academics/
+        # Fees/Campus). Asserting the dock also grew Academics was this test's
+        # own bug and broke test_navbar's five-tab rule.
+        check("the navbar armed every gated entry it was told about",
+              after["academics"] == 1 and after["fees"] == 1,
+              f"academics={after['academics']} fees={after['fees']}")
+        check("the dock's Tools placeholder armed too (the phone's gateway)",
+              after["tools"] == 2, f"tools anchors = {after['tools']}")
+        check("nothing hid the dock beyond its five tabs",
+              page.locator('.dock [data-tab]:not([hidden])').count() <= 5,
+              f"visible dock tabs = {page.locator('.dock [data-tab]:not([hidden])').count()}")
 
         # The user can actually use it: follow the Tools row to a real page.
         page.goto(BASE + "/tools", wait_until="domcontentloaded")

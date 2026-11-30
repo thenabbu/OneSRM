@@ -1,9 +1,15 @@
 {
   "api": {
     "/": {
-      "bytes": 54031,
+      "bytes": 54002,
       "content_type": "text/html; charset=utf-8",
-      "gzip_bytes": 13026,
+      "gzip_bytes": 13023,
+      "status": 200
+    },
+    "/api/data/state": {
+      "bytes": 52,
+      "content_type": "application/json",
+      "gzip_bytes": 68,
       "status": 200
     },
     "/api/marks": {
@@ -43,9 +49,9 @@
       "status": 200
     },
     "/internal/metrics": {
-      "bytes": 21058,
+      "bytes": 22722,
       "content_type": "text/plain; version=0.0.4",
-      "gzip_bytes": 1460,
+      "gzip_bytes": 1521,
       "status": 200
     },
     "/login": {
@@ -273,15 +279,15 @@
     "/static/sw.js": {
       "bytes": 30703,
       "content_type": "text/javascript; charset=utf-8",
-      "gzip_bytes": 9809,
+      "gzip_bytes": 9807,
       "status": 200
     }
   },
   "pages": {
     "/": {
       "dom_nodes": 355,
-      "html_bytes": 54031,
-      "html_gzip_bytes": 13026,
+      "html_bytes": 54002,
+      "html_gzip_bytes": 13023,
       "js_bytes": 46265,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
@@ -289,7 +295,7 @@
         "/static/push.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 15495,
+      "js_gzip_bytes": 15493,
       "script_tags": 5
     },
     "/login": {
@@ -303,11 +309,11 @@
         "/static/perf.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 12525,
+      "js_gzip_bytes": 12523,
       "script_tags": 3
     }
   },
-  "revision": "2fb8bdf",
+  "revision": "9d65f56",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -336,8 +342,8 @@
     },
     "marks": {
       "panel_dom_nodes": 62,
-      "panel_html_bytes": 5695,
-      "panel_html_gzip_bytes": 1445
+      "panel_html_bytes": 5704,
+      "panel_html_gzip_bytes": 1461
     },
     "settings": {
       "panel_dom_nodes": 117,
@@ -356,13 +362,13 @@
     }
   },
   "totals": {
-    "api_bytes": 603893,
-    "api_gzip_bytes": 194345,
+    "api_bytes": 605580,
+    "api_gzip_bytes": 194469,
     "dom_nodes_all_panels": 2133,
     "dom_nodes_page": 355,
-    "html_bytes": 72006,
-    "html_gzip_bytes": 18148,
+    "html_bytes": 71977,
+    "html_gzip_bytes": 18145,
     "js_bytes": 51142,
-    "js_gzip_bytes": 17289
+    "js_gzip_bytes": 17287
   }
 }

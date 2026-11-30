@@ -197,9 +197,18 @@ def panel_has_data(vm):
     as "due" as one that never synced. Only a live run knows more is coming.
     When it ends with nothing behind it, the 404 is honest again.
     """
-    has = {"campus": vm["campus"]["show"], "academics": vm["academics"],
-           "fees": vm["fees"], "tools": vm["tools"]}
-    return has.get(vm["panel"], True) or scope_sync_running(vm["netid"])
+    return nav_tabs(vm).get(vm["panel"], True) or scope_sync_running(vm["netid"])
+
+
+def nav_tabs(vm):
+    """Gated tab id -> does its panel have data? ONE source for the nav.
+
+    Read by presentation() (the page's 404), /api/<panel> (the feed's 404) and
+    /api/nav (which data-gated links the client may activate). Keeping it in one
+    function is why those three can never disagree.
+    """
+    return {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
+            "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
 
 
 def presentation(vm):
