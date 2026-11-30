@@ -81,11 +81,12 @@ ROWS = {
     "getStudentExamRevaluationResult": [],
     "getSubjects": [{"course": "21CSC201J", "grade": "A", "credits": "3"}],
     "getStudentPersonalDetails": {"StudentName": "Test Student"},
-    "getStudentAllOfferedJobs": [{"company": "X"}],
-    "getLibraryTransaction": [{"title": "Book"}],
-    "getHostelDetails": {"Room": "A1"},
-    "getTransportDetails": {"Route": "101"},
-    "getViewNotificationListJson": [{"title": "Notice"}],
+    "getStudentAllOfferedJobs": [{"jobtitle": "Software Development Engineer - I", "companyname": "Alpha Corp", "jobid": 4411, "stipend": "8,00,000 PA", "closingdate": "2026-12-15", "status": "Open"}],
+    "getResumeUploads": [{"resumename": "Resume - Oct 2026.pdf", "uploadeddate": "2026-10-28", "status": "Under review"}],
+    "getLibraryTransaction": [{"booktitle": "Introduction to Algorithms", "authorname": "Cormen", "bookid": 771, "issuedate": "2026-10-02", "duedate": "2026-11-15"}],
+    "getHostelDetails": {"hostelname": "Block C - 3rd Floor", "roomno": "C-204", "messdays": "Mon-Sat"},
+    "getTransportDetails": {"routename": "Route 12", "morningpickup": "07:15 AM", "eveningdrop": "05:45 PM"},
+    "getViewNotificationListJson": [{"notificationtitle": "Midsem exam schedule released", "date": "2026-11-01", "time": "09:00", "body": "Academic calendar updated on the portal"}],
 }
 
 
@@ -225,8 +226,8 @@ def main():
         # placeholder: Tools, the mobile gateway (its rows link to Academics/
         # Fees/Campus). Asserting the dock also grew Academics was this test's
         # own bug and broke test_navbar's five-tab rule.
-        check("the navbar armed every gated entry it was told about",
-              after["academics"] == 1 and after["fees"] == 1,
+        check("the navbar and the phone's More sheet both armed Academics and Fees",
+              after["academics"] == 2 and after["fees"] == 2,
               f"academics={after['academics']} fees={after['fees']}")
         check("the dock's Tools placeholder armed too (the phone's gateway)",
               after["tools"] == 2, f"tools anchors = {after['tools']}")

@@ -206,12 +206,15 @@ def nav_tabs(vm):
     Read by presentation() (the page's 404), /api/<panel> (the feed's 404) and
     /api/nav (which data-gated links the client may activate). Keeping it in one
     function is why those three can never disagree.
+
+    NOTE: "tools" is NOT a SCOPE feature flag — it's a UI tab that shows campus
+    cards. Gate it only by data presence (vm["tools"]), not by a feature flag.
     """
     from app.scope.ops import enabled_features
     feats = enabled_features()
     has = {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
            "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
-    return {tab: has[tab] and (tab in feats) for tab in has}
+    return {tab: (has[tab] and (tab in feats)) if tab != "tools" else has[tab] for tab in has}
 
 
 def presentation(vm):
