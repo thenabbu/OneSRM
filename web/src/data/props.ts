@@ -119,9 +119,9 @@ const academicsProps = (data: unknown): AcademicsProps => {
 
 /**
  * Endpoint -> island props for the four panels whose handler already returns
- * the island's own payload (panels.py calls marks_island.props(),
- * timetable_island.props(), tools_island.props() server-side, and the
- * attendance handler emits the same course rows the island reads). The
+ * the island's own payload (panels.py calls marks_island.props() and
+ * timetable_island.props() server-side, and the attendance handler emits
+ * the same course rows the island reads). The
  * projection is therefore identity — reshaping here would only create a second
  * definition of the wire format that could drift from the server's.
  *
@@ -174,13 +174,10 @@ const PROJECT = {
  *   - `settings` has no endpoint at all — identity data is server-rendered only,
  *     so it can never be cached offline.
  *   - `dashboard` composes several panels rather than one `/api` feed.
- *   - `tools` has an endpoint but no store, and is DELIBERATELY left that way:
- *     the rows are a link registry gated server-side by SCOPE_FEATURES + the
- *     cold scope blob, so caching them caches a permission map that can only go
- *     stale, never self-correct offline — while the browser already gives an
- *     uncached link the same reach. Both gaps are argued in full, with the
- *     version(2) shape a future store must take, in
- *     `notes/DECISION-tools-settings-store.md` (P8.3). */
+ * The `tools` panel's gap was argued in full, with the version(2) shape a
+ * future store would take, in `notes/DECISION-tools-settings-store.md` (P8.3).
+ * That panel was deleted instead (2026-12-01): its rows were a directory of
+ * destinations the navbar and the dock already carry. */
 export const hasIslandProjection = (name: string): name is keyof typeof PROJECT =>
   Object.hasOwn(PROJECT, name);
 

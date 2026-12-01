@@ -10,7 +10,7 @@
 # What it proves, in order (each leg fails loudly):
 #   1. ONLINE   /attendance renders rows server-side AND writes an IndexedDB row
 #               whose payload validates against the island's zod schema.
-#   2. ROUTES   all 9 islands PAINT rows in a real browser after hydration, with
+#   2. ROUTES   all 8 islands PAINT rows in a real browser after hydration, with
 #               no console exception. One line per route, each with a row count.
 #   3. OFFLINE  with the server killed, the same page still paints rows from
 #               Dexie, and shows the "as of <age>" caption.
@@ -89,7 +89,7 @@ _scope_fixture.inject(os.environ["DATA_DIR"])
 print("  seeded")
 PY
 
-# SCOPE_FEATURES: the four data-gated panels (/campus, /academics, /fees, /tools)
+# SCOPE_FEATURES: the three data-gated panels (/campus, /academics, /fees)
 # abort(404) without their feature slug, and the app's DEFAULT_FEATURES omits
 # campus/placement/library. Booting without this made /campus 404 in leg 4 — the
 # route would have been graded "broken" for a reason that is the runner's fault.
@@ -186,13 +186,13 @@ if [ -x .venv/bin/python ] && [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "${
   for ENGINE in $ENGINES; do
     _n=$((_n + 1))
 
-    say "== leg 2 [$ENGINE]: all 9 routes paint rows after hydration =="
+    say "== leg 2 [$ENGINE]: all 8 routes paint rows after hydration =="
     # One [PASS]/[FAIL] per route, each with its row count; the driver prints
     # them itself. A route that legitimately has no rows must be declared
     # empty-by-design in tests/e2e/route_paint.py — it has no skip outcome.
     if .venv/bin/python tests/e2e/route_paint.py \
         --base "http://127.0.0.1:$PORT" --token "$TOKEN" --browser "$ENGINE"; then
-      ok "routes [$ENGINE]: all 9 islands painted rows after hydration"
+      ok "routes [$ENGINE]: all 8 islands painted rows after hydration"
     else
       bad "routes [$ENGINE]: at least one island did not paint (see the per-route lines above)"
     fi
@@ -242,7 +242,7 @@ if [ -x .venv/bin/python ] && [ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "${
 else
   # NOT a skip: without a browser there is no proof, and an unproven route is
   # the exact defect this leg exists to catch. Fail loudly and say how to fix it.
-  bad "routes: no browser — the 9 routes are UNPROVEN. Install with:"
+  bad "routes: no browser — the 8 routes are UNPROVEN. Install with:"
   say "         PLAYWRIGHT_BROWSERS_PATH=$PW .venv/bin/playwright install $ENGINES"
   # Without a browser the server is still up; kill it so leg 4 still proves
   # something rather than being silently skipped.
@@ -286,7 +286,7 @@ mkdir -p "$(dirname "$OUT")"
   printf 'Result: **%d passed, %d failed**\n\n' "$PASS" "$FAIL"
   printf '| Leg | What it proves |\n|---|---|\n'
   printf '| 1 online | /api/attendance returns the island payload the cache stores |\n'
-  printf '| 2 routes | 9 islands paint real rows after hydration, per engine |\n'
+  printf '| 2 routes | 8 islands paint real rows after hydration, per engine |\n'
   printf '| 3 offline | with the server dead, the page paints from Dexie + shows the age caption, per engine |\n'
   printf '| 4 PII | the service worker does not cache panel HTML |\n'
   printf '\nEngines: `%s`\n' "$ENGINES"

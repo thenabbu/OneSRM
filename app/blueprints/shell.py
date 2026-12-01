@@ -89,8 +89,8 @@ def api_shell(panel: str = "dashboard"):
     # panel unless the gate fell back to the dashboard, and the service worker
     # reads it (X-Shell-Panel) to decide whether a shell is a valid first paint
     # for the route being opened: serving the dashboard's markup for a tap on
-    # /tools is worse than waiting for the network. Measured: a stalled origin
-    # handed /tools and /settings the dashboard shell.
+    # /settings is worse than waiting for the network. Measured: a stalled origin
+    # handed /settings the dashboard shell.
     rendered = panel
     try:
         resp = _shell(panel)
@@ -148,10 +148,6 @@ def shell_fees():
     return api_shell("fees")
 
 
-def shell_tools():
-    return api_shell("tools")
-
-
 def shell_settings():
     return api_shell("settings")
 
@@ -167,5 +163,4 @@ bp.add_url_rule("/shell/marks", view_func=shell_marks)
 bp.add_url_rule("/shell/campus", view_func=shell_campus)
 bp.add_url_rule("/shell/academics", view_func=shell_academics)
 bp.add_url_rule("/shell/fees", view_func=shell_fees)
-bp.add_url_rule("/shell/tools", view_func=shell_tools)
 bp.add_url_rule("/shell/settings", view_func=shell_settings)

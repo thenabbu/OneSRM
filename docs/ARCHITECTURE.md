@@ -12,7 +12,7 @@ works.
 
 ## 1. Shape
 
-One Flask application serves nine logged-in pages, and a Preact bundle
+One Flask application serves eight logged-in pages, and a Preact bundle
 hydrates panels inside them. The page arrives complete from the server; the
 client adds behaviour on top. This is a multi-page app (MPA) with islands, not
 a single-page app.
@@ -85,8 +85,8 @@ the island's Zod schema, lazily imports the component and renders it **into**
 the existing container. The server's markup stays; Preact takes over the
 subtree.
 
-The ten islands are `sync-age`, `dashboard`, `attendance`, `marks`, `campus`,
-`academics`, `fees`, `timetable`, `tools` and `settings`. Adding one is a
+The nine islands are `sync-age`, `dashboard`, `attendance`, `marks`, `campus`,
+`academics`, `fees`, `timetable` and `settings`. Adding one is a
 registry line in `main.ts` plus a directory under `panels/`.
 
 **Mount rules that matter when you touch an island:**
@@ -109,7 +109,7 @@ island handlers.
 ## 4. Data contracts
 
 The panel APIs (`/api/attendance`, `/api/marks`, `/api/dashboard`,
-`/api/campus`, `/api/academics`, `/api/fees`, `/api/timetable`, `/api/tools`,
+`/api/campus`, `/api/academics`, `/api/fees`, `/api/timetable`,
 … and their `/island` variants) answer with one envelope
 (`web/src/contracts/envelope.ts`, server side `app/blueprints/panels.py`):
 
