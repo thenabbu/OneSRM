@@ -189,8 +189,8 @@ elif [ $# -gt 0 ]; then
   skip "e2e (named-suite run)"
 else
   step "e2e browser suites (== CI Tests/e2e job)"
-  # SCOPE_FEATURES: the same value CI exports for this step. Without it the four
-  # data-gated panels (/campus, /academics, /fees, /tools) abort(404), and
+  # SCOPE_FEATURES: the same value CI exports for this step. Without it the three
+  # data-gated panels (/campus, /academics, /fees) abort(404), and
   # test_route_panels goes red 2/35 on a tree CI passes — a local-only false
   # failure that reads exactly like a broken deployment. gates.sh passing this
   # inline is the point: the local bar must not be a different environment.
@@ -228,7 +228,7 @@ else
   # nothing runs it. P9.5b turning them green flips this to PASS with no edit.
   run_step "DUT suite (dut_suite.sh — 11 scripts)" VENV="$V" \
     bash scripts/dut_suite.sh
-  # Golden drift (W3.3): re-captures the 9 routes and diffs them against the
+  # Golden drift (W3.3): re-captures the 8 routes and diffs them against the
   # committed tests/golden/v3. --no-screens because PNG bytes encode the
   # capture host's font stack — the same line CI runs, for the same reason.
   # ~2.5 min: it seeds its own DATA_DIR and boots its own gunicorn.

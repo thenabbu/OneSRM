@@ -56,7 +56,6 @@ const registry: Record<IslandName, () => Promise<ComponentType<HostProps>>> = {
   marks: () => import('./panels/marks/MarksPanel').then((m) => m.default as ComponentType<HostProps>),
   settings: () => import('./panels/settings/SettingsPanel').then((m) => m.default as ComponentType<HostProps>),
   timetable: () => import('./panels/timetable/TimetablePanel').then((m) => m.default as ComponentType<HostProps>),
-  tools: () => import('./panels/tools/ToolsPanel').then((m) => m.default as ComponentType<HostProps>),
 };
 
 export const diag = {
@@ -464,10 +463,10 @@ export const NAV_URL = '/api/nav';
  * The ONLY tabs a placeholder may become a link to. A closed vocabulary, so the
  * href is built here from a constant and never read out of the DOM — DOM text
  * promoted to a URL is an XSS delivery route (CodeQL js/xss-through-dom) and no
- * `startsWith` check satisfies it. It is also simply correct: these four are
+ * `startsWith` check satisfies it. It is also simply correct: these three are
  * the whole gated set.
  */
-export const GATED_TABS = ['campus', 'academics', 'fees', 'tools'] as const;
+export const GATED_TABS = ['campus', 'academics', 'fees'] as const;
 const SCOPE_LANDED_ATTR = 'data-scope-sync';
 
 export async function adoptNavigation(

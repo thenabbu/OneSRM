@@ -19,7 +19,7 @@ Contract, identical on all four:
 from flask import jsonify
 
 from ..app import get_current_user
-from ..views import attendance_island, marks_island, timetable_island, tools_island
+from ..views import attendance_island, marks_island, timetable_island
 from ..views.dashboard import dashboard_island_payload, nav_tabs, panel_data, panel_has_data
 from ..views.timetable import _day_slots, _now, _tt_grid
 from . import FlatBlueprint
@@ -36,7 +36,7 @@ def _panel(getter, error="no data yet — sync first", panel="dashboard"):
         return jsonify(ok=False, error="not logged in"), 401
     # `panel` names WHICH panel's gate applies: panel_has_data() keys on
     # vm["panel"], which defaults to 'dashboard'. Passing it is what makes
-    # /api/tools/island 404 exactly when /tools 404s.
+    # /api/fees 404 exactly when /fees 404s.
     vm = panel_data(netid, panel)
     data = getter(vm)
     # ONE gate, the SAME one presentation() uses for the page's 404 — so the
@@ -114,12 +114,6 @@ def api_timetable():
     return _panel(get, "no timetable yet — sync first")
 
 
-def api_tools():
-    """/tools as data: tools_island.props() — {"rows": [...]}."""
-    return _panel(lambda vm: tools_island.props(vm["tools"]),
-                  "no tools available", panel="tools")
-
-
 def api_attendance_island():
     """/api/attendance/island — exactly what the attendance ISLAND validates.
 
@@ -178,4 +172,3 @@ bp.add_url_rule("/api/campus", methods=["GET"], view_func=api_campus)
 bp.add_url_rule("/api/academics", methods=["GET"], view_func=api_academics)
 bp.add_url_rule("/api/marks/island", methods=["GET"], view_func=api_marks_island)
 bp.add_url_rule("/api/timetable/island", methods=["GET"], view_func=api_timetable)
-bp.add_url_rule("/api/tools/island", methods=["GET"], view_func=api_tools)

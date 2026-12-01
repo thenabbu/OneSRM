@@ -41,7 +41,7 @@ IP=$(lan_ip)
 #
 # The seeded user needs scope_json too: presentation() gates a panel the student
 # has no data for by aborting 404 (app/blueprints/shell.py:81-82), so a bare
-# users row leaves /campus /academics /fees /tools returning 404 and 4 of the 9
+# users row leaves /campus /academics /fees returning 404 and 3 of the 8
 # routes look broken. tests/_scope_fixture.py is the existing injection path.
 seed() {
   docker exec -i "$NAME" python3 - "$NETID" "$PASSWORD" <<'PY' || return 1
@@ -70,7 +70,7 @@ for _ in range(60):                      # migrations run on boot
 else:
     sys.exit("seed failed: srm.db never became writable")
 PY
-  # NOTE: /campus /academics /fees /tools will 404 on a seeded dev user.
+  # NOTE: /campus /academics /fees will 404 on a seeded dev user.
   # That is by design, not a bug: app/views/campus.py:181 returns
   # {"show": bool(cards)} and app/blueprints/shell.py:81-82 aborts 404 for any
   # panel with no data. Those panels need real scope_json payloads, which the
