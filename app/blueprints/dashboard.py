@@ -8,7 +8,6 @@ from ..views.dashboard import (
     marks,
     settings,
     timetable,
-    tools,
 )
 from . import FlatBlueprint
 
@@ -21,6 +20,5 @@ bp.add_url_rule("/marks", view_func=marks)
 bp.add_url_rule("/campus", view_func=campus)
 bp.add_url_rule("/academics", view_func=academics)
 bp.add_url_rule("/fees", view_func=fees)
-bp.add_url_rule("/tools", view_func=tools)
 bp.add_url_rule("/settings", view_func=settings)
 bp.add_url_rule("/api/track/tab", methods=["POST"], view_func=track_tab)

@@ -241,38 +241,6 @@ def t_migration_m018():
         shutil.rmtree(tmp, True)
 
 
-def t_tools_entries_follow_the_panel():
-    """Tools rows follow the PANEL that renders, not the feature toggle.
-
-    The bug this pins: tools gated on "the op's blob is truthy" while /campus
-    hides itself when campus_view() finds no rows, so an alive-empty account
-    (every campus op answering "No ... Found") got four rows linking to a 404.
-    A row must exist exactly when its panel does — so the builder takes the
-    built panel views and never reads the blob again.
-    """
-    import importlib
-    APP = importlib.import_module("app.app")
-
-    campus_empty = {"show": False, "cards": []}
-    campus_library = {"show": True, "cards": [{"title": "Library", "rows": [{"title": "x"}]}]}
-
-    HOURWISE = {"months": [{"label": "Nov 2026"}]}
-
-    # nothing renders anywhere -> no rows at all, and the route 404s.
-    assert APP._tools_entries(campus_empty, None, None, None) == []
-
-    # fees/academics/hourwise panels render -> their rows appear, in order.
-    got = APP._tools_entries(campus_empty, {"dues": 1}, {"cgpa": None, "courses": []}, HOURWISE)
-    assert [r["slug"] for r in got] == ["fees", "academics", "hourwise"], got
-    assert got[0]["tab"] == "fees" and got[1]["tab"] == "academics", got
-    assert all(len(r) == 5 and r["tab"] for r in got), got
-
-    # a campus card that renders brings its row (and only that row).
-    got = APP._tools_entries(campus_library, None, None, None)
-    assert [r["slug"] for r in got] == ["library"], got
-    assert got[-1]["label"] == "Library" and got[-1]["tab"] == "campus", got
-
-
 def t_cold_sync_stores_data():
     """Enabled ops land in scope_json as {data, ts}; fetched_at stamped."""
     _seed_user()
@@ -511,40 +479,6 @@ def t_status_endpoint_scoped_and_auth():
     assert body == {"ok": False, "error": "not logged in"}, body
 
 
-def t_tools_rows_carry_a_real_tab():
-    """Every Tools row must name a tab the dashboard actually renders.
-
-    A row with no `tab` renders href="#" and switches nothing; a row pointing at
-    a panel that does not exist is what dash.js has to defuse at runtime. Both
-    are silent in a screenshot, so pin them here. Built with every panel
-    rendering, so the list is the whole catalogue.
-    """
-    import app.app as A
-
-    campus_all = {"show": True, "cards": [{"title": t, "rows": [{"title": "x"}]}
-                                         for t in ("Placement", "Library",
-                                                   "Hostel & transport", "Notifications")]}
-    rows = A._tools_entries(campus_all, {"dues": 1}, {"cgpa": None, "courses": []},
-                            {"months": [{"label": "Nov 2026"}]})
-
-    for r in rows:
-        assert set(r) == {"slug", "label", "hint", "op", "tab"}, f"row shape: {r}"
-        assert r["tab"] and isinstance(r["tab"], str), f"no tab target: {r}"
-
-    # and the surface that lives inside an existing tab is present at all
-    slugs = {r["slug"] for r in rows}
-    assert "hourwise" in slugs, "hourwise has no Tools row (no phone route)"
-
-    # Each tab slug must name a tab that exists SOMEWHERE in the stack. A row
-    # whose panel is not mounted yet is legal — dash.js defuses it to a disabled
-    # row — but a slug that appears nowhere at all is a typo that ships a dead
-    # link. Known-tab list = every surface the SCOPE suite installs.
-    KNOWN = {"dashboard", "attendance", "timetable", "marks", "settings",
-             "tools", "fees", "academics", "campus"}
-    for r in rows:
-        assert r["tab"] in KNOWN, f"{r['label']} -> #{r['tab']}: not a known tab"
-
-
 def t_sync_fetches_concurrently():
     """Ops overlap instead of running one-at-a-time.
 
@@ -706,7 +640,6 @@ TESTS = [
     ("enabled_features 'off'/'': empty set", t_features_off_is_empty),
     ("ops_for dedup + catalog coverage", t_ops_for_dedup),
     ("migration m018 runs + idempotent re-runs", t_migration_m018),
-    ("Tools rows follow the panel that renders", t_tools_entries_follow_the_panel),
     ("cold sync stores {data, ts} + fetched_at", t_cold_sync_stores_data),
     ("cold sync preserve-if-empty + transport break", t_cold_sync_preserve_and_transport_break),
     ("cold sync alive-empty stored as-is", t_cold_sync_alive_empty_stored_as_is),
@@ -717,7 +650,6 @@ TESTS = [
     ("trigger never blocks the request", t_trigger_never_blocks),
     ("status endpoint 401s when logged out", t_status_endpoint_scoped_and_auth),
     ("ensure_scope_session logs in when sid missing", t_ensure_session_login_when_missing),
-    ("tools rows carry a real tab", t_tools_rows_carry_a_real_tab),
     ("sync fetches ops concurrently (pool overlaps them)", t_sync_fetches_concurrently),
     ("sync has no inter-op pacing", t_sync_no_inter_op_pacing),
     ("sync hot/cold split: 30min hot, 24h cold", t_sync_hot_cold_split),

@@ -22,8 +22,8 @@ import { warmShells } from '../session/shell';
 //     propsFromCache — the SAME projection the offline read path uses, so a
 //     live repaint and an offline paint can never disagree, and the Dexie row
 //     is refreshed as a side effect;
-//   * `dashboard` and `tools` have an endpoint but no store (see props.ts), so
-//     their payload is fetched and validated directly.
+//   * `dashboard` has an endpoint but no store (see props.ts), so its payload
+//     is fetched and validated directly.
 //
 // Absent on purpose:
 //   * `settings` — identity is server-rendered only; there is no endpoint, so
@@ -42,7 +42,6 @@ const PANEL_FEED: Partial<Record<IslandName, Panel>> = {
 
 const RAW_FEED: Partial<Record<IslandName, string>> = {
   dashboard: '/api/dashboard',
-  tools: '/api/tools/island',
 };
 
 export type RefreshOpts = {
