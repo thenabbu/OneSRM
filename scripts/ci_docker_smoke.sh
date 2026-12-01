@@ -144,3 +144,23 @@ if [ "$hc" != "healthy" ]; then
   exit 1
 fi
 echo "ok  compose healthcheck probe reports healthy"
+
+# 5. The OCR path must keep working without OpenCV. The image drops
+#    opencv-python-headless (153 MB of the venv) and stands a stub cv2 module in
+#    (see Dockerfile), because the only call OpenSRM makes is classification().
+#    ddddocr imports cv2 at module scope, so a bump that starts *calling* it
+#    breaks no import and no healthcheck — it breaks the first login. That is
+#    the Oct 8 failure class again, so classify here instead of waiting for it.
+docker exec "$NAME" python -c '
+import io, ddddocr
+from PIL import Image, ImageDraw
+img = Image.new("RGB", (160, 60), "white")
+ImageDraw.Draw(img).text((8, 18), "A7BK9", fill="black")
+buf = io.BytesIO(); img.save(buf, "PNG")
+out = ddddocr.DdddOcr(beta=True).classification(buf.getvalue())
+assert isinstance(out, str) and out, "classification() returned %r" % (out,)
+print("classification ->", repr(out))
+' || { echo "FAIL: ddddocr classification() no longer runs without OpenCV."
+       echo "      The Dockerfile drops the wheel; restore it or stub whatever call now needs it."
+       exit 1; }
+echo "ok  captcha OCR classifies without OpenCV (stub cv2, see Dockerfile)"
