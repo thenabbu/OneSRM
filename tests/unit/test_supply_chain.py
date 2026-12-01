@@ -238,8 +238,10 @@ for tool in ("gitleaks", "pip-audit", "pnpm audit", "trivy"):
 # reader actually acts on.
 check("SCANS.md says the scans block, and carries no report-only claim",
       "block the merge" in scans_doc and "report-only" not in scans_doc.lower())
-check("SCANS.md records the accepted picomatch advisory",
-      "GHSA-fc5q-39xc-vjpf" in scans_doc)
+check("SCANS.md records that nothing is currently accepted",
+      "Current acceptances: none" in scans_doc)
+check("the workflow accepts no advisory right now",
+      re.search(r"ACCEPTED = set\(\)", scans) is not None)
 check("SCANS.md reports the blobatar git-dep gap",
       "blobatar" in scans_doc)
 
