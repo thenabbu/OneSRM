@@ -65,8 +65,6 @@ export const ITEM_TAB: Readonly<Record<string, string>> = {
   'fees-breakdown': 'fees',
   'academics-transcript': 'academics',
   'academics-credits': 'academics',
-  'tools-feedback': 'tools',
-  'tools-push': 'tools',
   'profile-card': 'dashboard',
   'sync-button': 'dashboard',
   'settings-device': 'settings',
