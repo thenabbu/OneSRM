@@ -993,7 +993,7 @@ checked).
 |---|---|
 | `routes.json` | the 9 tab ids, `panels_present` (asserted == 9 in-harness), and each panel's normalized outer HTML |
 | `dom/<tab>.html` | post-JS-load DOM of each panel, normalized (see below) |
-| `screens/<tab>-{390x844,768x1024,1440x900}.png` | full-page screenshots, 9 tabs x 3 viewports |
+| `screens/<tab>-{390x844,768x1024,1440x900}.png` | full-page screenshots, 8 tabs x 3 viewports |
 | `api/<endpoint>.json` | status, content-type, byte + gzip sizes, and body (or b64 for binary) of every GET endpoint, including static assets and `/login`; `logout.json` captured last |
 | `metrics.json` | per page: html bytes, gzip bytes, `<script>` count, JS file list + total bytes; per api endpoint sizes; DOM node counts |
 
@@ -1066,7 +1066,7 @@ one predicate covers both revisions. Animation freeze is two
 ## Panel parity
 
 `routes.json` records `panels_present`; the harness hard-fails
-(`panels missing from DOM: [...]`) if fewer than the 9 known tabs are
+(`panels missing from DOM: [...]`) if fewer than the 8 known tabs are
 in the DOM — a capture that silently baselines 5 of 9 is rejected,
 not accepted.
 """
@@ -1291,7 +1291,7 @@ def main() -> int:
         print("[4/5] API capture ...")
         results = api_capture(base, token, out)
         print(f"      {len(results)} endpoints captured")
-        print("[5/5] browser capture (3 viewports x 9 tabs, ready-signal waits) ...")
+        print("[5/5] browser capture (3 viewports x 8 tabs, ready-signal waits) ...")
         browser = browser_capture(base, token, out, blob_ts)
         if len(browser["tabs_html"]) != len(TABS):
             missing = [t for t in TABS if t not in browser["tabs_html"]]
