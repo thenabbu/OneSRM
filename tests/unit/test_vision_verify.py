@@ -64,11 +64,18 @@ class Stub(BaseHTTPRequestHandler):
             # flatten it: the headline must stay one physical line.
             self._send(503, {"error": {"code": 503, "message": "high demand"}}, indent=2)
             return
+        if Stub.mode == "corroborate503" and 1 < Stub.seen <= 3:
+            # The first model answered "broken", then the provider went down for
+            # BOTH corroborators. Nothing here says the page broke.
+            self._send(503, {"error": {"code": 503, "message": "high demand"}}, indent=2)
+            return
         # onebroken: every model agrees the FIRST pair is broken (3 ladder
         # requests), and every other pair is fine. That is "corrupt one expected
         # label for a single route". A lone dissenting model is a hypothesis, not
         # a finding - the corroboration below is meant to absorb it.
-        broken = Stub.mode == "broken" or (Stub.mode == "onebroken" and Stub.seen <= 3)
+        broken = (Stub.mode == "broken"
+                  or (Stub.mode == "onebroken" and Stub.seen <= 3)
+                  or (Stub.mode == "corroborate503" and Stub.seen == 1))
         verdict = {"broken": broken,
                    "broken_class": "b" if broken else None,
                    "defects": ["content clipped at the card edge"] if broken else [],
@@ -164,6 +171,19 @@ def main():
     # shape the card names ("a real mismatch still fails the job ... for a single
     # route") and it guards the exit rule itself: `return 1 if bad` must fire on
     # bad == 1, not only when every pair failed.
+    proc, index, summary = run("corroborate503")
+    print("corroborate503: rc=%s" % proc.returncode)
+    check("corroboration outage: exit 0 (an outage is not a finding)",
+          proc.returncode == 0, str(proc.returncode))
+    check("corroboration outage: nothing counted as failed",
+          index.get("failed") == 0, str(index.get("failed")))
+    check("corroboration outage: that pair is UNREACHABLE, not DISPUTED",
+          [p["verdict"] for p in index["pairs_detail"]].count("UNREACHABLE") == 1,
+          str([p["verdict"] for p in index["pairs_detail"]]))
+    check("corroboration outage: headline says outage, never REGRESSION",
+          "REAL UI REGRESSION" not in summary and "UNREACHABLE" in summary,
+          summary[:200])
+
     proc, index, summary = run("onebroken")
     print("onebroken: rc=%s" % proc.returncode)
     check("one route broken: exit 1 (a real gate)", proc.returncode == 1, str(proc.returncode))
