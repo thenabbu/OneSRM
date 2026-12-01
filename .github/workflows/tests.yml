@@ -707,7 +707,7 @@ jobs:
             /tmp/gunicorn-ci.log
             /tmp/gun-*.log
             /tmp/golden-check-*/
-            /*/golden-ci/**
+            ${{ github.workspace }}/golden-ci/**
           if-no-files-found: ignore
           retention-days: 7
 
