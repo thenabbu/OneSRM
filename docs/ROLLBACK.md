@@ -72,14 +72,20 @@ container.
 
 `docker-compose.yml` reads the image from `${OPENSRM_TAG:-latest}`, and
 `/docker/opensrm/.env` sets it. Version tags are immutable: `build.yml`
-publishes `:VERSION` and `:latest` only when `VERSION` moves, and `:<sha>` on
-every commit, so a previous release stays pullable.
+publishes `:VERSION` and `:latest` only when `VERSION` moves, so a previous
+release stays pullable. There is no `:<sha>` tag: GHCR names a package version
+after a tag it carries, so a sha tag turned the package list into random words
+(`a9c2598`) instead of a version, and it was removed.
 
-The last release on the v2 line is **`2.12.1`**, and that is what the box runs
-today (`OPENSRM_TAG=2.12.1`, `/app/VERSION` = `2.12.1`). Everything the Preact
-branch builds is `3.0.0`, so a rollback from a `3.0.0` deploy lands on
-`2.12.1`. Verified 2026-11-19: `2.12.1`, `2.12.0` and `2.11.0` all pull from
-`ghcr.io` with no login.
+Read the version off the box, never from this file. This paragraph used to name
+a version and went stale: it said `2.12.1` while the box ran `2.13.1`.
+
+```
+docker exec opensrm cat /app/VERSION                              # what runs now
+grep OPENSRM_TAG /docker/opensrm/.env                             # what compose pulls
+gh release list --limit 5                                         # recent releases
+docker buildx imagetools inspect ghcr.io/thenabbu/opensrm:VERSION  # still pullable?
+```
 
 Use the deployer, not hand-edited commands. It snapshots the database first,
 pins the tag, verifies the new image, and reverts to the previous tag by itself
@@ -87,8 +93,8 @@ if the new one is unhealthy:
 
 ```bash
 # on the box, from a checkout of this repo
-bash scripts/deploy_gated.sh 2.12.1
-DEPLOY_DRY_RUN=1 bash scripts/deploy_gated.sh 2.12.1   # rehearse; changes nothing
+bash scripts/deploy_gated.sh VERSION        # the version you picked above
+DEPLOY_DRY_RUN=1 bash scripts/deploy_gated.sh VERSION   # rehearse; changes nothing
 ```
 
 It verifies in three places: the container's own health status, public
@@ -101,10 +107,10 @@ To do it by hand, change the tag and recreate:
 ```bash
 cd /docker/opensrm
 cp .env .env.bak-$(date +%F-%H%M)
-sed -i 's|^OPENSRM_TAG=.*|OPENSRM_TAG=2.12.1|' .env
+sed -i 's|^OPENSRM_TAG=.*|OPENSRM_TAG=VERSION|' .env
 docker compose pull opensrm
 docker compose up -d opensrm
-docker exec opensrm cat /app/VERSION                                       # -> 2.12.1
+docker exec opensrm cat /app/VERSION                                       # -> VERSION
 curl -sS -o /dev/null -w '%{http_code}\n' https://srm.200871.xyz/healthz    # -> 200
 ```
 
