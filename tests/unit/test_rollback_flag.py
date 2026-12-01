@@ -56,11 +56,11 @@ NETID = "zz9999"
 TOKEN = "rollback-test-token"     # raw cookie; the DB stores its sha256 (migration 17)
 ISLAND = 'type="module"'          # the island module tag; no other module tag exists
 
-# Every authenticated route that renders a panel. `/campus`, `/academics`,
-# `/fees` and `/tools` 404 when their feature has no rows, so seed_features()
-# turns those on with synthetic rows (marked as such in its own docstring).
+# Every authenticated route that renders a panel. `/campus`, `/academics` and
+# `/fees` 404 when their feature has no rows, so seed_features() turns those on
+# with synthetic rows (marked as such in its own docstring).
 ROUTES = ["/", "/attendance", "/timetable", "/marks", "/campus",
-          "/academics", "/fees", "/tools", "/settings"]
+          "/academics", "/fees", "/settings"]
 
 
 def make_config(dirpath, **kw):
@@ -69,12 +69,12 @@ def make_config(dirpath, **kw):
 
 
 def seed_features(app_obj):
-    """Populate scope_json so the four row-gated tabs render real rows.
+    """Populate scope_json so the three row-gated tabs render real rows.
 
     MARKED SYNTHETIC — no live SCOPE data exists here. Values are wrapped the
     way the sync writes them ({data, ts}); the shapes are the ones
     tests/unit/test_scope_campus.py already drives through the real parsers.
-    Without this, /campus, /academics, /fees and /tools answer 404 and this
+    Without this, /campus, /academics and /fees answer 404 and this
     matrix would silently shrink back to five routes.
     """
     # Payload shapes follow the suites that already own each parser

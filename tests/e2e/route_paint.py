@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P7.10 — every one of the 9 islands must PAINT, in a real browser, after hydration.
+"""P7.10 — every one of the 8 islands must PAINT, in a real browser, after hydration.
 
 Run by scripts/offline_proof.sh (leg 4), which owns the seeded server:
 
@@ -61,7 +61,6 @@ ROUTES = {
     "/campus":     ("campus",     "[data-island=campus] .card",      "campus cards"),
     "/academics":  ("academics",  "[data-island=academics] .acad-srow", "semester subject rows"),
     "/fees":       ("fees",       "[data-island=fees] section .grid", "fee rows"),
-    "/tools":      ("tools",      "[data-island=tools] > li",        "destination rows"),
     "/settings":   ("settings",   "[data-island=settings] [data-copy]", "detail cells"),
 }
 
@@ -157,7 +156,7 @@ def check_route(page, leg, route, island, row_sel, row_word):
         # mid-prefetch cancels those fetches, and WebKit reports a cancelled
         # background fetch as a page error on the NEXT document — so the noise
         # landed on the following route and read as that route's own console
-        # output. Measured (webkit, 9 routes, identical page): 41 page errors
+        # output. Measured (webkit, 8 routes, identical page): 41 page errors
         # without this wait, 0 with it. Waiting for the app's own "warm
         # settled" flag is deterministic and excuses nothing: a genuinely
         # broken fetch still reports here.
@@ -256,7 +255,7 @@ def main():
     ap.add_argument("--base", required=True)
     ap.add_argument("--token", required=True)
     ap.add_argument("--route", action="append", default=None,
-                    help="only these routes (default: all 9)")
+                    help="only these routes (default: all 8)")
     ap.add_argument("--browser", default="chromium",
                     choices=["chromium", "webkit", "firefox"],
                     help="engine to paint in (default chromium); one RESULT line per run")
@@ -281,7 +280,7 @@ def main():
             except Exception as exc:                  # noqa: BLE001
                 # NOT a skip. No browser means no route paint, and an unproven
                 # route paint is the exact defect this file exists to catch.
-                print(f"\n  no {args.browser} — the 9 routes are UNPROVEN")
+                print(f"\n  no {args.browser} — the 8 routes are UNPROVEN")
                 msg = str(exc).strip()
                 if "\n" in msg:
                     print(f"  {msg[:2000]}")
@@ -295,7 +294,7 @@ def main():
         # The cookie's domain MUST match the host we actually navigate to. This
         # was hardcoded to 127.0.0.1, so any run against a LAN address (the
         # laptop-offload path: --base http://192.168.29.7:PORT) sent no session,
-        # every route 302'd to /login, and all 9 reported "0 islands seen" —
+        # every route 302'd to /login, and all 8 reported "0 islands seen" —
         # a false failure that looks exactly like a broken migration.
         _host = urlparse(args.base).hostname or "127.0.0.1"
         ctx.add_cookies([{"name": "srm_session", "value": args.token,

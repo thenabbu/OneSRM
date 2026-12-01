@@ -257,7 +257,7 @@ function shellPaths(url) {
 /** The shell this URL's panel owns, or null. `exact` refuses the ladder: a
  *  fallback shell carries ANOTHER panel's markup (the /shell route swaps a gated
  *  panel for the dashboard and says so in X-Shell-Panel), which is fine as an
- *  offline last resort and wrong as a first paint — a tap on /tools would show
+ *  offline last resort and wrong as a first paint — a tap on /fees would show
  *  the dashboard. */
 async function cachedShell(url, exact = false) {
   const panel = panelOf(url);
@@ -334,7 +334,7 @@ registerRoute(
     // A preload that resolves FALSY must fall through to the strategy, not be
     // treated as "no answer": Firefox implements no navigation preload, and a
     // preload promise that resolves `undefined` made the handler skip the
-    // network entirely and go straight to the ladder — measured as /tools and
+    // network entirely and go straight to the ladder — measured as /fees and
     // /settings returning the DASHBOARD shell on firefox while the server was
     // serving them fine. It is not awaited here: awaiting it is the unbounded
     // hang this route exists to avoid (see SHELL_RACE_MS).

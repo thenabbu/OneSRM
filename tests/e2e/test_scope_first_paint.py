@@ -9,7 +9,7 @@ The mechanism, so this test asserts the right thing:
   * /api/login returns as soon as the SP scrape lands and fires the SCOPE sync
     in the BACKGROUND, then the browser navigates to "/" immediately;
   * so "/" is rendered while scope_json is still empty, and base.html's
-    `{% if academics %}` / `{% if tools %}` gates the nav entries OFF — they are
+    `{% if academics %}` / `{% if fees %}` gates the nav entries OFF — they are
     ABSENT from the markup, not merely empty;
   * refreshing islands cannot reveal a route that is not in the DOM, which is
     why only a manual reload ever fixed it.
@@ -165,7 +165,6 @@ def server_ops(token):
 NAV = {
     "academics": 'a[href="/academics"]',
     "fees": 'a[href="/fees"]',
-    "tools": 'a[href="/tools"]',
 }
 
 
@@ -220,38 +219,23 @@ def main():
         print("  nav after the SCOPE data lands:", after)
         check("Academics nav appears without a reload", after["academics"] > 0, str(after))
         check("Fees nav appears without a reload", after["fees"] > 0, str(after))
-        check("Tools nav appears without a reload", after["tools"] > 0, str(after))
-        # The desktop navbar carries every gated entry (one each). The dock is
-        # capped at five labelled tabs by design, so it carries only ONE gated
-        # placeholder: Tools, the mobile gateway (its rows link to Academics/
-        # Fees/Campus). Asserting the dock also grew Academics was this test's
-        # own bug and broke test_navbar's five-tab rule.
+        # The desktop navbar carries every gated entry (one each) and the
+        # phone's More sheet carries the same ones as dock tiles.
         check("the navbar and the phone's More sheet both armed Academics and Fees",
               after["academics"] == 2 and after["fees"] == 2,
               f"academics={after['academics']} fees={after['fees']}")
-        check("the dock's Tools placeholder armed too (the phone's gateway)",
-              after["tools"] == 2, f"tools anchors = {after['tools']}")
         check("nothing hid the dock beyond its five tabs",
               page.locator('.dock [data-tab]:not([hidden])').count() <= 5,
               f"visible dock tabs = {page.locator('.dock [data-tab]:not([hidden])').count()}")
 
-        # The user can actually use it: follow the Tools row to a real page.
-        page.goto(BASE + "/tools", wait_until="domcontentloaded")
-        check("/tools renders its rows once the blob is there",
-              page.locator('[data-tool-slug]').count() >= 1,
-              f"rows={page.locator('[data-tool-slug]').count()}")
-
-        # The "loading" state only exists DURING a sync: with the blob gone and
-        # nothing running, /tools is honestly a 404 again (the page's own gate,
-        # which /api/tools/island now shares). Assert that pairing, not a
-        # message that must never appear once the sync is over.
-        clear_scope()
+        # /tools was deleted (2026-12-01): it was a directory of destinations
+        # the navbar and the dock already carry. The route and its island feed
+        # must stay gone, not linger as an orphan page nothing links to.
         r = page.goto(BASE + "/tools", wait_until="domcontentloaded")
-        check("no blob and no sync: /tools is the honest 404, not a blank 200",
+        check("/tools is gone: 404, not an orphan page",
               r is not None and r.status == 404, f"status={r.status if r else None}")
         api = page.evaluate("fetch('/api/tools/island').then(r=>r.status)")
-        check("...and its API agrees with the page (404 too, one rule)",
-              api == 404, f"api={api}")
+        check("...and its old island feed is gone too", api == 404, f"api={api}")
 
         browser.close()
 

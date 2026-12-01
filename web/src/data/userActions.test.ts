@@ -349,7 +349,7 @@ describe('dash-scope-poll', () => {
   });
 
   // The first-sign-in bug: the login repaints the page while the SCOPE sync is
-  // still running, so the page arrives with no Academics/Fees/Tools nav at all.
+  // still running, so the page arrives with no Academics/Fees nav at all.
   // One `complete` was treated as "done", but a second batch (the ops that come
   // with the features the first batch unlocked) can still be owed. `sync_due`
   // is the server saying so, and ignoring it is exactly the reported symptom.

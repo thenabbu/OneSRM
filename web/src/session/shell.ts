@@ -37,7 +37,6 @@ const PANEL_ROUTES: Record<string, string> = {
   campus: '/campus',
   academics: '/academics',
   fees: '/fees',
-  tools: '/tools',
   settings: '/settings',
 };
 

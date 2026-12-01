@@ -31,7 +31,7 @@ from ..scope.ops import enabled_features
 from ..scope_sync import _scope_sync_kick_if_stale, _scope_sync_state, scope_sync_running
 from ..security import require_login
 from ..usage_metrics import _track
-from . import academics_island, campus_island, fees_island, settings_island, tools_island
+from . import academics_island, campus_island, fees_island, settings_island
 from .academics import academics_view
 from .attendance import (
     _absences_view,
@@ -62,7 +62,6 @@ from .ticker import _today_brief, _today_ticker, _week_updates
 from .timetable import (
     _budget_rows,
     _teacher_groups,
-    _tools_entries,
     _tt_editor_enabled,
     _tt_fetched_at,
     timetable_html,
@@ -89,7 +88,7 @@ _PII_KEYS = (
     "netid", "student_name", "personal_data", "scope_fields", "data",
     "courses", "monthly", "hourwise", "fees", "campus", "academics",
     "schedule", "marks_view", "marks_summary", "exams", "faculty_view",
-    "fb_plan", "attendance", "has_budgets", "dash", "tools", "wctx",
+    "fb_plan", "attendance", "has_budgets", "dash", "wctx",
     "last", "last_epoch", "hours_old",
 )
 
@@ -102,7 +101,7 @@ def shell(active_panel="dashboard"):
     the template renders its own empty states and never held the data.
 
     The subtlety is that `presentation()` GATES on this model — `campus["show"]`,
-    `fees`, `academics` and `tools` must stay truthy or the panel 404s, and
+    `fees` and `academics` must stay truthy or the panel 404s, and
     `merge_personal()` needs `personal_data`/`scope_fields` to be dicts. So the
     STRUCTURE is preserved and only leaf values are emptied: a shell looks like
     the real page with every number, name and row replaced by an empty value.
@@ -215,7 +214,7 @@ def nav_tabs(vm):
     nav_on() is the one that answers "is the feature enabled".
     """
     return {"campus": bool(vm["campus"]["show"]), "academics": bool(vm["academics"]),
-            "fees": bool(vm["fees"]), "tools": bool(vm["tools"])}
+            "fees": bool(vm["fees"])}
 
 
 def nav_on(vm):
@@ -229,7 +228,7 @@ def nav_on(vm):
     from app.scope.ops import enabled_features
     feats = enabled_features()
     return {"campus": "campus" in feats, "academics": "academics" in feats,
-            "fees": "fees" in feats, "tools": True}  # tools is not a SCOPE flag
+            "fees": "fees" in feats}
 
 
 def presentation(vm):
@@ -335,12 +334,8 @@ def presentation(vm):
         campus=vm["campus"],
         nav_on=nav_on(vm),
         campus_props=_shell_off(vm, campus_island.block(campus_island.props(vm["campus"]))),
-        tools=vm["tools"],
         # P7.1: whose IndexedDB rows this page may read. See layout.session_netid.
         data_netid=session_netid(netid),
-        # rows only - the route 404s when the list is empty, so vm["tools"] is
-        # non-empty here; the card and footnote stay template markup.
-        tools_props=_shell_off(vm, tools_island.block(tools_island.props(vm["tools"]))),
         # P6.2: the widgets' own inputs, serialised unchanged for the island.
         # Built from the SAME locals the partials read — see
         # dashboard_island_payload(), which /api/dashboard also serves.
@@ -369,7 +364,6 @@ def panel_data(netid, active_panel="dashboard"):
                      coupling the rewrite exists to remove.
       * layout, widget_specs  — LAYOUT/WIDGETS presentation registry.
       * version, tt_editor_enabled — UI flags.
-      * tools — the Tools panel's link registry (app-owned URLs), not data.
       * sync captions — derived from last_epoch, which IS included, so a
                      consumer formats its own relative time.
     Display strings that the page prints verbatim (`pct_disp`, `due_disp`,
@@ -506,9 +500,6 @@ def panel_data(netid, active_panel="dashboard"):
     # knob, so the feature set is read per request like every other gate.
     campus = campus_view(_jload(row["scope_json"] if row else None, {}),
                          enabled_features())
-    # Tools rows come from the panel views themselves: a link renders only
-    # when its panel renders (no second read of the cold blob).
-    tools = _tools_entries(campus, fees, academics, hourwise)
     return dict(
         # ── panels the API serves (app/blueprints/panels.py) ──
         courses=courses,          # /api/attendance: code, pct, budgets, tints
@@ -523,7 +514,7 @@ def panel_data(netid, active_panel="dashboard"):
         scope_fields=_scope_fields, student_name=student_name,
         marks_view=marks_view, marks_summary=marks_summary, exams=exams,
         faculty_view=faculty_view, fb_plan=fb_plan, group_key=group_key,
-        attendance=attendance, has_budgets=has_budgets, dash=dash, tools=tools,
+        attendance=attendance, has_budgets=has_budgets, dash=dash,
         layout=layout, wctx=_wctx, last=last, last_epoch=last_epoch,
         hours_old=hours_old,
     )
@@ -580,10 +571,6 @@ def academics():
 
 def fees():
     return index("fees")
-
-
-def tools():
-    return index("tools")
 
 
 def settings():
