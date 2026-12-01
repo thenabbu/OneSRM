@@ -113,4 +113,22 @@ all three jobs blocked, described a `continue-on-error` flip procedure that no
 longer existed, and named gitleaks-action v2 where the workflow pins v3.0.0. The
 pin meant to catch that drift asserted the *stale* text (`continue-on-error`
 must be in the doc). Rewritten to what the workflow does, and the pin now
-asserts the four blocking tools and the accepted advisory.
+asserts the four blocking tools and the current-acceptance state.
+
+## Update 2026-12-02 — the accepted set is empty again
+
+Two registry-side changes landed on the same day and turned the `web-deps` job
+red on a commit that touched no dependency (`34f9ce52`):
+
+- **`ws@8.22.1` → `8.23.0`** via `pnpm.overrides` (`ws@<8.23.0`). The advisory
+  (GHSA-37g9-w4hg-h9qr, memory exhaustion from many small fragments) needs a
+  peer that sends the crafted frames. `ws` is reached only through `jsdom`'s
+  WebSocket implementation in the test environment; it is not in the browser
+  bundle. The fix was one version away, so it is fixed rather than accepted.
+- **picomatch is no longer reported.** The dependency did not change; the
+  registry stopped flagging it. The `ACCEPTED` entry is deleted, `docs/SCANS.md`
+  now says "none", and the pin asserts the empty set instead of the old id.
+
+Proof: `pnpm audit` reports 4 advisories, 0 HIGH/CRITICAL; the workflow's
+reporter, extracted from the committed YAML and run against that report, exits
+0; `pnpm test` is 439/439 in 37 files with the new `ws`.

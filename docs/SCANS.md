@@ -25,12 +25,9 @@ Acceptance is never a severity floor: a new advisory is red on arrival, and the
 job prints a reminder when an accepted id stops being reported so the entry can
 be deleted.
 
-Current acceptances:
-
-- `GHSA-fc5q-39xc-vjpf` — picomatch ReDoS. The registry's newest release
-  (4.0.7) is itself the vulnerable version, so no upgrade exists. The package is
-  reached only by vite's glob matcher while building `web/`; it is not in the
-  image and not in the browser bundle.
+Current acceptances: none. `GHSA-fc5q-39xc-vjpf` (picomatch ReDoS) was retired
+on 2026-12-02 when the registry stopped reporting it; `web/` now carries a
+`ws@<8.23.0 -> 8.23.0` override instead of any accepted finding.
 
 ## What each scan deliberately does NOT cover
 
