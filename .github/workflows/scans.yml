@@ -203,9 +203,19 @@ jobs:
         with:
           persist-credentials: false
 
-      # Same image CI ships (build.yml), never pushed from here.
+      # Same image CI ships (build.yml), never pushed from here. It reads the
+      # `ci-image` gha cache the `docker` job in tests.yml writes, so this is
+      # usually a layer hit instead of a second full apt-get build.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
       - name: Build image (never pushed)
-        run: DOCKER_BUILDKIT=1 docker build -t opensrm:scan .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          load: true
+          tags: opensrm:scan
+          cache-from: type=gha,scope=ci-image
 
       - name: Trivy HIGH/CRITICAL with a fix available
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
