@@ -113,7 +113,7 @@ NETID = "zz9999"
 METRICS_SECRET = "opensrm-capture-baseline"   # fixed constant, never rotated
 FEATURES = "hourwise,academics,fees,placement,library,campus,profile,attendance,marks"
 TABS = ["dashboard", "attendance", "timetable", "marks",
-        "campus", "academics", "fees", "tools", "settings"]
+        "campus", "academics", "fees", "settings"]
 VIEWPORTS = [("390x844", 390, 844), ("768x1024", 768, 1024), ("1440x900", 1440, 900)]
 DEFAULT_OUT = Path("/opt/data/missions/opensrm-preact/captures")
 # No /avatar entry: those two routes came from blobatar[flask] and are gone. The
@@ -465,7 +465,7 @@ def build_scope_blob(now: int) -> dict:
              "time": "12:30", "body": "Open till 11 PM during exam week"}]}, "ts": now},
     })
     blob["getPersonalDetails"] = {"data": dict(PROFILE_DICT), "ts": now}
-    blob["getStudentPersonalDetails"] = {"data": dict(PROFILE_DICT), "ts": now}  # tools gate op
+    blob["getStudentPersonalDetails"] = {"data": dict(PROFILE_DICT), "ts": now}
     for op in FRESH_EMPTY_OPS:
         blob[op] = {"data": [], "ts": now}
     for op in EXTRA_EMPTY_OPS:

@@ -251,11 +251,11 @@ describe('adoptNavigation', () => {
            <a href="/" data-tab="dashboard">Home</a>
            <a data-gated="/academics" hidden data-tab="academics">Academics</a>
            <a data-gated="/fees" hidden data-tab="fees">Fees</a>
-           <a data-gated="/tools" hidden data-tab="tools">Tools</a>
+           <a data-gated="/campus" hidden data-tab="campus">Campus</a>
          </header>
          <nav class="dock">
            <a data-gated="/academics" hidden data-tab="academics">Academics</a>
-           <a data-gated="/tools" hidden data-tab="tools">Tools</a>
+           <a data-gated="/campus" hidden data-tab="campus">Campus</a>
          </nav>
          <main><div data-island="dashboard"></div></main>
        </body></html>`, 'text/html');
@@ -274,12 +274,12 @@ describe('adoptNavigation', () => {
     const doc = page();
     expect(doc.querySelector('a[href="/academics"]')).toBeNull();   // not a link yet
 
-    const changed = await adoptNavigation(doc, reply(['academics', 'tools']));
+    const changed = await adoptNavigation(doc, reply(['academics', 'campus']));
 
     expect(changed).toBe(true);
     // desktop navbar + dock
     expect(doc.querySelectorAll('a[href="/academics"]')).toHaveLength(2);
-    expect(doc.querySelectorAll('a[href="/tools"]')).toHaveLength(2);
+    expect(doc.querySelectorAll('a[href="/campus"]')).toHaveLength(2);
     // fees was NOT reported: stays href-less and hidden (no dead link, no 404)
     expect(doc.querySelector('a[href="/fees"]')).toBeNull();
     expect(doc.querySelector('a[data-tab="fees"]')!.hasAttribute('hidden')).toBe(true);

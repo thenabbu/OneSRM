@@ -49,7 +49,7 @@ describe('islands without a feed', () => {
   });
 });
 
-describe('raw feeds (dashboard, tools)', () => {
+describe('raw feeds (dashboard)', () => {
   it('dashboard reads /api/dashboard and hands back the validated payload', async () => {
     const fetcher = ok(DASH);
     const props = await refreshProps('dashboard', { netid: A, fetcher });
@@ -61,14 +61,6 @@ describe('raw feeds (dashboard, tools)', () => {
     const props = await refreshProps('dashboard', {
       netid: A,
       fetcher: ok({ profile: DASH.profile }),   // missing week/budgets/...
-    });
-    expect(props).toBeUndefined();
-  });
-
-  it('a 404 (panel gated) keeps the current paint', async () => {
-    const props = await refreshProps('tools', {
-      netid: A,
-      fetcher: vi.fn(async () => new Response('{}', { status: 404 })),
     });
     expect(props).toBeUndefined();
   });

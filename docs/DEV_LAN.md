@@ -38,11 +38,11 @@ Verified against the running container:
 | Route | Status |
 |---|---|
 | `/` `/attendance` `/timetable` `/marks` `/settings` | **200** |
-| `/campus` `/academics` `/fees` `/tools` | **404 — expected** |
+| `/campus` `/academics` `/fees` | **404 — expected** |
 
 The 404s are not a bug. `app/views/campus.py:181` returns `{"show": bool(cards)}`
 and `app/blueprints/shell.py:81-82` aborts 404 for any panel the student has no
-data for. Those four panels need real `scope_json` payloads, and the image does
+data for. Those three panels need real `scope_json` payloads, and the image does
 not ship `tests/_scope_fixture.py`, so a seeded dev user genuinely has no data
 for them.
 

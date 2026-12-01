@@ -227,7 +227,7 @@ jobs:
       # unset must still hydrate (default ON), and off must degrade to
       # server-rendered panels, not a 500 — and must differ from ON by the module
       # tag only, so neither direction can silently lose a section.
-      - name: test_rollback_flag (PREACT_ISLANDS, both directions, all 9 routes)
+      - name: test_rollback_flag (PREACT_ISLANDS, both directions, all 8 routes)
         run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_rollback_flag.py
       # The vision gate's own three states, against a stub provider: a 503 must
       # read UNREACHABLE, a broken page must read REAL UI REGRESSION.
@@ -463,7 +463,7 @@ jobs:
       # and let apt resolve their dependencies.
       #
       # firefox gets no --with-deps: it launched fine on the stock runner
-      # (measured — it painted 9/9 routes in the first matrix run), so only the
+      # (measured — it painted every route in the first matrix run), so only the
       # download is needed.
       # Chromium only: the browser, vision and a11y legs never launch webkit or
       # firefox, so installing all three cost ~48s in each of them.
@@ -498,7 +498,7 @@ jobs:
           .venv/bin/playwright install --only-shell chromium
           .venv/bin/playwright install webkit firefox
 
-      # W3.3 golden drift gate: re-capture the 9 routes and diff them against the
+      # W3.3 golden drift gate: re-capture the 8 routes and diff them against the
       # committed tests/golden/v3, naming every file that moved (and for the first
       # text artifacts, the changed line and column). It lives in THIS job and not
       # in unit: it boots gunicorn and drives chromium, and the browsers are already
@@ -536,7 +536,7 @@ jobs:
       # construction and the step would red for a reason the contributor cannot
       # fix. Same guard the GHCR upgrade smoke uses. Any PR from a branch in
       # THIS repo - which is how every change to this repo lands - still runs it.
-      - name: Vision verification (9 routes x mobile/desktop, real model)
+      - name: Vision verification (8 routes x mobile/desktop, real model)
         if: matrix.leg == 'vision' && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.GEMINI_API_KEY != '')
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
@@ -637,20 +637,20 @@ jobs:
           ENGINES: chromium webkit firefox
         run: bash scripts/offline_proof.sh
 
-      # W6.3: the network-cut suite. All nine routes with the network cut
+      # W6.3: the network-cut suite. All eight routes with the network cut
       # against the BUILT dist, two-student isolation on one device, and FOUR
       # separately named logout wipe assertions (IndexedDB rows, Cache API
       # shell/PII, push subscription, Web Storage). Self-booting: own DATA_DIR,
       # own gunicorn on a free port, and it derives SCOPE_FEATURES itself instead
       # of inheriting this job's copy, so a drift in the env cannot make it pass
       # on four 404s.
-      - name: Network-cut suite, nine routes (test_offline_routes.py)
+      - name: Network-cut suite, eight routes (test_offline_routes.py)
         if: matrix.leg == 'offline'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: .venv/bin/python tests/e2e/test_offline_routes.py
 
-      # Accessibility (axe-core over 9 routes + a live Tab walk and a focus-ring
+      # Accessibility (axe-core over 8 routes + a live Tab walk and a focus-ring
       # check) and stress (slow link, flaky API, repeated reloads, offline
       # flapping, a 4x-throttled client under heap churn). Both need a seeded,
       # LOGGED-IN server, so they share one boot in scripts/a11y_stress.sh —
