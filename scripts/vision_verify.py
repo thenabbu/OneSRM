@@ -317,6 +317,7 @@ def main() -> int:
             broken = bool(first.get("broken"))
             votes = [broken]
             others = []
+            down = []
             verdict = "MATCH" if not broken else "DIFF"
             if broken and not args.no_corroborate:
                 # One model's "broken" is a hypothesis. Two agreeing models are a
@@ -324,19 +325,32 @@ def main() -> int:
                 # majority decides - a single hallucination (measured: the fixed
                 # nav painted mid-page on a full-page shot) cannot red the build.
                 for _ in range(2):
-                    more, more_model, _ = vote(png, route, device, vp, key,
-                                               skip=(model, *[o["model"] for o in others]))
+                    more, more_model, more_fails = vote(
+                        png, route, device, vp, key,
+                        skip=(model, *[o["model"] for o in others]))
                     if more is None:
+                        # A corroborator that never answered says nothing about
+                        # the page; only a reply we could not read does.
+                        if more_fails and all(k == "unreachable" for k, _ in more_fails):
+                            down = more_fails
                         break
                     others.append({"model": more_model, "broken": bool(more.get("broken")),
                                    "broken_class": more.get("broken_class"),
                                    "defects": more.get("defects") or []})
                     votes.append(bool(more.get("broken")))
-                if len(votes) == 1:
+                if len(votes) == 1 and down:
+                    # The one model that answered flagged something, then the
+                    # provider went down for both corroborators. Measured: this is
+                    # how a Gemini 503 sweep reddened `timetable mobile` under a
+                    # "REAL UI REGRESSION" headline over unchanged pixels.
+                    verdict = "UNREACHABLE"
+                elif len(votes) == 1:
                     verdict = "DISPUTED"          # nobody could corroborate
                 else:
                     verdict = "DIFF" if sum(votes) * 2 > len(votes) else "MATCH"
-            if verdict != "MATCH":
+            if verdict == "UNREACHABLE":
+                unreachable += 1
+            elif verdict != "MATCH":
                 bad += 1
 
             rec = {
@@ -352,13 +366,19 @@ def main() -> int:
                 "revision": rev,
                 "verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
+            if verdict == "UNREACHABLE":
+                rec["error"] = "corroboration unreachable: %s" % (
+                    "; ".join(m for _, m in down))[:400]
             (out / ("%s-%s.json" % (route, device))).write_text(
                 json.dumps(rec, indent=2) + "\n")
             print("  %-10s %-7s %-8s %4.1fs  %s"
                   % (route, device, verdict, time.time() - t0,
                      "; ".join(rec["defects"])[:100] or "-"))
-            index.append({k: rec[k] for k in ("route", "device", "verdict", "model",
-                                              "confidence", "broken_class")})
+            row = {k: rec[k] for k in ("route", "device", "verdict", "model",
+                                       "confidence", "broken_class")}
+            if "error" in rec:
+                row["error"] = rec["error"]
+            index.append(row)
             time.sleep(0.3)
 
     matched = sum(1 for p in index if p["verdict"] == "MATCH")
