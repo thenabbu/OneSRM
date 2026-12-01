@@ -152,11 +152,10 @@ jobs:
           # Accepted HIGH/CRITICAL, one GHSA per line, each justified in
           # notes/DECISION-w8.2-supply-chain.md. An entry here is a finding the
           # maintainer looked at and could not fix — never a finding nobody read.
-          ACCEPTED = {
-              # picomatch ReDoS: the registry's newest release (4.0.7) IS the
-              # vulnerable one, so no upgrade exists; build-only (vite's globber).
-              "GHSA-fc5q-39xc-vjpf",
-          }
+          # Empty since 2026-12-02: the picomatch advisory
+          # (GHSA-fc5q-39xc-vjpf) is no longer reported by the registry.
+          # See notes/DECISION-w8.2-supply-chain.md for the history.
+          ACCEPTED = set()
 
           try:
               adv = json.load(open("pnpm-audit.json")).get("advisories") or {}
