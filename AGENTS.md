@@ -113,8 +113,9 @@ Fresh DB per boot: `DATA_DIR=$(mktemp -d)`. Pick a free port first —
   pre-commit hook that refuses a commit in the canonical checkout. If you commit
   by hand, pass `-c user.email=128571614+thenabbu@users.noreply.github.com`; the
   wrong one does not link the commit to the account.
-- CI jobs: **Lint** (`ruff` + `uv lock --check` + dist CSS freshness) · **Tests**
-  (`unit` + `docker` + `e2e`) · **Build & Push** (GHCR `:latest` + `:<VERSION>`, and
+- CI jobs: **Lint** (`ruff` + `actionlint` + `uv lock --check`) · **Tests**
+  (`unit` + `docker` + `e2e` + `web`; the `web` job runs the pnpm typecheck and
+  vitest, and the committed-dist check) · **Build & Push** (GHCR `:latest` + `:<VERSION>`, and
   nothing else — published only on the push that moves `VERSION`,
   `build` needs `[meta, meta-dev]` on `main`) · **Scans** (blocking). No `:<sha>` tag:
   GHCR names each package version after a tag it carries, so a sha tag made the
