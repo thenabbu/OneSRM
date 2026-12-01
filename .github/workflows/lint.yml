@@ -1,8 +1,11 @@
 name: Lint
 
 on:
+  # `feat/**` used to be here too. A push to a feature branch then ran Lint, and
+  # the pull request for the same commit ran it again: 26 Lint runs against 20
+  # Tests runs in the last 100. The pull request is the run that gates a merge.
   push:
-    branches: [main, 'feat/**']
+    branches: [main]
   pull_request:
     # base-branch filter: PRs into dev need lint too
     branches: [main, dev]
@@ -48,3 +51,4 @@ jobs:
       # and fails on a diff, so a stale committed bundle can never ship. The old
       # standalone build-css.sh + app/static/app.css pair is gone — the theme now
       # lives in the daisyUI plugin config and Vite is the only CSS build.
+      # That check runs in the Tests `web` job, not here: it needs pnpm.

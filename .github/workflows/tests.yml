@@ -18,14 +18,12 @@
 name: Tests
 
 on:
-  # No bare `push:` on main on purpose. On main this workflow runs ONLY as the
-  # reusable job Build & Push gates on; a second standalone copy on the same
-  # push was pure duplication.
-  #
-  # dev is the integration branch, so pushes to it run the full gate; a PR into
-  # dev carries the same suites, and main only ever runs this via Build & Push.
-  push:
-    branches: [dev]
+  # No bare `push:` at all, on purpose. Build & Push calls this workflow for
+  # EVERY push to main and dev, so a standalone `push:` beside that call ran the
+  # whole suite twice per commit: measured on 8cacccb, eight jobs reported where
+  # four were duplicates, ~13 runner-minutes and 12 minutes of wall time paid
+  # twice. Pull requests run it directly, and that is the run the required
+  # checks (`unit`, `docker`, `e2e`, `web`) judge.
   pull_request:
     # dev is the integration branch: every feature PR lands there first, so this
     # workflow must run on PRs based on dev or staging gets no test coverage.
@@ -248,11 +246,23 @@ jobs:
           persist-credentials: false
 
       # The Dockerfile uses `RUN --mount=type=cache`, which needs BuildKit.
-      # The default docker driver (not buildx's container driver) is used on
-      # purpose: it loads the built image into the daemon so the next step can
-      # `docker run` it without a separate --load.
+      # `load: true` keeps the old behaviour: the image lands in the daemon so
+      # the next step can `docker run` it with no separate pull.
+      #
+      # The gha cache is what stops the second build of this same image in
+      # scans.yml (the trivy job) from repeating every apt-get layer. Both use
+      # the one `ci-image` scope.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
       - name: Build image (never pushed from here)
-        run: DOCKER_BUILDKIT=1 docker build -t opensrm:ci .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          load: true
+          tags: opensrm:ci
+          cache-from: type=gha,scope=ci-image
+          cache-to: type=gha,mode=max,scope=ci-image
 
       # Empty volume -> fresh DB -> migrations at import -> seeded fabricated
       # user -> minted cookie -> authenticated GET / must be 200 with the
@@ -341,7 +351,65 @@ jobs:
       - name: dashboard JSON is current (scripts/build_dashboard.py)
         run: python3 scripts/build_dashboard.py --check
 
-  e2e:
+  # A docs- or VERSION-only diff cannot change a pixel. The legs below skip then,
+  # and a skipped job reports SUCCESS, which is exactly what the required `e2e`
+  # check needs. `heavy` defaults to true: an unknown or empty diff runs the full
+  # suite, so a wrong guess costs minutes and never coverage.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      heavy: ${{ steps.diff.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Is anything but docs/VERSION changed?
+        id: diff
+        run: |
+          set -eu
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+            echo "no usable base ($BASE): running everything"
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only these paths are provably browser-free. Anything else - app/,
+          # web/, tests/, .github/ - leaves heavy=true.
+          LIGHT=$(git diff --name-only "$BASE" HEAD \
+            | grep -vE '^(VERSION|CHANGELOG\.md)$' \
+            | grep -vE '^docs/' \
+            | grep -vE '\.md$' || true)
+          if [ -n "$LIGHT" ]; then
+            echo "heavy=true"
+            echo "$LIGHT"
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs/VERSION only: e2e legs are skipped"
+            echo "heavy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The old single job was five unrelated gates in one 12-minute box, so a PR
+  # verdict waited on the slowest of them. Four parallel legs share the same
+  # setup and each ends near 6 minutes. The `e2e` job below keeps the required
+  # check's name.
+  e2e-legs:
+    needs: [changes]
+    # always(): a failed `changes` job must not skip the legs. Its empty output
+    # is not 'false', so everything runs.
+    if: always() && needs.changes.outputs.heavy != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        # browser: 27 HTTP suites + self-booting DUTs        (~204s)
+        # vision:  golden drift + 9 routes x 2 widths, model (~150s)
+        # offline: 3 engines + the nine-route network cut    (~187s)
+        # a11y:    axe/Tab stress, push DUTs, dut coverage   (~41s)
+        leg: [browser, vision, offline, a11y]
     runs-on: ubuntu-latest
     # 15 min was enough for one engine. W8.4 runs the offline proof three times
     # (each with its own server boot, since the offline leg kills it on purpose)
@@ -372,7 +440,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pw-browsers
-          key: pw-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          # One cache per leg: four legs writing one key means three miss.
+          key: pw-${{ runner.os }}-${{ matrix.leg }}-${{ hashFiles('uv.lock') }}
 
       # Headless shell only — these suites never need a headed browser.
       # Same PLAYWRIGHT_BROWSERS_PATH as the run steps below: the browser must
@@ -396,7 +465,16 @@ jobs:
       # firefox gets no --with-deps: it launched fine on the stock runner
       # (measured — it painted every route in the first matrix run), so only the
       # download is needed.
+      # Chromium only: the browser, vision and a11y legs never launch webkit or
+      # firefox, so installing all three cost ~48s in each of them.
+      - name: Install Playwright chromium (shell only)
+        if: matrix.leg != 'offline'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: .venv/bin/playwright install --only-shell chromium
+
       - name: WebKit system libraries (the 10 the launcher names)
+        if: matrix.leg == 'offline'
         run: |
           sudo apt-get update -qq
           # libx264's package name carries the soname version (164 on 24.04,
@@ -412,7 +490,8 @@ jobs:
             libmanette-0.2-0 libgles2 libavif16 "${X264:-libx264-164}" \
             libflite1 libsoup-3.0-0 libwayland-server0
 
-      - name: Install Playwright chromium, webkit and firefox
+      - name: Install Playwright webkit and firefox
+        if: matrix.leg == 'offline'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: |
@@ -432,6 +511,7 @@ jobs:
       # failed the browser suites first and this step never ran, turning "the gate
       # says what drifted" into "some DUT is red".
       - name: Golden drift (tests/golden/v3 --check)
+        if: matrix.leg == 'vision'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         # --out is explicit so the NEXT step can judge the same pixels: one
@@ -457,14 +537,14 @@ jobs:
       # fix. Same guard the GHCR upgrade smoke uses. Any PR from a branch in
       # THIS repo - which is how every change to this repo lands - still runs it.
       - name: Vision verification (8 routes x mobile/desktop, real model)
-        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.GEMINI_API_KEY != ''
+        if: matrix.leg == 'vision' && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.GEMINI_API_KEY != '')
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: .venv/bin/python scripts/vision_verify.py --capture-dir "$RUNNER_TEMP/golden-ci" --out "$RUNNER_TEMP/vision"
 
       - name: Vision verdicts + the pixels the model saw
-        if: always()
+        if: matrix.leg == 'vision' && (always())
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vision-verdicts
@@ -493,6 +573,7 @@ jobs:
       # answers — without this its four gated routes 404 and "no sibling
       # panel leaked" passes on an empty page (the F6 hole).
       - name: Browser suites that need a server
+        if: matrix.leg == 'browser'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: |
@@ -517,11 +598,13 @@ jobs:
             test_island_api
 
       - name: test_dash_fit (dashboard fit DUT, self-booting)
+        if: matrix.leg == 'browser'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_dash_fit.py
 
       - name: test_dut_official_tt (official timetable DUT, self-booting)
+        if: matrix.leg == 'browser'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_dut_official_tt.py
@@ -532,6 +615,7 @@ jobs:
       # the suite sets DATA_DIR at import). After W5.4 deletes timetable.js this
       # step is the only thing between us and a silent editor break.
       - name: test_timetable_edit_dut (timetable editor DUT, self-booting)
+        if: matrix.leg == 'browser'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_timetable_edit_dut.py
@@ -547,6 +631,7 @@ jobs:
       # kills it on purpose. Roughly 3x this step's old wall time; the job's
       # timeout-minutes (line 324) has the headroom.
       - name: Offline read path, 3 engines (scripts/offline_proof.sh)
+        if: matrix.leg == 'offline'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
           ENGINES: chromium webkit firefox
@@ -560,6 +645,7 @@ jobs:
       # of inheriting this job's copy, so a drift in the env cannot make it pass
       # on four 404s.
       - name: Network-cut suite, eight routes (test_offline_routes.py)
+        if: matrix.leg == 'offline'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: .venv/bin/python tests/e2e/test_offline_routes.py
@@ -572,6 +658,7 @@ jobs:
       #
       # PORT 18188 on purpose: run_push_duts.sh below owns 18185-18187.
       - name: Accessibility + stress (scripts/a11y_stress.sh)
+        if: matrix.leg == 'a11y'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
           PORT: '18188'
@@ -581,17 +668,20 @@ jobs:
       # 18186 push-enabled / 18187 same DB with push env stripped) and runs
       # test_push_sw + test_push_ui against them.
       - name: Push DUTs (test_push_sw + test_push_ui)
+        if: matrix.leg == 'a11y'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: VENV="$PWD/.venv" bash tests/e2e/run_push_duts.sh
 
-      # dut_suite.sh (gates.sh's 11-script runner) deliberately has no step of
-      # its own here: all 11 suites below already run in this job via
+      # dut_suite.sh (gates.sh's local DUT runner) deliberately has no step of
+      # its own here: every suite it lists already runs in this workflow via
       # ci_e2e_http.sh, which is why dut_suite.sh exists for the LOCAL bar. This
       # step asserts that coverage instead of trusting a comment — if a DUT is
       # added to dut_suite.sh and not to the list above, CI goes red here rather
       # than the new script being silently untested on the runner forever.
-      - name: dut_suite.sh coverage (every DUT is in this job)
+      # It greps the whole file, so the suites may sit in any leg.
+      - name: dut_suite.sh coverage (every DUT runs in this workflow)
+        if: matrix.leg == 'a11y'
         run: |
           set -eu
           WANT=$(grep -oE 'SCRIPTS="[^"]*"' scripts/dut_suite.sh \
@@ -611,16 +701,36 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-failure-logs
+          name: e2e-failure-logs-${{ matrix.leg }}
           path: |
             /tmp/suite-*.log
             /tmp/gunicorn-ci.log
             /tmp/gun-*.log
             /tmp/golden-check-*/
-            /*/golden-ci/**
+            ${{ github.workspace }}/golden-ci/**
           if-no-files-found: ignore
           retention-days: 7
 
+
+  # Branch protection requires a check NAMED `e2e`. The work moved into four
+  # matrix legs, so this job keeps the name and reports their combined result.
+  e2e:
+    needs: [e2e-legs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Every e2e leg passed
+        env:
+          RESULT: ${{ needs.e2e-legs.result }}
+        run: |
+          set -eu
+          case "$RESULT" in
+            success|skipped) echo "e2e legs: $RESULT" ;;
+            *) echo "::error::e2e legs: $RESULT"; exit 1 ;;
+          esac
   # web/ — the Preact islands. Nothing else in this file touches TypeScript, so
   # before this job a type error or a broken island could merge with every
   # workflow green. Runs the same three gates the local build does, via one
