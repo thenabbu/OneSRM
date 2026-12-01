@@ -18,6 +18,32 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         uv sync --frozen --no-dev --no-install-project; \
     fi
 
+# Drop OpenCV: 153 MB of the 410 MB venv that the captcha path never uses.
+# ddddocr pulls opencv-python-headless in, and that wheel is cv2.abi3.so plus a
+# .libs dir holding libopenblas and the whole ffmpeg stack. The only call
+# OpenSRM makes is DdddOcr(beta=True).classification(), which runs on
+# PIL + numpy + onnxruntime; cv2 is touched only by ddddocr's detection and
+# slide engines, and neither is ever constructed here. Verified by running the
+# same captcha through the full image and through a pruned one: identical read.
+# ddddocr imports cv2 eagerly (preprocessing/color_filter.py), so a stub module
+# satisfies the import and raises a named ImportError on any real attribute use
+# rather than an AttributeError deep inside a submitted coroutine.
+# common_det.onnx (20 MB) and common_old.onnx (13 MB) are loaded only by the
+# det=True and beta=False engines; beta=True reads common.onnx and nothing else.
+# The prune runs in the BUILDER on purpose: deleting these after the runtime
+# COPY would leave the bytes in the COPY layer and the image would not shrink.
+RUN SP=$(/app/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])') \
+ && rm -rf "$SP/cv2" "$SP/opencv_python_headless.libs" "$SP"/opencv_python_headless-*.dist-info \
+           "$SP/ddddocr/common_det.onnx" "$SP/ddddocr/common_old.onnx" \
+ && printf '%s\n' \
+      '"""Stand-in for OpenCV: this image ships ddddocr without it. See Dockerfile."""' \
+      '' \
+      'def __getattr__(name):' \
+      '    raise ImportError(' \
+      '        "cv2." + name + " is unavailable: this image ships ddddocr without"' \
+      '        " OpenCV, so only classification() is supported.")' \
+      > "$SP/cv2.py"
+
 ENV PATH="/app/.venv/bin:$PATH"
 # Headless shell only, cache-mounted so uv.lock bumps don't force a 278MB
 # re-download. ffmpeg is dropped afterwards: Playwright only uses it for video
