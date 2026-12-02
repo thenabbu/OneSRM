@@ -1,0 +1,58 @@
+name: author-guard
+
+# Commits are credited by the author EMAIL, not by who pushed them. On
+# 2026-11-26 two commits here carried hermes@nousresearch.com, the default
+# identity of the Hermes agent, and GitHub credited them to a stranger's
+# account. This job fails when a new commit carries an identity that is not
+# the owner's, so the next slip is visible on the same push.
+#
+# It cannot stop an admin push to a protected branch. .githooks/pre-push does
+# that in any clone that has run: git config core.hooksPath .githooks
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  author-email:
+    name: author-email
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reject commits authored by a foreign identity
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TIP: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if [ -n "${BASE:-}" ]; then
+            range="$BASE..$TIP"
+          elif [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            range="-n 50 $AFTER"
+          else
+            range="$BEFORE..$AFTER"
+          fi
+          git log --format='%ae' $range | sort -u \
+            | grep -vxF \
+                -e '128571614+thenabbu@users.noreply.github.com' \
+                -e '49699333+dependabot[bot]@users.noreply.github.com' \
+                -e '41898282+github-actions[bot]@users.noreply.github.com' \
+            > /tmp/foreign || true
+          if [ -s /tmp/foreign ]; then
+            echo "Commit authors that are not the owner or a known bot:"
+            sed 's/^/  /' /tmp/foreign
+            echo "Re-author before merging."
+            exit 1
+          fi
+          echo "All commit authors allowed."
