@@ -95,6 +95,14 @@ fi
 # ---- 1. pull BEFORE stopping anything, so a bad tag leaves prod running
 say "pulling $TARGET"
 docker pull "ghcr.io/thenabbu/opensrm:$TARGET" >/dev/null || die "pull failed - prod left untouched"
+# The box's compose pins a LOCAL tag (`opensrm:${OPENSRM_TAG}-arm64`), not the
+# ghcr reference, so the pull alone leaves compose looking at an image that does
+# not exist locally and `up -d` silently answers "Container Running". Retag into
+# the name compose actually reads. -arm64 because oclab is the arm64 node.
+# ponytail: arch is hardcoded to this box; parametrise if a second arch host
+# ever runs this script.
+docker tag "ghcr.io/thenabbu/opensrm:$TARGET" "opensrm:$TARGET-arm64" \
+  || die "retag failed - prod left untouched"
 
 # ---- 2. deploy
 set_tag "$TARGET"
