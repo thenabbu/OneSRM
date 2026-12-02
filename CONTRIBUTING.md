@@ -79,6 +79,26 @@ docs: update README with new features
 ci: add PR trigger to lint workflow
 ```
 
+### Screenshots in PR and issue bodies
+
+A screenshot proves a UI change, so it belongs in the conversation — never in
+the clone. Deleting a committed image later does not shrink the repo, because
+the blob stays in history: 179 such files used to cost every clone 10.7 MB.
+
+```bash
+scripts/pr_image.sh login-shot.png
+```
+
+That uploads to the rolling `assets` release and prints a markdown line to
+paste into the body:
+`![login-shot](https://github.com/thenabbu/OpenSRM/releases/download/assets/login-shot.png)`.
+In the browser, dragging an image into the body box does the same thing with
+GitHub's own attachment store. Same URL, no repo bytes, works in issues too.
+
+Generated shots take a temp dir, not `docs/`:
+`scripts/perf_baseline.py --shots-dir /tmp/shots`. `check_docs.py` D14 fails a
+new image under `docs/` that no repo text names.
+
 ## Design system
 
 The app uses a custom dark daisyUI theme (`openSRM`). Read
