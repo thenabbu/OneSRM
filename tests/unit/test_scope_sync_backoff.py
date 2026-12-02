@@ -20,8 +20,8 @@ _td = tempfile.TemporaryDirectory()          # test_audit_findings forbids in-tr
 os.environ["DATA_DIR"] = _td.name
 os.environ["SCOPE_FEATURES"] = "off"         # no SCOPE network either
 
-from app import scope_sync as SS  # noqa: E402
 import app.scope.sync as SYNC  # noqa: E402
+from app import scope_sync as SS  # noqa: E402
 
 
 def _kick(reached, calls):
