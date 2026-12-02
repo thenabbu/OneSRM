@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <b>Both of SRM's data sources, on one page, in under a second.</b><br>
-  Attendance, marks, timetable, exams, results, CGPA, credits and fees.<br>
-  Self-hosted, installable, and readable from a cached copy when the portal is down.
+  <b>One dashboard for SRM's student portal and SCOPE data.</b><br>
+  Attendance, marks, timetable, exams, results, credits, fees and campus feeds.<br>
+  I run the live instance for my own account. The source is public under MIT.
 </p>
 
 <p align="center">
@@ -17,124 +17,118 @@
 
 <p align="center">
   <a href="https://srm.200871.xyz">Live instance</a> ·
-  <a href="#quick-start">Self-host</a> ·
   <a href="docs/ARCHITECTURE.md">How it works</a> ·
   <a href="docs/privacy.md">What is stored</a>
 </p>
 
 <p align="center">
-  <sub>46 backend operations reverse-engineered · 2 independent sources · 95+ test suites · 0 third-party scripts · 1 SQLite file</sub>
+  <sub>46 SCOPE operations · 2 independent sources · 95+ test suites · 0 third-party scripts · 1 SQLite file</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme/dashboard-1280.png" alt="OpenSRM dashboard: profile, class ticker, weekly absences, internal marks, exam countdown, attendance and teachers, in a 12-column card grid" width="100%">
+  <img src="docs/screenshots/readme/dashboard-1440.png" alt="OpenSRM dashboard with attendance, timetable, marks and academic cards" width="100%">
 </p>
-<p align="center"><i>One student’s real semester, nothing mocked. A card with no data does not render at all.</i></p>
+<p align="center"><i>Captured from the seeded harness. Cards with no data stay hidden.</i></p>
 
 ## What it does
 
-- **One question, one screen.** *Am I safe to skip the next class?* — answered with the exact attended / needed / total numbers, never a rounded percentage.
-- **Attendance that does the arithmetic.** Per-subject meters against the 75% line, can-skip and must-attend counts, semester skip budgets in working days, absences grouped by month.
-- **Hour-wise attendance.** SCOPE carries the day-by-day, period-by-period record; each cell is joined to that weekday's timetable period, so it names the class instead of inventing one.
-- **Marks, results, CGPA, credits.** Component-wise internals with IE-1/IE-2 roles derived from component maxima; released results by semester; a credit-weighted CGPA that counts failed credits instead of quietly dropping them; credit progress against the 163 the programme requires.
-- **Fees.** Outstanding dues as the tab's one loud number — absent entirely when nothing is owed — payments by academic year, and a receipts accordion with the bank narration cleaned up.
-- **Timetable and exams.** Synced from the portal's official grid and corrected for a campus clock that runs an hour wrong; exam clock, hall and seat the moment the portal publishes them.
-- **Class reminders.** Web Push a few minutes before each class, with a per-device lead time, delivered with the app closed.
-- **Campus.** Placement, library, hostel and transport, notices — each surface renders only when its feed has something in it.
+- **Attendance.** Subject meters use the 75% threshold. The page shows attended, needed and total classes without rounding them into a percentage.
+- **Hour-wise records.** SCOPE records attendance by date and period. The app joins each period to that weekday's timetable instead of guessing the class name.
+- **Marks and academics.** Internals show component marks and derive IE-1 or IE-2 roles from component maxima. Results are grouped by semester. CGPA includes failed credits.
+- **Fees.** The tab shows outstanding dues only when a balance exists. It groups payments by academic year and cleans up bank narration in the receipts accordion.
+- **Timetable and exams.** The app keeps the portal's official grid and shows exam time, hall and seat when the portal publishes them.
+- **Class reminders.** Web Push sends reminders a few minutes before class. Each device has its own lead time, and reminders work while the app is closed.
+- **Campus feeds.** Placement, library, hostel, transport and notices appear only when their source has data.
 
 ## The part that was hard
 
-SCOPE is the SOAP backend behind SRM's own Android app. Nothing about it is documented, and every request is encrypted. Anything else you find that talks to it is a fork of SRM's APK.
+SCOPE is the SOAP backend behind SRM's Android app. SRM does not document it, and every request is encrypted.
 
-- **Recovered from the shipped binary.** The payload is XML, AES-CBC encrypted, hex-encoded, then encrypted again under a second key and hex-encoded again, with the app's device fingerprint inside. Keys, IVs, envelope shape and hex casing were pulled out of the native code and reproduced byte for byte.
-- **46 operations, standard library only.** A hand-written SOAP 1.1 client on `urllib` plus an embedded AES, in `app/scope/client.py`. Turning SCOPE on adds no dependency to the image.
-- **Faults are typed, not guessed.** An empty 200 or a `NumberFormatException` means a dead session: one relogin, one retry of that operation. A non-200, a garbage body or a network error aborts the run and keeps everything that already landed, so an outage never blanks a tab that was working.
-- **The portal, without a browser.** Login is pure HTTP. The captcha is solved by a self-contained OCR model and preflighted while you are still typing the password, and a wrong password is classified from the portal's own alert text — on the first attempt, before it can burn captcha retries or trip the three-attempts-per-NetID lockout.
+- **Protocol recovered from the app.** The payload is XML encrypted with AES-CBC, hex-encoded, encrypted under a second key, then hex-encoded again. The envelope also carries the app's device fingerprint. The native code supplied the keys, IVs, envelope shape and hex casing.
+- **46 operations with no added dependency.** The SOAP 1.1 client uses `urllib` and embedded AES in `app/scope/client.py`. Enabling SCOPE adds no dependency to the image.
+- **Typed fault handling.** An empty HTTP 200 or `NumberFormatException` means the session is dead. The client logs in once and retries that operation once. Other HTTP errors, invalid bodies and network errors stop the run. Data already stored remains available.
+- **Portal login without a browser.** Login uses HTTP. A self-contained OCR model solves the captcha and preflights it while the student types the password. The portal's alert text identifies a wrong password on the first attempt, before captcha retries or the three-attempts-per-NetID lockout.
 
 ## Two sources, deliberately
 
 | | SRM Student Portal | SCOPE backend |
 |---|---|---|
-| **What it is** | the website you log into | the SOAP API behind SRM's Android app |
-| **Only it can give** | attendance, internal marks, the official timetable grid, the official exam schedule with hall and seat, the mid-sem feedback form | results and CGPA, credit status, programme subjects, fees and the receipt ledger, hour-wise attendance, library, placement, hostel and transport, notices |
-| **How it is read** | HTML scraping, pure HTTP with a captcha preflight | SOAP 1.1 with a double-AES encrypted envelope |
+| **What it is** | the website used for student login | the SOAP API behind SRM's Android app |
+| **Only it can give** | attendance, internal marks, the official timetable grid, the official exam schedule with hall and seat, the mid-sem feedback form | results and CGPA, credit status, programme subjects, fees and receipts, hour-wise attendance, library, placement, hostel and transport, notices |
+| **How it is read** | HTML scraping over HTTP with captcha preflight | SOAP 1.1 with a double-AES encrypted envelope |
 
-They agree wherever both carry a field, and they fill different gaps. So the dashboard is built to run with either one degraded: portal down keeps grades, credits and fees; SCOPE down keeps attendance, timetable and exams. Data is hot or cold per source — attendance, marks, the official timetable and exams refresh on every sync, personal details and courses are reused for 24 hours, and SCOPE keeps its own 30-minute hot and 24-hour cold windows. The timetable served from SQLite, so it paints instantly even when a fetch fails.
+The sources agree on shared fields and cover different gaps. If the portal is down, grades, credits and fees remain available. If SCOPE is down, attendance, timetable and exams remain available. Attendance, marks, the official timetable and exams refresh on every sync. Personal details and courses have a 24-hour cache. SCOPE uses 30-minute hot and 24-hour cold windows. The timetable served from SQLite paints immediately, including when a fetch fails.
 
 <p align="center">
-  <img src="docs/architecture.png" alt="Architecture: a browser and installed PWA on the left, Cloudflare edge into Flask routes with session guards, rate limits and the portal pipeline, parsers for HTML and SCOPE JSON feeding one repository in SQLite, and on the right SRM's student portal and the SCOPE SOAP backend, with an optional egress proxy" width="100%">
+  <img src="docs/architecture.png" alt="Architecture: browser and installed PWA, Cloudflare edge, Flask routes and source parsers, SQLite repository, SRM portal and SCOPE SOAP backend, with an optional egress proxy" width="100%">
 </p>
-<p align="center"><i>Two independent paths into one store. Source and design rules: <a href="docs/diagrams.md">docs/diagrams.md</a>.</i></p>
+<p align="center"><i>Two independent paths feed one store. Diagram rules: <a href="docs/diagrams.md">docs/diagrams.md</a>.</i></p>
 
 ## Screenshots
 
 | Attendance | Timetable |
 |---|---|
-| <img src="docs/screenshots/readme/attendance-1280.png" alt="Attendance tab: subject meters against the 75% line" width="480"> | <img src="docs/screenshots/readme/timetable-1280.png" alt="Timetable: one card per class, subject name leading with code, room and attendance tag beneath" width="480"> |
+| <img src="docs/screenshots/readme/attendance-1440.png" alt="Attendance tab with subject meters against the 75% threshold" width="480"> | <img src="docs/screenshots/readme/timetable-1440.png" alt="Timetable cards with subject, room and attendance tag" width="480"> |
 
 | Marks | Academics |
 |---|---|
-| <img src="docs/screenshots/readme/marks-1280.png" alt="Marks tab: component-wise internal marks" width="480"> | <img src="docs/screenshots/readme/academics-1280.png" alt="Academics tab: CGPA hero, semester results, credit progress and the subject grid" width="480"> |
+| <img src="docs/screenshots/readme/marks-1440.png" alt="Marks tab with component-wise internal marks" width="480"> | <img src="docs/screenshots/readme/academics-1440.png" alt="Academics tab with CGPA, semester results, credit progress and subjects" width="480"> |
 
-Captured with `SCOPE_FEATURES=all`, so every gated panel is rendering.
+These images use the seeded capture harness with `SCOPE_FEATURES=all`. They are not live student data.
 
-## Quick start
+## Working on the code
+
+This is the contributor loop. The live instance runs the same code in one container.
 
 ```bash
-# Production (Docker)
-git clone https://github.com/thenabbu/OpenSRM.git
-cd OpenSRM && docker compose up -d
-# http://localhost:8083 — bound to loopback and the cloudflared gateway, not 0.0.0.0
-
-# Development
 uv venv .venv && source .venv/bin/activate
 uv sync --frozen --extra browser && playwright install chromium
 DATA_DIR=./data gunicorn -w 1 --threads 8 -t 120 --worker-class gthread -b 0.0.0.0:8084 app.app:app
 ```
 
-Python 3.11+. No Node and no npm at runtime: the CSS is pre-compiled and committed. One worker is deliberate, not an oversight — the scraper keeps process-local singletons and the sync routes assume it.
+Python 3.11+. Node and npm are not required at runtime. CSS is pre-compiled and committed. One worker is deliberate because the scraper keeps process-local singletons and sync routes assume one worker.
 
-Every setting, its default and what it does: [configuration reference](docs/runbook.md#configuration-reference). Deploy, rollback, restore drill and key rotation: [docs/runbook.md](docs/runbook.md).
+Configuration and defaults: [configuration reference](docs/runbook.md#configuration-reference). Deploy, rollback, restore drill and key rotation: [docs/runbook.md](docs/runbook.md).
 
 ## Built on
 
 | Layer | It is |
 |---|---|
-| App | Flask 3.1 on gunicorn, one worker and eight threads. A multi-page app with Preact islands: the server renders every row, number and form, the island adds behaviour, so pages work with JavaScript off |
-| Store | SQLite at `srm.db`, 19 migrations → schema v20, one row per student |
-| Client | A TypeScript Preact bundle — nine panels, one entry module, content-hashed chunks under `app/static/dist/` |
-| Styling | Tailwind CSS 4.3.3 and daisyUI 5.7.46, pre-compiled by Vite. No runtime CDN, no third-party font |
-| Offline | Service worker: shell pages network-first with navigation preload, versioned assets cache-first, rendered account pages never cached, logout clears every store |
-| Tests | 95+ suites, unit and end-to-end, plus docs gates that check the prose against the repo instead of trusting it |
-| Ship | GitHub Actions → `ghcr.io/thenabbu/opensrm`, version tags with provenance and an SBOM → the oclab VPS behind Cloudflare and Caddy |
+| App | Flask 3.1 on gunicorn with one worker and eight threads. Server-rendered pages contain every row, number and form. Preact islands add behaviour, so pages work with JavaScript off. |
+| Store | SQLite at `srm.db`, 19 migrations and schema version 20, with one row per student. |
+| Client | TypeScript and Preact. Nine panels share one entry module, with content-hashed chunks under `app/static/dist/`. |
+| Styling | Tailwind CSS 4.3.3 and daisyUI 5.7.46, pre-compiled by Vite. No runtime CDN or third-party font. |
+| Offline | The service worker uses network-first for shell pages with navigation preload. Versioned assets use cache-first. Rendered account pages are not cached, and logout clears every store. |
+| Tests | 95+ unit and end-to-end suites, plus documentation gates that compare claims with the repository. |
+| Ship | GitHub Actions publishes `ghcr.io/thenabbu/opensrm` with version tags, provenance and an SBOM. The author's VPS runs it behind Cloudflare and Caddy. |
 
 ## Trust
 
-- **Reads only.** The single write, mid-sem feedback autofill, is opt-in, shows the exact payload for every teacher before it submits, and re-verifies each subject live.
-- **Credentials never leave in the clear.** Passwords are encrypted at rest; session tokens are stored as sha256 digests, so a leaked database yields no live session.
-- **No third-party anything.** No scripts, fonts, trackers or cookies from anyone else. Strict CSP with no external origins.
-- **The portal never sees a burst.** Rate limits per account, per IP and against an aggregate portal budget, plus a bounded sync queue and an escalating cooldown.
-- **Hardened container.** Non-root, read-only rootfs, `cap_drop: ALL`, `no-new-privileges`. **Delete my data** erases an account in one transaction.
-- **Honest boundaries.** It only ever reads SRM's systems, and it says so in the app.
+- **Reads only.** The only write is the opt-in mid-sem feedback autofill. It shows the payload for each teacher and rechecks each subject against the live portal.
+- **Credentials stay encrypted.** Passwords are encrypted at rest. Session tokens are stored as SHA-256 digests, so a database leak does not expose live sessions.
+- **No external assets.** The app loads no third-party scripts, fonts or trackers. It sets no third-party cookies. The content security policy allows no external origins.
+- **Portal traffic is bounded.** Rate limits apply per account, per IP and against an aggregate portal budget. A bounded sync queue and escalating cooldown limit request bursts.
+- **Container restrictions.** The container runs as non-root with a read-only root filesystem, `cap_drop: ALL` and `no-new-privileges`. **Delete my data** erases an account in one transaction.
+- **Scope.** The app reads SRM systems and states that boundary in the interface.
 
-Threat model and the key-rotation runbook: [SECURITY.md](SECURITY.md). What is stored and what deletion touches: [docs/privacy.md](docs/privacy.md).
+Threat model and key-rotation runbook: [SECURITY.md](SECURITY.md). Stored data and deletion scope: [docs/privacy.md](docs/privacy.md).
 
 ## Docs
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the server, the client, the store, the offline shell and the privacy rules
-- [CONTRIBUTING.md](CONTRIBUTING.md) — setup, PR flow, portal rate limits
-- [SECURITY.md](SECURITY.md) — threat model, protections, key rotation
-- [docs/runbook.md](docs/runbook.md) — configuration, build, deploy, rollback, restore, observability
-- [docs/push.md](docs/push.md) — class reminders: architecture, keys, rollout
-- [DESIGN.md](DESIGN.md) — the `openSRM` daisyUI theme: tokens, components, house rules
-- [docs/diagrams.md](docs/diagrams.md) — how the repo diagrams are built and verified
-- [AGENTS.md](AGENTS.md) — the map for coding agents: dev loop, test matrix, gotchas
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — server, client, store, offline shell and privacy rules
+- [CONTRIBUTING.md](CONTRIBUTING.md) — local setup, PR flow and portal rate limits
+- [SECURITY.md](SECURITY.md) — threat model, protections and key rotation
+- [docs/runbook.md](docs/runbook.md) — configuration, build, deploy, rollback, restore and observability
+- [docs/push.md](docs/push.md) — class reminder design, keys and rollout
+- [DESIGN.md](DESIGN.md) — `openSRM` daisyUI theme, tokens, components and house rules
+- [docs/diagrams.md](docs/diagrams.md) — diagram build and verification
+- [AGENTS.md](AGENTS.md) — coding-agent map, development loop, test matrix and gotchas
 - [docs/audit/](docs/audit/) — incident and audit records
 
 ## Contributing
 
-Issues and PRs welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Not affiliated with SRM Institute. Use it on your own account.
+MIT. See [LICENSE](LICENSE). OpenSRM is not affiliated with SRM Institute.
