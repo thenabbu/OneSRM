@@ -37,13 +37,13 @@ jobs:
         run: |
           set -eu
           if [ -n "${BASE:-}" ]; then
-            range="$BASE..$TIP"
+            set -- "$BASE..$TIP"
           elif [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            range="-n 50 $AFTER"
+            set -- -n 50 "$AFTER"
           else
-            range="$BEFORE..$AFTER"
+            set -- "$BEFORE..$AFTER"
           fi
-          git log --format='%ae' $range | sort -u \
+          git log --format='%ae' "$@" | sort -u \
             | grep -vxF \
                 -e '128571614+thenabbu@users.noreply.github.com' \
                 -e '49699333+dependabot[bot]@users.noreply.github.com' \
