@@ -370,6 +370,30 @@ chk("D13", "every scripts/<file> named in docs exists",
     not _scr_bad and bool(_scr_seen),
     f"checked={len(_scr_seen)} missing={_scr_bad[:6]}")
 
+# D14 — an image lives under docs/ only if a repo text file names it. PR and issue
+# evidence had accumulated there: 179 files, 10.7 MB, no doc, template or script
+# reading a byte of it, and every clone paid for it. Screenshot evidence belongs on
+# the rolling `assets` release (scripts/pr_image.sh uploads and prints the markdown),
+# and generated shots take a --shots-dir under /tmp. A file whose path no text names
+# cannot be linked, so it is either dead or evidence in the wrong home.
+_SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
+_IMG_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+_docs_img = [p for p in (R / "docs").rglob("*") if p.suffix.lower() in _IMG_EXT]
+_corpus_parts = []
+for _p in R.rglob("*"):
+    if not _p.is_file() or _p.suffix.lower() in _IMG_EXT:
+        continue
+    if _SKIP_DIRS & set(_p.relative_to(R).parts):
+        continue
+    if _p.stat().st_size > 2_000_000:
+        continue
+    _corpus_parts.append(_p.read_text(errors="ignore"))
+_corpus = "\n".join(_corpus_parts)
+_orphans = [str(p.relative_to(R)) for p in _docs_img
+            if str(p.relative_to(R)) not in _corpus and p.name not in _corpus]
+chk("D14", "every image under docs/ is named by a repo text file",
+    not _orphans, f"images={len(_docs_img)} unnamed={_orphans[:4]}")
+
 fails = [r for r in results if not r[2]]
 for cid, desc, ok, ev in results:
     print(f"{cid:5} {'PASS' if ok else 'FAIL':7} {desc}")
