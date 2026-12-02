@@ -35,6 +35,10 @@ jobs:
             dev) exit 0 ;;
             hotfix/*) exit 0 ;;
             chore/release-v*) exit 0 ;;
+            # release.yml regenerates CHANGELOG.md from the published Releases
+            # and opens this branch itself. Without it here the bot's own PR is
+            # refused by this very guard and the changelog never lands.
+            docs/changelog-v*) exit 0 ;;
           esac
-          echo "::error::PRs into main may only come from dev, hotfix/<slug> or chore/release-v<X> (got '$HEAD_REF'). Retarget it at dev."
+          echo "::error::PRs into main may only come from dev, hotfix/<slug>, chore/release-v<X> or docs/changelog-v<X> (got '$HEAD_REF'). Retarget it at dev."
           exit 1
