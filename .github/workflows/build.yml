@@ -237,6 +237,10 @@ jobs:
         if: needs.meta.outputs.released == 'true'
         run: |
           img="ghcr.io/thenabbu/opensrm@${{ steps.build.outputs.digest }}"
+          # docker inspect reads the LOCAL store and never pulls, so a digest
+          # that exists only in the registry answers "no such object" - which is
+          # exactly what the step one line above just pushed. Pull it first.
+          docker pull -q "$img"
           got=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$img")
           echo "image $img -> revision ${got:-<unlabelled>}"
           [ "$got" = "${{ github.sha }}" ] || {
