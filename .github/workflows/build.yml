@@ -270,7 +270,12 @@ jobs:
   # The only job that writes a human-readable tag.
   merge:
     needs: [meta, build]
-    if: needs.meta.outputs.released == 'true'
+    # always() is required, for the same reason merge-dev needs it: meta-dev is
+    # skipped on a main build, and a skipped ancestor propagates skip through
+    # the graph. Without always() this job reported "skipped" on EVERY main
+    # build, which GitHub counts as a green run - so the release tagged, the
+    # deploy pulled, and ghcr.io/thenabbu/opensrm:<VERSION> was never created.
+    if: always() && needs.meta.outputs.released == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
