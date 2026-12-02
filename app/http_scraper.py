@@ -18,6 +18,7 @@ Deferred imports from .app avoid circularity (app imports this module the
 same way inside fetch_attendance).
 """
 import base64
+import gzip
 import http.cookiejar
 import json
 import logging
@@ -52,19 +53,75 @@ JSPS = {
     "32": "/students/courseReg/studentFeedback.jsp",
     "126": "/students/transaction/StudentExamTimeTable.jsp",  # official Exam Time Table (verified live Oct 7 2026)
     "10": "/students/report/studentTimeTableDetails.jsp",  # daily Timetable menu (verified live Oct 12 2026; was a server-side "No Time Table Found" gap before)
+    # The portal's own fee page (menu: Fee Payment -> Fee Details). Verified
+    # live 2026-11-30: post iden=72. This is the dues authority now that the
+    # SCOPE backend stopped publishing getStudentExamFeesDetails.
+    "72": "/students/feekart/StudentFeePayment.jsp",
 }
-HOT_FORMIDS = {"9", "13", "126", "10"}  # attendance + marks + official exam timetable + daily timetable: every sync
+HOT_FORMIDS = {"9", "13", "10"}  # attendance + marks + daily timetable: every sync
+# (no "126": the official exam timetable is fetched PER exam window by
+# _official_exam_post — a bare iden=126 POST returns no room allotment and
+# only added one wasted portal request per sync/relogin)
 # (no "1"/"32": ScribeInner was demoted to the exam probe, and _fb_harvest
 # posts iden=32 itself — nothing reads those batch results; both rode along
 # on every cold sync for nothing)
-COLD_FORMIDS = {"17", "7"}  # personal/courses: re-fetch only when stale > COLD_TTL
+COLD_FORMIDS = {"17", "7", "72"}  # personal/courses/fees: re-fetch only when stale > COLD_TTL
 COLD_TTL = 24 * 3600  # seconds
 
 MAX_CAPTCHA_RETRIES = 3
 
 
 class HttpScraperError(Exception):
-    """Unexpected transport/code failure — caller falls back to Playwright."""
+    """Unexpected transport/code failure — caller falls back to Playwright.
+
+    ``kind`` is the typed sync-failure vocabulary from app/errors.py that the
+    caller maps to a status + user message; ``arms_breaker`` says whether this
+    failure may count towards the GLOBAL portal cooldown. A definite answer
+    from the portal (a 403, a changed login form) is not an outage, so it must
+    not pause every account (prod 2026-11-23: a WAF stub on the login page
+    armed the 5-min cooldown for all users)."""
+
+    kind = "portal_down"
+    arms_breaker = True
+
+    def __init__(self, msg="", *, kind=None, arms_breaker=None, retry_after=None):
+        super().__init__(msg)
+        if kind is not None:
+            self.kind = kind
+        if arms_breaker is not None:
+            self.arms_breaker = arms_breaker
+        self.retry_after = retry_after
+
+
+class PortalBlocked(HttpScraperError):
+    """The portal (or the WAF in front of it) answered with a stub page, not
+    the login form. Retrying is pointless within this attempt and it is NOT an
+    outage of the portal."""
+    kind = "portal_blocked"
+    arms_breaker = False
+
+
+class PortalThrottled(HttpScraperError):
+    """The portal is deliberately refusing us (captcha GET 403/429). Distinct
+    from bad credentials and from a dead portal; carries Retry-After."""
+    kind = "portal_throttled"
+    arms_breaker = False
+
+
+class PortalHttpError(HttpScraperError):
+    """The portal answered with an HTTP error status (not a transport fail).
+
+    Keeps the status, Retry-After and the (bounded) response BODY: two very
+    different 403s look identical by status alone — `Content-Length: 0` is the
+    app rejecting a request with no session, a tiny JSON body is the real IP
+    throttle — so callers must classify by shape, not by status."""
+
+    def __init__(self, status, retry_after=None, body=b""):
+        super().__init__(f"HTTP {status} from portal",
+                         kind="portal_blocked" if 400 <= status < 500 else "portal_down",
+                         arms_breaker=status >= 500, retry_after=retry_after)
+        self.status = status
+        self.body = body
 
 
 class FeedbackWindowClosed(HttpScraperError):
@@ -109,10 +166,21 @@ def _hdrs(extra=None, referer=None):
 # scrape lock is held (32MB/28s drip reproduced under the old unbounded read).
 _MAX_BODY = 8 * 1024 * 1024   # portal pages are KB-scale; raise if a real one exceeds
 _MAX_READ_SECS = 60           # total wall clock per response — drip-proof on top of timeout=25
+_MAX_ERR_BODY = 8 * 1024      # only need enough of a 4xx body to tell JSON from nothing
+# urllib sends `Accept-Encoding: identity` by itself, so the portal answers
+# uncompressed. The CF egress hop (SRM_EGRESS_URL) can re-compress what it
+# proxies, and measured 2026-11-25 a healthy 15,597 B page arrived as 3,522 B
+# of gzip: /\x1f\x8b/ magic bytes and no honeypot input, which the parser read
+# as a changed login form. Decode on the magic bytes, never on the header.
 
 
-def _req(opener, url, headers, data=None, timeout=25):
-    """GET/POST; returns (final_url, body_bytes). Raises HttpScraperError on transport fail."""
+def _req(opener, url, headers, data=None, timeout=25, hdrs_out=None):
+    """GET/POST; returns (final_url, body_bytes). Raises HttpScraperError on transport fail.
+
+    When `hdrs_out` (a dict) is passed it is filled with the RESPONSE headers.
+    Only the login GET and the login POST ask for them, because the edge filter
+    is identified there by headers, not by body wording.
+    """
     t0 = time.monotonic()
     try:
         r = urllib.request.Request(url, data=data, method="POST" if data else "GET")
@@ -121,7 +189,19 @@ def _req(opener, url, headers, data=None, timeout=25):
         resp = opener.open(r, timeout=timeout)
     except urllib.error.HTTPError as e:
         log.warning("portal http_error url=%s status=%s", url[:80], e.code)
-        raise HttpScraperError(f"HTTP {e.code} from portal") from e
+        try:
+            retry_after = int(str(e.headers.get("Retry-After", "")).strip() or 0) or None
+        except (TypeError, ValueError):
+            retry_after = None
+        # Carry the body: a 403 with no body (app rejects a session-less
+        # request) and a 403 with a 54 B JSON throttle are the SAME status.
+        # Bounded so a hostile error body cannot grow RSS; unreadable -> b"".
+        try:
+            body = e.read(_MAX_ERR_BODY) or b""
+        except Exception as re_:
+            log.debug("portal http_error body unreadable status=%s err=%r", e.code, re_)
+            body = b""
+        raise PortalHttpError(e.code, retry_after=retry_after, body=body) from e
     except Exception as e:
         log.warning("portal transport_error url=%s err=%r", url[:80], e)
         raise HttpScraperError(f"transport: {e!r}") from e
@@ -151,18 +231,27 @@ def _req(opener, url, headers, data=None, timeout=25):
         log.warning("portal transport_error url=%s err=%r", url[:80], e)
         raise HttpScraperError(f"transport: {e!r}") from e
     body = b"".join(parts)
+    if hdrs_out is not None:
+        hdrs_out.update(resp.headers.items())
+    if body[:2] == b"\x1f\x8b":
+        try:
+            body = gzip.decompress(body)
+        except Exception as e:  # noqa: BLE001 — corrupt stream is a transport fault
+            raise HttpScraperError(f"gzip body undecodable: {e!r}") from e
+        log.info("portal gunzipped url=%s -> %dB", url[:60], len(body))
     log.debug("portal %s %s -> %s %dB %dms", "POST" if data else "GET",
               url.replace("https://", "")[:60], resp.status, len(body),
               int((time.monotonic() - t0) * 1000))
     return resp.url, body
 
 
-# Interaction counters. NOTE: measured 2026-11-20 — these magnitudes are NOT
-# what the portal checks. With a valid account, the OLD fabricated values
-# (5 clicks / 32 moves / 10 keys / 8500 ms) and a cptoken interaction total of
-# 3 both logged in fine once secureToken was present. They are kept only
-# because they mirror what a real browser reports, which is the safer default
-# for a bot-defended form. Do not cite them as the fix.
+# Interaction counters. MEASURED 2026-11-25 against the live portal with
+# fabricated NetIDs only (portal-p4/REGRESSION.md): these EXACT magnitudes are
+# load-bearing. Arms E3/E5/E7 sent 4 clicks / 7 moves / 22 keys / 6108 ms and
+# the portal JUDGED the submit (16,455 B + "You have 2 out of 3 login attempts
+# remaining"). Arm E4 sent a self-consistent Windows blob with 1/2/5/180/4200
+# and was NOT judged (16,324 B, no counter). Do not "tidy" these numbers and do
+# not re-derive them: the portal accepts this wire shape and rejects the rest.
 _TEL_CLICKS = 4
 _TEL_MOVES = 7
 _TEL_KEYS = 22
@@ -170,7 +259,34 @@ _TEL_TYPING_MS = 6108
 _TEL_CANVAS = "563dae46"
 
 
+def _cptoken_elapsed(t0_monotonic, wall_now, mono_now):
+    """The `elapsed` part of `cptoken`, in the shape the portal JUDGES.
+
+    DO NOT "fix" the clock mismatch below. It looks like a bug — `t0` is
+    `time.monotonic()` and `wall_now` is `time.time()`, so the subtraction is
+    ~1.8e9 and the value posted is a full epoch second, not seconds-on-page.
+    It is a bug, and it is LOAD-BEARING: the portal discards every submit that
+    carries a plausible small on-page value and judges the epoch one.
+
+    Measured 2026-11-26 with fabricated NetIDs, scores of ~40 interleaved POSTs
+    on one IP: the deployed 2.12.4 image posted `17955791525de526` and was
+    judged (16,455 B + `N out of 3 login attempts remaining`); the same body
+    with `65de526` (elapsed=6) was silently discarded 14/14 (15,597 B, the
+    untouched login page, no alert). Equalising the interaction total alone is
+    NOT enough. Treat this as a fixed wire constant, not a timer.
+
+    Common mistake: "the portal's JS posts seconds since load". It may, but
+    that is not the value it accepts from us. Callers must pass the clocks in
+    so a test can pin both without patching time.
+    """
+    return str(max(5, int(wall_now - t0_monotonic)))
+
+
 def _telemetry_interactions():
+    # Must equal the total the telemetry blob claims. Using mousemove here
+    # reads as a runtime interaction count, but the portal JUDGES the blob on
+    # the 6b53326 shape (clicks+keystrokes) and DISCARDS every submit that
+    # carries the mousemove total. See _cptoken_fragment.
     return _TEL_CLICKS + _TEL_KEYS
 
 
@@ -183,10 +299,14 @@ def _telemetry_b64(t0):
       mouseClicks 4, mouseMovements 7, keystrokeCount 22, typingSpeedMs 6108,
       canvasHash 563dae46, timeOnPageMs == submitTime - startTime.
 
-    This shape is NOT the thing that unblocked login. The load-bearing field is
-    `secureToken` (see _prepare); the bot check accepts these counters as they
-    are and also accepted the old fabricated ones. Keep the blob realistic
-    because it is free, not because it is load-bearing.
+    MEASURED 2026-11-25: this blob is load-bearing. An EMPTY `telemetryPayload`
+    makes the portal discard the submit without evaluating the password — the
+    page looks like a credential rejection (16,324 B, `Invalid credentials`) but
+    carries no `N out of 3 login attempts remaining` counter. This exact blob
+    (arm E5) gets the submit judged (16,455 B, counter present) even with the
+    newer `cptoken`; inventing a different self-consistent blob (arm E4) does
+    NOT. `secureToken` also matters; the interaction counters above are the part
+    these constants carry. Keep this wire shape unchanged.
     """
     now_ms = int(time.time() * 1000)
     on_page = min(10000, max(1200, int((time.time() - t0) * 1000)))
@@ -261,6 +381,64 @@ def take_preflight(netid, max_age=150):
     return p
 
 
+def _blocked_page(body, html, headers=None):
+    """Reason string when the response is NOT the login form.
+
+    The F5 BIG-IP ASM in front of the portal intermittently answers the login
+    page with a 245 B "Request Rejected" stub (also a ~5.5 KB variant, and a
+    JS challenge). That has no `ph_` input, so the old code raised
+    'honeypot field missing' and the caller told the user the portal was down
+    while arming the GLOBAL cooldown. Detect it here and say what happened.
+
+    Headers decide it, wording only backs them up: measured 2026-11-25 over 37
+    paced GETs, all 8 block pages carried `X-Frame-Options: SAMEORIGIN` and NO
+    `Server:` header, all 29 healthy pages carried `DENY` +
+    `Server: Apache/2.4.58 (Ubuntu)`. A new stub wording therefore still gets
+    named as a filter answer instead of as a changed login form.
+    """
+    low = html.lower()
+    h = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    if h.get("x-frame-options", "").upper() == "SAMEORIGIN" and "server" not in h:
+        return (f"edge filter answered {len(body)}B with X-Frame-Options SAMEORIGIN "
+                f"and no Server header")
+    if ("request rejected" in low or "support id" in low
+            or "the requested url was rejected" in low):
+        return f"edge filter answered {len(body)}B instead of the login form"
+    if "bobcmn" in low:
+        # F5 TSPD JS challenge (4,943 B): no form, so the honeypot parse would
+        # call it a portal outage and arm the global cooldown.
+        return f"edge served a JS challenge ({len(body)}B) instead of the login form"
+    if len(body) < 1200 and 'name="ph_' not in low:
+        return f"login form absent ({len(body)}B response)"
+    return ""
+
+
+def _captcha_refusal(e):
+    """(kind, message) for a captcha-endpoint 4xx — classified by BODY SHAPE.
+
+    Measured on the real endpoint: `403 + Content-Length: 0` is the app
+    rejecting a request that carried no session (our cookie jar — our bug),
+    while the genuine per-IP throttle answers a ~54 B JSON body and usually
+    Retry-After. The status is identical, so the body is the only signal. An
+    ambiguous body reports BLOCKED: a false "the portal is throttling you" is
+    the costlier lie, because it invents a penalty window never sent."""
+    raw = (e.body or b"").decode("utf-8", errors="replace").strip()
+    throttle = "too many requests" in raw.lower()
+    if not throttle and raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        throttle = isinstance(parsed, dict) and "error" in parsed
+    if throttle:
+        return PortalThrottled, f"captcha endpoint is throttling this server ({e.status})"
+    if not raw:
+        return PortalBlocked, (f"portal refused the captcha request without a session "
+                               f"({e.status}) — cookie jar or token missing")
+    return PortalBlocked, (f"portal refused the captcha request ({e.status}, "
+                           f"{len(raw)}B unexpected body) — cookie jar or token missing")
+
+
 def _prepare(opener, base, xheaders, on_step=None, attempt=1):
     """Fetch login page + parse tokens + fetch captcha + OCR.
     Returns ctx dict for _post_login. Raises HttpScraperError."""
@@ -268,10 +446,15 @@ def _prepare(opener, base, xheaders, on_step=None, attempt=1):
 
     t0 = time.monotonic()
     page_url = f"{base}{BASE_PATH}/students/loginManager/youLogin.jsp"
-    _url, body = _req(opener, page_url, _hdrs(xheaders))
+    hdrs = {}
+    _url, body = _req(opener, page_url, _hdrs(xheaders), hdrs_out=hdrs)
     html = body.decode("utf-8", errors="replace")
     log.debug("login attempt=%d step=get_page bytes=%d", attempt, len(html))
     if on_step: on_step("Opening login page…", 15)
+    blocked = _blocked_page(body, html, hdrs)
+    if blocked:
+        log.warning("login attempt=%d blocked_page %s", attempt, blocked)
+        raise PortalBlocked(f"portal_blocked: {blocked}")
 
     def g(p, _html=html):
         m = re.search(p, _html)
@@ -281,22 +464,31 @@ def _prepare(opener, base, xheaders, on_step=None, attempt=1):
     dfield = g(r"domainFieldName\s*[=:]\s*['\"]([^'\"]+)['\"]")
     cfield = g(r"captchaFieldName\s*[=:]\s*['\"]([^'\"]+)['\"]")
     rdelim = g(r"randomDelimiter\s*[=:]\s*['\"]([^'\"]+)['\"]")
-    hp = re.search(r'name=\"(ph_[^\"]+)\"', html)
+    hp = re.search(r'name="(ph_[^"]+)"', html)
     if not hp:
-        raise HttpScraperError("honeypot field missing")
+        # Reached only for a page that is neither a WAF stub nor a challenge
+        # (both caught above): the form itself changed. Never a portal outage,
+        # or one reworded form pauses every account.
+        raise HttpScraperError("honeypot field missing",
+                               kind="markup_changed", arms_breaker=False)
     img = re.search(r'<img[^>]*id="secure_captcha"[^>]*>', html)
     src = re.search(r'data-src="([^"]+)"', img.group(0)) if img else None
     # secureToken: a hidden input the page ships on load, bound to this
     # request's fpNonce + the captcha's own ts. Nothing client-side computes
-    # it, so the only correct move is to forward it verbatim (see
-    # docs/audit/2026-11-19-securetoken.md). Empty is tolerated by the parse
-    # path so a page without it degrades to the old behaviour.
+    # it, so the only correct move is to forward it verbatim. It is LOAD-
+    # BEARING: a POST without it answers "Invalid credentials" (2026-11-19
+    # bisect), which the classifier would report as a wrong password. Missing
+    # here therefore means the form changed — fail loudly, do not POST "".
     sec = re.search(r'<input[^>]*name="secureToken"[^>]*value="([^"]*)"', html) \
         or re.search(r'<input[^>]*value="([^"]*)"[^>]*name="secureToken"', html)
+    if not sec or not sec.group(1):
+        raise HttpScraperError("login form missing secureToken",
+                               kind="markup_changed", arms_breaker=False)
     if not all([nonce, dfield, cfield, rdelim, src]):
         log.warning("login page missing tokens nonce=%s dfield=%s cfield=%s",
                     bool(nonce), bool(dfield), bool(cfield))
-        raise HttpScraperError("login page tokens missing")
+        raise HttpScraperError("login page tokens missing",
+                               kind="markup_changed", arms_breaker=False)
 
     # Captcha: the page's OWN image (data-src) with Domain-Proof
     img_path = src.group(1)
@@ -314,8 +506,30 @@ def _prepare(opener, base, xheaders, on_step=None, attempt=1):
                 # which used to reach ddddocr as "cannot identify image file"
                 # and crash the whole http pipeline into the Playwright fallback.
                 raise HttpScraperError("captcha image empty (200, 0 bytes)")
+            if img_bytes.lstrip()[:1] == b"{":
+                # The captcha servlet's own throttle answers a tiny JSON body.
+                # Handing that to ddddocr reads as "bad captcha" and spends one
+                # of the portal's 3 login attempts for nothing.
+                raise PortalThrottled("captcha endpoint returned JSON, not an image")
             break
-        except HttpScraperError as e:
+        except PortalHttpError as e:
+            if 400 <= e.status < 500:
+                # TERMINAL for this login: retrying the image or POSTing anyway
+                # deepens a real throttle, and every user shares this egress IP.
+                # The KIND comes from the body (see _captcha_refusal), and the
+                # retry window ONLY from the header — never fabricated.
+                kind, msg = _captcha_refusal(e)
+                log.warning("captcha fetch refused status=%s kind=%s body=%dB retry_after=%s",
+                            e.status, kind.kind, len(e.body), e.retry_after)
+                if kind is PortalThrottled:
+                    raise PortalThrottled(msg, retry_after=e.retry_after) from e
+                raise PortalBlocked(msg) from e
+            log.warning("captcha fetch try=%d failed (%r)", _img_try + 1, e)
+            if _img_try == 1:
+                raise
+        except PortalThrottled:
+            raise
+        except HttpScraperError as e:  # transport / empty body only
             log.warning("captcha fetch try=%d failed (%r)", _img_try + 1, e)
             if _img_try == 1:
                 raise
@@ -356,26 +570,39 @@ def _post_login(opener, ctx, netid, password, base, xheaders, helpers, on_step=N
     from app.app import sync_error  # deferred: app.app imports this module lazily
     # POST login
     dtoken = base64.b64encode(PORTAL_HOST[::-1].encode()).decode()
-    elapsed = str(max(5, int(time.time() - ctx["t0"])))
+    elapsed = _cptoken_elapsed(ctx["t0"], time.time(), time.monotonic())
     # cptoken's third part must be the same interaction total the telemetry
-    # claims (measured: real logins carry clicks+keystrokes here). Sending a
-    # hardcoded 3 against fabricated counters is a mismatch the portal reads.
+    # claims. Sending a hardcoded 3 against fabricated counters is a mismatch
+    # the portal reads.
     cptoken = base64.b64encode(
         f"{elapsed}{ctx['rdelim']}{_telemetry_interactions()}".encode()).decode()
     fields = {ctx["hp"]: "", "username": netid, "password": password,
-              "captcha": ctx["ocr"], "fpPayload": "", "fpToken": "",
+              "captcha": ctx["ocr"],
+              # fpPayload/fpToken are filled in at runtime by the portal's own
+              # fingerprint JS; nothing on the page carries a value to scrape,
+              # so they stay empty (browser-filled, unmodelled).
+              "fpPayload": "", "fpToken": "",
               # Server-minted on page load and bound to this attempt's fpNonce
               # and the captcha ts; a real browser posts it and we did not.
               "secureToken": ctx.get("secure", ""),
+              # The interaction counters this field carries are load-bearing:
+              # an EMPTY value makes the portal discard the submit before it
+              # checks the password (16,324 B page that looks like a credential
+              # rejection but has no attempts-remaining counter), and a
+              # different self-consistent blob is rejected too. See
+              # _telemetry_b64 and portal-p4/REGRESSION.md arms E1/E4/E5.
               "telemetryPayload": _telemetry_b64(ctx["t0"]),
               ctx["dfield"]: dtoken, ctx["cfield"]: cptoken}
     post_url = f"{base}{BASE_PATH}/LoginServlet"
     data = urllib.parse.urlencode(fields).encode()
     headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded",
                      "Origin": f"https://{PORTAL_HOST}"}, referer=LOGIN_PAGE)
-    final_url, body = _req(opener, post_url, headers, data=data)
+    hdrs = {}
+    final_url, body = _req(opener, post_url, headers, data=data, hdrs_out=hdrs)
     rhtml = body.decode("utf-8", errors="replace")
-    ok = "HRDSystem" in final_url or "HRDSystem" in rhtml[:4000]
+    # Whole body: a JS-redirect success can put the marker past 4000 B, and
+    # reading that as a silent rejection used to arm the global cooldown.
+    ok = "HRDSystem" in final_url or "HRDSystem" in rhtml
     if on_step: on_step("Verifying credentials…", 55)
     log.debug("login attempt=%d step=post final=%s hrdsystem=%s bytes=%d",
               attempt, final_url.split("/")[-1][:40], ok, len(rhtml))
@@ -384,6 +611,11 @@ def _post_login(opener, ctx, netid, password, base, xheaders, helpers, on_step=N
         # solver got RIGHT. Scoped: nothing is staged outside a scrape scope.
         captcha_dataset.commit()
         return "ok", None
+    # The same edge filter can answer the SUBMIT. Named AFTER the portal's own
+    # alert phrases: a real rejection page is the re-rendered login form and can
+    # be short, while a filter stub carries neither phrase — checking here keeps
+    # a genuine "invalid credentials" a credentials verdict and still stops a
+    # stub from reading as a silent rejection (or, before this branch, an outage).
     low = rhtml.lower()
     alert = _portal_alert(rhtml)
     # Classify on the portal's OWN alert text, captured live 2026-09-30:
@@ -408,19 +640,29 @@ def _post_login(opener, ctx, netid, password, base, xheaders, helpers, on_step=N
         if attempt < MAX_CAPTCHA_RETRIES:
             return "retry", None
         return "fail", sync_error("bad_credentials", "login failed after 3 attempts — captcha unreadable")
+    # An edge-filter stub instead of the login page: name it, so a filter answer
+    # is never logged (or sold) as a discarded payload or an outage. Checked
+    # after the portal's own alert phrases, because a real rejection page is the
+    # re-rendered form and can be short, while a stub carries neither phrase.
+    blocked = _blocked_page(body, rhtml, hdrs)
+    if blocked:
+        log.warning("login attempt=%d post blocked_page %s", attempt, blocked)
+        return "fail", sync_error("portal_blocked",
+                                  "SRM portal did not accept the login request — try again "
+                                  "in a few minutes.")
     # Silent rejection: login page again, no error text. Record whether the
     # body is the UNTOUCHED login page (same byte length as the page this ctx
     # was prepared from): that means LoginServlet discarded the request as a
     # bot instead of evaluating the credentials, which is a payload problem,
-    # not the portal rate-limiting us as the message claims.
+    # not the portal rate-limiting us. It is NOT a portal outage either, so it
+    # must not touch the GLOBAL cooldown (one bad body must not pause everyone).
     same_page = bool(ctx.get("page_len")) and len(rhtml) == ctx["page_len"]
     log.warning("login attempt=%d silent_rejection (no HRDSystem, no error text) "
                 "portal_alert=%r bytes=%d untouched_login_page=%s",
                 attempt, alert, len(rhtml), same_page)
-    helpers["portal_fail_once"]()
-    return "fail", sync_error("portal_cooldown",
-                              "SRM portal rejected the login without an error (likely "
-                              "rate-limiting). Try again in a few minutes.")
+    return "fail", sync_error("portal_blocked",
+                              "SRM portal did not accept the login request — try again "
+                              "in a few minutes.")
 
 
 def _login_done(ok, err, attempts):
@@ -494,6 +736,87 @@ def _jsp_post(opener, base, xheaders, path, form_id):
         return form_id, ""
 
 
+# Portal fee page columns -> the SCOPE key names `_exam_dues` already reads.
+# Order matters: the first label that matches a column wins, so the pair
+# "With Late Fee" / "Fee + Late Fee(" cannot steal each other's index.
+_FEE_COLS = (
+    ("feetype", "fee type"),
+    ("academicyear", "year"),
+    ("amounttopay", "amount to pay"),
+    ("paidamount", "paid amount"),
+    ("concessionamount", "concession"),
+    ("minamount", "minimum"),
+    ("lastdateforfeepaymentwithoutlatefee", "without late fee"),
+    ("enddate", "with late fee"),
+    ("penaltydate", "with penalty"),
+    ("feewithlatefee", "fee + late fee("),
+)
+
+
+def _fee_num(text):
+    """'₹3,150.00' / '3150' / '' -> float or None. Never raises."""
+    if not text:
+        return None
+    m = re.sub(r"[^0-9.\-]", "", str(text))
+    if m in ("", "-", ".", "-."):
+        return None
+    try:
+        return float(m)
+    except ValueError:
+        return None
+
+
+def parse_fee_dues(html):
+    """StudentFeePayment.jsp -> rows in the getStudentExamFeesDetails shape.
+
+    Header-driven on purpose: the portal reorders columns without notice, and
+    a positional parser would silently swap Raised for Paid. An empty page
+    ("No fee Due Raised") returns [] — a real zero-dues answer, not a failure.
+    Never raises; junk rows are skipped.
+    """
+    idx, out = None, []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
+        # The header is <th>, the rows are <td>. _cells reads only <td>, so
+        # the header row is extracted here as well — otherwise the labels are
+        # invisible and every row is skipped (measured: parser returned []).
+        cells = [re.sub(r"<[^>]+>", "", c).replace("&nbsp;", " ").strip()
+                 for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S)]
+        if not any(cells):
+            continue
+        low = [c.lower() for c in cells]
+        if idx is None:
+            if not any("amount to pay" in c for c in low):
+                continue        # header row lives in the table head, not here
+            idx = {}
+            for key, label in _FEE_COLS:
+                for i, c in enumerate(low):
+                    if label in c and key not in idx:
+                        idx[key] = i
+            continue
+
+        def at(key, _cells=cells, _idx=idx):
+            i = _idx.get(key)
+            return _cells[i] if i is not None and i < len(_cells) else ""
+
+        owe = _fee_num(at("amounttopay"))
+        if owe is None:
+            continue        # not a data row (spacer, total, junk)
+        out.append({
+            "feetype": at("feetype"),
+            "academicyear": at("academicyear"),
+            "amounttopay": owe,
+            "paidamount": _fee_num(at("paidamount")) or 0.0,
+            "concessionamount": _fee_num(at("concessionamount")) or 0.0,
+            "minamount": _fee_num(at("minamount")),
+            "feewithlatefee": _fee_num(at("feewithlatefee")),
+            "lastdateforfeepaymentwithoutlatefee": at("lastdateforfeepaymentwithoutlatefee"),
+            "enddate": at("enddate"),
+            "penaltydate": at("penaltydate"),
+            "penaltystatus": 0,
+        })
+    return out
+
+
 # End-sem schedule probe: ScribeInner.jsp (iden=1) accepts ANY hdnExamMonth/
 # hdnExamYear — the portal never validates against the official dropdown, so
 # un-released end-sem dates leak for sessions that AREN'T offered in the UI
@@ -529,6 +852,62 @@ def _exam_post(opener, base, xheaders, month, year):
         return (month, year), body.decode("utf-8", errors="replace")
     except HttpScraperError:
         return None
+
+
+def _official_exam_post(opener, base, xheaders, month, year):
+    """POST StudentExamTimeTable.jsp (iden=126) for one exam window.
+    Returns ((month, year), html) or None. The official timetable needs the
+    month/year pair; without it the portal returns no hall/seat allotment.
+    """
+    url = f"{base}{BASE_PATH}/students/transaction/StudentExamTimeTable.jsp"
+    data = urllib.parse.urlencode({"iden": "126", "hdnExamMonth": month,
+                                   "hdnExamYear": year}).encode()
+    headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded",
+                     "X-Requested-With": "XMLHttpRequest"}, referer=HRD_URL)
+    try:
+        _u, body = _req(opener, url, headers, data=data)
+        return (month, year), body.decode("utf-8", errors="replace")
+    except HttpScraperError:
+        return None
+
+
+def _merge_official_rows(results):
+    """Parse iden=126 bodies from several exam windows into one de-duplicated row list."""
+    from app.app import parse_exam_timetable  # deferred: avoid circularity
+    rows, seen = [], set()
+    for res in results:
+        if not res:
+            continue
+        for r in parse_exam_timetable(res[1]) or []:
+            key = (r["code"], r["date"])
+            if key not in seen:
+                seen.add(key)
+                rows.append(r)
+    return rows
+
+
+def _official_exam_rows(opener, base, xheaders, exam_results):
+    """Official iden=126 rows for the windows the scribe probe actually listed.
+
+    The official page only carries the term that is published, so there is no
+    point POSTing every candidate window twice (scribe + official). Fetch it
+    only for windows that returned scribe rows — normally one term.
+    """
+    from app.app import parse_exam_schedule  # deferred: avoid circularity
+    wanted = []
+    for entry in exam_results or []:
+        if not entry:
+            continue
+        for r in parse_exam_schedule(entry[1]):
+            key = (int(r["date"][3:5]), int(r["date"][6:]))
+            if key not in wanted:
+                wanted.append(key)
+    if not wanted:
+        return []
+    with ThreadPoolExecutor(max_workers=min(4, len(wanted))) as ex:
+        futs = [ex.submit(_official_exam_post, opener, base, xheaders, m, y)
+                for m, y in wanted]
+        return _merge_official_rows([f.result() for f in futs])
 
 
 # fallback question ids when the live form fragment carries no
@@ -880,7 +1259,7 @@ def fill_feedback(netid, plan, cookies_json):
     return res
 
 
-def _merge_exam_results(results, official_html=None):
+def _merge_exam_results(results, official_html=None, official_rows=None):
     """[(month, year), html] | None entries -> sorted rows, or None when the
     probe is unreliable — None means 'preserve stored value' upstream.
 
@@ -893,12 +1272,16 @@ def _merge_exam_results(results, official_html=None):
     official_html: the iden=126 Exam Time Table body. Official rows win per
     subject code (they carry exact clock slots); scribe rows fill subjects the
     official page leaves pending — pre-release fallback for future sems.
+    official_rows: pre-parsed iden=126 rows gathered across several exam
+    windows. When given, official_html is ignored.
     Parse state: rows = merge them; [] = official publishes nothing yet
     (scribe fallback rules apply); None = table present but unparseable
     (label/column drift) — preserve stored rows, never wipe."""
     from app.app import parse_exam_schedule, parse_exam_timetable  # deferred: avoid circularity
     official = []
-    if official_html:
+    if official_rows is not None:
+        official = official_rows
+    elif official_html:
         official = parse_exam_timetable(official_html)
     ok = [r for r in results if r is not None]
     if official is None:
@@ -1037,6 +1420,9 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
         parallel_html = {fid: html for fid, html in
                          (f.result() for f in futures)}
         exam_results = [f.result() for f in exam_futs]
+    # official timetable (iden=126) for the windows the scribe listed — the
+    # portal only returns hall/seat for the requested month/year
+    official_rows = _official_exam_rows(opener, base, xheaders, exam_results)
     log.debug("jsp fetch done netid=%s sizes=%s", netid,
               {k: len(v) for k, v in parallel_html.items()})
 
@@ -1060,6 +1446,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
             parallel_html = {fid: html for fid, html in
                              (f.result() for f in futures)}
             exam_results = [f.result() for f in exam_futs]
+        official_rows = _official_exam_rows(opener, base, xheaders, exam_results)
         # audit S25: re-derive from the REFETCHED body — content_html still
         # held the dead session's page, so a legitimate refetch parsed a
         # 466-byte corpse and reported 'Attendance page did not load'
@@ -1124,7 +1511,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
 
     # End-sem schedule: official 126 table wins; scribe rows fill the rest.
     # None (both unreliable) -> key omitted -> stored value preserved upstream.
-    exams = _merge_exam_results(exam_results, official_html=parallel_html.get("126", ""))
+    exams = _merge_exam_results(exam_results, official_rows=official_rows)
     if not exams:   # [] = clean empty window, None = unreliable — both worth counting
         metrics.inc("opensrm_parse_empty_total", page="exams", pipeline="http")
     log.debug("exam probe netid=%s candidates=%s rows=%s", netid, cands,
@@ -1208,6 +1595,20 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     if not marks:
         metrics.inc("opensrm_parse_empty_total", page="marks", pipeline="http")
 
+    # Portal fee page (formId 72): the dues authority now that the SCOPE
+    # backend stopped publishing getStudentExamFeesDetails. A missing page
+    # (hot sync / cold disabled) or a dead session leaves this None -> the
+    # caller preserves the stored rows. [] is a real zero-dues answer.
+    portal_fees = None
+    fh = parallel_html.get("72", "")
+    if fh and "youLogin" not in fh:
+        try:
+            portal_fees = parse_fee_dues(fh)
+            if not portal_fees:
+                metrics.inc("opensrm_parse_empty_total", page="fees", pipeline="http")
+        except Exception as e:
+            log.debug("fees parse err=%r", e)
+
     _prog("Preparing your dashboard…", 92)
     log.info("http scrape complete netid=%s courses=%d marks=%d personal=%d "
              "cold=%s total_ms=%d", netid, len(data["courses"]), len(marks),
@@ -1215,6 +1616,8 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     out = {"ok": True, "data": data, "personal": personal,
            "courses": courses, "marks": marks, "subjects": subject_map,
            "fetched": int(time.time())}
+    if portal_fees is not None:  # absent key = preserve stored portal_fees_json
+        out["portal_fees"] = portal_fees
     if exams is not None:  # absent key = preserve stored exam_schedule_json
         out["exams"] = exams
     if fb is not None:  # absent key = feedback window closed / harvest failed

@@ -56,7 +56,9 @@ Per-click wall time: [1365, 919, 1012, 600, 1819, 1967, 662, 566, 482, 837]
 
 ## Screenshots (before-captures, main code)
 
-36 shots in `docs/screenshots/perf-baseline/`: login + dashboard + 5 tabs + 3 modals at 390x844, 1024x768, 1366x768, 1920x1080 (device_scale_factor 2).
+36 shots: login + dashboard + 5 tabs + 3 modals at 390x844, 1024x768,
+1366x768, 1920x1080 (device_scale_factor 2). They live on the `assets`
+release under the `perf-baseline--` prefix; the names below drop that prefix.
 - baseline-1024x768-attendance.png
 - baseline-1024x768-dashboard.png
 - baseline-1024x768-login.png

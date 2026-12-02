@@ -15,7 +15,6 @@ Run: DATA_DIR=$(mktemp -d) SCOPE_FEATURES=all .venv/bin/python scripts/scope_ui_
 """
 import json
 import os
-import re
 import sys
 import time
 
@@ -32,7 +31,7 @@ from app import app as A  # noqa: E402
 NETID = "zz9999"
 
 # One blob, encoded ONCE. Every value is {"data": ..., "ts": ...} — the shape
-# the view models and _tools_entries both key off. Field names MIRROR THE REAL
+# the view models key off. Field names MIRROR THE REAL
 # PARSERS (views/academics.py, views/fees.py), not invented ones: a fixture
 # that doesn't match the parser renders empty and "proves" nothing.
 SCOPE = {
@@ -93,14 +92,6 @@ check("scope_json decodes once into a top-level object", isinstance(blob, dict),
 check("every stored op is {data, ts}",
       all(isinstance(v, dict) and "data" in v and "ts" in v for v in blob.values()))
 
-# ── the Tools gate produces rows ───────────────────────────────────────────
-rows = A._tools_entries(NETID)
-slugs = sorted(r["slug"] for r in rows)
-check("_tools_entries yields SCOPE rows with data present", len(rows) >= 3, str(slugs))
-check("every Tools row names a real tab",
-      all(r.get("tab") in {"academics", "fees", "attendance", "settings", "campus", "tools"}
-          for r in rows), str([(r["slug"], r.get("tab")) for r in rows]))
-
 # ── the rendered page carries the panels AND links to them ────────────────
 tok = A.make_session_token(NETID)
 cl = A.app.test_client()
@@ -109,26 +100,38 @@ r = cl.get("/")
 check("authenticated GET / is 200", r.status_code == 200, str(r.status_code))
 html = r.get_data(as_text=True)
 
-for tab in ("tools", "academics", "fees", "attendance"):
-    check(f'panel id="tab-{tab}" present', f'id="tab-{tab}"' in html)
+# Each panel lives on its OWN route now (MPA, P3.1): `/` is the dashboard, and
+# /academics, /fees, /attendance each render exactly one panel. So the
+# panel assertion GETs that route, while the nav assertion stays on `/` — the
+# nav is the only thing all nine pages share. The panels ARE seeded here, so
+# each route must render its panel (a 404 would mean the gate and the nav
+# disagree — the broken-link bug). The campus self-hide case is asserted below,
+# where there deliberately is no data.
+PANEL_ROUTES = {"academics": "/academics",
+                "fees": "/fees", "attendance": "/attendance"}
+PAGES = {}                      # tab -> its route's HTML
+for tab, route in PANEL_ROUTES.items():
+    # ponytail: one GET per tab on top of `/`; fold into a loop over all nine if
+    # the set grows again.
+    pr = cl.get(route)
+    page = PAGES[tab] = pr.get_data(as_text=True)
+    check(f"{route} is 200 (panel gates on the seeded data)", pr.status_code == 200,
+          str(pr.status_code))
+    check(f'panel id="tab-{tab}" present on {route}', f'id="tab-{tab}"' in page)
     check(f'nav data-tab="{tab}" present', f'data-tab="{tab}"' in html)
 # campus self-hides on empty answers BY DESIGN (no campus ops seeded here), so
 # assert the rule rather than the panel: present only when it has cards.
 check("campus hidden when it has no cards (self-hide rule)",
       ('id="tab-campus"' in html) == ("Campus" in html and 'data-tab="campus"' in html))
-
-# the Tools rows must point at panels that exist (the original broken-link bug)
-hrefs = re.findall(r'data-tool-tab="([a-z]+)"', html)
-check("Tools rows carry data-tool-tab targets", len(hrefs) >= 3, str(hrefs))
-missing = [h for h in hrefs if f'id="tab-{h}"' not in html]
-check("every Tools target panel exists in the DOM", not missing, str(missing))
+check("campus route 404s when it has no cards",
+      cl.get("/campus").status_code == 404)
 
 # the sync-state hook the frontend polls off must be rendered
 check("body carries data-scope-sync", "data-scope-sync=" in html)
 
-# seeded content reached the browser, not just the DB
-check("seeded fee head rendered", "Tuition Fee" in html)
-check("seeded subject rendered", "Programming For Problem Solving" in html)  # view title-cases
+# seeded content reached the browser, not just the DB — on the route that owns it
+check("seeded fee head rendered", "Tuition Fee" in PAGES["fees"])
+check("seeded subject rendered", "Programming For Problem Solving" in PAGES["academics"])  # view title-cases
 
 # ── the status endpoint answers for the session user only ─────────────────
 s = A.app.test_client().get("/api/scope/status")     # a FRESH client: no cookie

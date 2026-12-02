@@ -9,14 +9,31 @@ the A.LAYOUT-era patch seams keep working untouched.
 from datetime import timedelta
 
 
-def _today_ticker(group_key):
+def _exam_today(exams):
+    """Today's exam rows from the exams card model ([] = no exam today).
+
+    `exams` is _exams_view()'s dict ({rows, label, days_until, source}). Rows
+    carry the portal's own dd-mm-yyyy date; a junk date never matches, so a
+    drifted row cannot fake an exam day.
+    """
+    from app.app import datetime  # deferred: tests pin A.datetime
+    today = datetime.now().strftime("%d-%m-%Y")
+    return [r for r in (exams or {}).get("rows") or [] if r.get("date") == today]
+
+
+def _today_ticker(group_key, exams=None):
     """Today widget: prev/now/next class rows from the REAL slot grid.
 
     None = no timetable / no classes today -> widget hidden (empty=hidden).
     state: "now" (a class is running), "up" (none running, one upcoming —
-    breaks land here naturally), "done" (all classes finished). v1 renders
-    statically; event-driven promotion is a later rung.
+    breaks land here naturally), "done" (all classes finished), "exam" (a
+    paper is scheduled today: its metadata replaces the class ticker, because
+    "next class" is not what the day is about). Checked BEFORE the timetable
+    so an exam day still paints for a group with no slots.
     """
+    exam = _exam_today(exams)
+    if exam:
+        return {"state": "exam", "exam": exam, "prev": None, "now": None, "next": None}
     from app.app import _day_slots, _tt_grid, datetime  # deferred: app.app imports this module; tests pin A.datetime
     day_slots = _day_slots(group_key)
     if not day_slots:

@@ -252,12 +252,18 @@ def user_dashboard(netid):
 def user_sync_state(netid):
     """persist_sync's pre-merge read (the columns _merge_fetch_result keys)."""
     return _read("SELECT personal_details_json, subjects_json, exam_schedule_json, "
-                 "marks_json, faculty_map_json, fb_open, attendance_json "
+                 "marks_json, faculty_map_json, fb_open, attendance_json, portal_fees_json "
                  "FROM users WHERE netid=?", (netid,), one=True)
 
 
+def user_portal_fees(netid):
+    """The portal fee page's dues rows (formId 72), already JSON text."""
+    return _read("SELECT portal_fees_json FROM users WHERE netid=?", (netid,), one=True)
+
+
 def write_user_sync(netid, pw_blob, attendance_json, fetched, personal_json,
-                    marks_json, subjects_json, exams_json, faculty_json, fb_open):
+                    marks_json, subjects_json, exams_json, faculty_json, fb_open,
+                    portal_fees_json="[]"):
     """The users upsert persist_sync runs: pw_blob None = refresh (UPDATE in
     place, stored password untouched); set = login (INSERT ... ON CONFLICT:
     first fetch creates the row, later logins rotate the stored password).
@@ -270,15 +276,18 @@ def write_user_sync(netid, pw_blob, attendance_json, fetched, personal_json,
         if pw_blob is None:
             c.execute("UPDATE users SET attendance_json=?, last_fetch=?, "
                       "personal_details_json=?, marks_json=?, subjects_json=?, "
-                      "exam_schedule_json=?, faculty_map_json=?, fb_open=? WHERE netid=?",
+                      "exam_schedule_json=?, faculty_map_json=?, fb_open=?, "
+                      "portal_fees_json=? WHERE netid=?",
                       (attendance_json, fetched, personal_json, marks_json,
-                       subjects_json, exams_json, faculty_json, fb_open, netid))
+                       subjects_json, exams_json, faculty_json, fb_open,
+                       portal_fees_json, netid))
         else:
-            c.execute("INSERT INTO users(netid,password,attendance_json,last_fetch,personal_details_json,marks_json,subjects_json,exam_schedule_json,faculty_map_json,fb_open) VALUES(?,?,?,?,?,?,?,?,?,?) "
+            c.execute("INSERT INTO users(netid,password,attendance_json,last_fetch,personal_details_json,marks_json,subjects_json,exam_schedule_json,faculty_map_json,fb_open,portal_fees_json) VALUES(?,?,?,?,?,?,?,?,?,?,?) "
                       "ON CONFLICT(netid) DO UPDATE SET password=excluded.password, attendance_json=excluded.attendance_json, marks_json=excluded.marks_json, subjects_json=excluded.subjects_json, "
-                      "last_fetch=excluded.last_fetch, personal_details_json=excluded.personal_details_json, exam_schedule_json=excluded.exam_schedule_json, faculty_map_json=excluded.faculty_map_json, fb_open=excluded.fb_open",
+                      "last_fetch=excluded.last_fetch, personal_details_json=excluded.personal_details_json, exam_schedule_json=excluded.exam_schedule_json, faculty_map_json=excluded.faculty_map_json, fb_open=excluded.fb_open, portal_fees_json=excluded.portal_fees_json",
                       (netid, pw_blob, attendance_json, fetched, personal_json,
-                       marks_json, subjects_json, exams_json, faculty_json, fb_open))
+                       marks_json, subjects_json, exams_json, faculty_json, fb_open,
+                       portal_fees_json))
 
 
 def ensure_user_row(netid, pw_blob):

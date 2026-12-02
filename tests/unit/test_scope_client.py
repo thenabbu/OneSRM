@@ -241,49 +241,6 @@ def t_migration_m018():
         shutil.rmtree(tmp, True)
 
 
-def t_tools_entries_gates():
-    """Tools panel gate: slug enabled AND its op holds data; else no row.
-
-    Three failure modes pinned here, all of which would put a dead row on the
-    Tools tab (or 500 the dashboard): a disabled slug with data behind it, an
-    enabled slug whose op never landed, and a stored entry that is not the
-    documented {"data","ts"} dict (corrupt/foreign scope_json).
-    """
-    import importlib
-    APP = importlib.import_module("app.app")
-
-    def rows(scope_json, features):
-        _seed_user(scope_json=scope_json)
-        os.environ["SCOPE_FEATURES"] = features
-        try:
-            return APP._tools_entries(NETID)
-        finally:
-            os.environ.pop("SCOPE_FEATURES", None)
-
-    blob = json.dumps({
-        "getFeeDetails": {"data": {"dues": 1200}, "ts": 1},
-        "getStudentExamProvisionalResult": {"data": [], "ts": 1},   # alive-empty
-        "getLibraryTransaction": "not-a-dict",                      # corrupt shape
-        "getHostelDetails": {"ts": 1},                              # no data key
-    })
-    # both slugs on: only fees qualifies (academics empty, library corrupt,
-    # campus has no data) -> exactly one row, and it is Fees.
-    got = rows(blob, "fees,academics,library,campus")
-    assert [r["slug"] for r in got] == ["fees"], got
-    assert got[0]["label"] == "Fees" and got[0]["op"] == "getFeeDetails", got
-    # fees disabled, academics enabled: fees' data must NOT leak in.
-    got = rows(blob, "academics")
-    assert got == [], got
-    # everything off: zero footprint, and no users-row read needed.
-    assert rows(blob, "off") == []
-    # empty / absent blob with features on: nothing to show.
-    assert rows("{}", "all") == []
-    assert rows(None, "all") == []
-    # whole blob the wrong shape must not raise (degrade to no tools).
-    assert rows('["unexpected"]', "all") == []
-    assert rows("{not json", "all") == []
-
-
 def t_cold_sync_stores_data():
     """Enabled ops land in scope_json as {data, ts}; fetched_at stamped."""
     _seed_user()
@@ -522,35 +479,6 @@ def t_status_endpoint_scoped_and_auth():
     assert body == {"ok": False, "error": "not logged in"}, body
 
 
-def t_tools_rows_carry_a_real_tab():
-    """Every Tools row must name a tab the dashboard actually renders.
-
-    A row with no `tab` renders href="#" and switches nothing; a row pointing at
-    a panel that does not exist is what dash.js has to defuse at runtime. Both
-    are silent in a screenshot, so pin them here.
-    """
-    import app.app as A
-
-    # the catalog itself: every entry is a 5-tuple ending in a tab slug
-    for entry in A.TOOLS:
-        assert len(entry) == 5, f"TOOLS entry not (slug,label,hint,op,tab): {entry}"
-        assert entry[4] and isinstance(entry[4], str), f"no tab target: {entry}"
-
-    # and the two surfaces that live inside an existing tab are present at all
-    slugs = {e[0] for e in A.TOOLS}
-    assert "hourwise" in slugs, "hourwise has no Tools row (no phone route)"
-    assert "profile" in slugs, "profile has no Tools row (no phone route)"
-
-    # Each tab slug must name a tab that exists SOMEWHERE in the stack. A row
-    # whose panel is not mounted yet is legal — dash.js defuses it to a disabled
-    # row — but a slug that appears nowhere at all is a typo that ships a dead
-    # link. Known-tab list = every surface the SCOPE suite installs.
-    KNOWN = {"dashboard", "attendance", "timetable", "marks", "settings",
-             "tools", "fees", "academics", "campus"}
-    for slug, label, hint, op, tab in A.TOOLS:
-        assert tab in KNOWN, f"{label} -> #{tab}: not a known tab"
-
-
 def t_sync_fetches_concurrently():
     """Ops overlap instead of running one-at-a-time.
 
@@ -638,6 +566,67 @@ def t_sync_hot_cold_split():
     assert not (set(two_h) & SYNC.COLD_OPS), "cold op re-fetched at 2h"
 
 
+def t_dispatch_fault_is_permanent_not_transport():
+    """A 'Cannot find dispatch method' fault names a missing op, not a dead
+    upstream: it must be a plain ScopeError so the run survives it."""
+    fault = (b'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+             b'<soap:Body><soap:Fault><faultcode>soap:Server</faultcode>'
+             b'<faultstring>Cannot find dispatch method for '
+             b'{http://ws.fipl.com/}getStudentExamFeesDetails</faultstring>'
+             b'</soap:Fault></soap:Body></soap:Envelope>')
+    try:
+        C._checked_text(200, fault)
+    except C.ScopeTransportError as e:
+        raise AssertionError(f"dispatch fault read as transport: {e}")
+    except C.ScopeError as e:
+        assert "permanent" in str(e), e
+    else:
+        raise AssertionError("dispatch fault did not raise")
+    # an ordinary SOAP fault is still transport: that pass must not regress
+    try:
+        C._checked_text(200, b'<faultstring>Service unavailable</faultstring>')
+    except C.ScopeTransportError:
+        pass
+    else:
+        raise AssertionError("ordinary SOAP fault no longer transport")
+
+
+def t_dead_op_backs_off_instead_of_looping():
+    """One unpublished op must not freeze the run: the others store, the dead
+    op is stamped, and the next run does not call it again. That retry loop
+    was the staging incident (scope_fetched_at stuck at 0)."""
+    _seed_user()
+    os.environ["SCOPE_FEATURES"] = "fees,marks"
+    calls = []
+    orig = SYNC.data_op
+
+    def fake(op, sid):
+        calls.append(op)
+        if op == "getStudentExamFeesDetails":
+            raise C.ScopeError("SOAP permanent fault: Cannot find dispatch method")
+        return {"op": op}
+
+    SYNC.data_op = fake
+    try:
+        res = SYNC.scope_cold_sync(NETID, "pw")
+        assert res["aborted"] is False, res
+        assert res["ok"] == 3, res       # getFeeDetails, getFinanceDetails, getInternalMarkDetails
+        assert res["skipped"] == 1, res
+        stored = json.loads(_scope_row()[1])
+        assert stored["getStudentExamFeesDetails"]["err_ts"] > 0, stored
+        assert "data" not in stored["getStudentExamFeesDetails"], stored
+        assert stored["getInternalMarkDetails"]["data"] == {"op": "getInternalMarkDetails"}
+        # next visit: the dead op is inside its 24h backoff, so no new call
+        calls.clear()
+        _seed_user(scope_json=json.dumps(stored))
+        res2 = SYNC.scope_cold_sync(NETID, "pw")
+    finally:
+        SYNC.data_op = orig
+        os.environ.pop("SCOPE_FEATURES", None)
+    assert "getStudentExamFeesDetails" not in calls, f"dead op retried next run: {calls}"
+    assert res2["ok"] == 0, res2
+
+
 TESTS = [
     ("envelope byte-identity vs pcap FLOW 18", t_envelope_byte_identity),
     ("blob AES round-trip (unicode + 1KB)", t_blob_roundtrip),
@@ -651,7 +640,6 @@ TESTS = [
     ("enabled_features 'off'/'': empty set", t_features_off_is_empty),
     ("ops_for dedup + catalog coverage", t_ops_for_dedup),
     ("migration m018 runs + idempotent re-runs", t_migration_m018),
-    ("Tools panel gate: enabled slug + landed data only", t_tools_entries_gates),
     ("cold sync stores {data, ts} + fetched_at", t_cold_sync_stores_data),
     ("cold sync preserve-if-empty + transport break", t_cold_sync_preserve_and_transport_break),
     ("cold sync alive-empty stored as-is", t_cold_sync_alive_empty_stored_as_is),
@@ -662,10 +650,11 @@ TESTS = [
     ("trigger never blocks the request", t_trigger_never_blocks),
     ("status endpoint 401s when logged out", t_status_endpoint_scoped_and_auth),
     ("ensure_scope_session logs in when sid missing", t_ensure_session_login_when_missing),
-    ("tools rows carry a real tab", t_tools_rows_carry_a_real_tab),
     ("sync fetches ops concurrently (pool overlaps them)", t_sync_fetches_concurrently),
     ("sync has no inter-op pacing", t_sync_no_inter_op_pacing),
     ("sync hot/cold split: 30min hot, 24h cold", t_sync_hot_cold_split),
+    ("dispatch fault is permanent, not transport", t_dispatch_fault_is_permanent_not_transport),
+    ("dead op backs off instead of looping", t_dead_op_backs_off_instead_of_looping),
 ]
 
 if __name__ == "__main__":

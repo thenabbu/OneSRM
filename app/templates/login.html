@@ -1,20 +1,10 @@
 <!doctype html>
-<html data-theme="openSRM">
+<html lang="en" data-theme="openSRM">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
-<link rel="icon" type="image/png" sizes="192x192" href="{{ asset('icon-192.png') }}">
-<link rel="icon" type="image/png" sizes="512x512" href="{{ asset('icon-512.png') }}">
-<link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}">
-<link rel="manifest" href="/static/manifest.json">
+{% include "partials/pwa_head.html" %}
 <meta name="theme-color" content="#111111">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="OpenSRM">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="msapplication-TileColor" content="#111111">
-<meta name="msapplication-TileImage" href="{{ asset('icon-192.png') }}">
 <meta name="description" content="Self-hosted attendance dashboard for the SRM Student Portal.">
 <meta name="robots" content="noindex, nofollow">
 <meta property="og:type" content="website">
@@ -38,7 +28,7 @@
       <!-- Single card: logo + form -->
       <div class="card bg-base-200 border border-base-300">
         <figure>
-          <img src="{{ asset('logo-rect.png') }}" alt="OpenSRM" width="400" height="120"
+          <img src="{{ asset('onesrm-wordmark.svg') }}" alt="OneSRM" width="400" height="137"
                class="w-full h-auto">
         </figure>
         <!-- Brand band group break: STEPS with the card's own padding (p-6 -> p-8),
@@ -67,8 +57,10 @@
             </label>
 
             <!-- Password — floating label + leading icon + show/hide toggle.
-                 mt-3 (12px) = peer of the NetID field, same group -->
-            <div class="mt-3">
+                 mt-4 (16px) = peer of the NetID field, one step above the 12px
+                 peer rank: the two credential fields read as separate rows,
+                 not one block (Design §5 rhythm, raised at Navya's request) -->
+            <div class="mt-4">
               <div class="relative">
                 <label class="floating-label w-full" for="pw">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
@@ -119,20 +111,15 @@
             <progress id="progressBar" class="progress w-full" max="100" value="0"></progress>
           </div>
 
-          <!-- Section break: mt-3 (12px) on top of the card-body gap (8px) = 20px of
-               pause before the rule, then pt-3 inside it — loosest gap in the card. -->
-          <div class="mt-3 text-center text-xs text-base-content/50 leading-relaxed border-t border-base-300 pt-3">
-            SRM Student Portal login · auto-solve captcha · server-side caching
-          </div>
-
         </div>
       </div>
 
       <!-- Version -->
-      <p class="text-center text-[10px] text-base-content/30 font-mono mt-4 select-none">OpenSRM v{{ version }}</p>
+      <p class="text-center text-[11px] text-base-content/50 font-mono mt-4 select-none">OpenSRM v{{ version }}</p>
 
     </div>
   </main>
+
 
   <!-- Safe area padding for iOS -->
   <div class="h-[env(safe-area-inset-bottom)]"></div>

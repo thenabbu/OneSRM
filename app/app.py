@@ -117,6 +117,8 @@ from .scope.ops import enabled_features  # noqa: F401 — re-exported from app.a
 from .security import require_login
 from .state import (  # noqa: F401 — re-exported: tests/recipes import these from app.app
     _RATE_CAP,
+    _admit_ip,
+    _charge_ip,
     _charge_rate,
     _check_ip_rate,
     _check_rate,
@@ -162,10 +164,13 @@ from .views.layout import (
     WIDGETS,  # noqa: F401 — re-exported from app.app
 )
 from .views.marks import (
+    GRADE_BANDS,  # noqa: F401 — re-exported from app.app
     _derive_ie,  # noqa: F401 — re-exported from app.app
+    _derive_ie_roles,  # noqa: F401 — re-exported from app.app
     _fmt_date,  # noqa: F401 — re-exported from app.app
     _fmt_max,  # noqa: F401 — re-exported from app.app
     _fmt_score,  # noqa: F401 — re-exported from app.app
+    _internal_grade,  # noqa: F401 — re-exported from app.app
     _marks_summary,  # noqa: F401 — re-exported from app.app
     _marks_view,  # noqa: F401 — re-exported from app.app
 )
@@ -174,6 +179,7 @@ from .views.profile import (  # noqa: F401 — re-exported from app.app
     scope_profile,
 )
 from .views.ticker import (
+    _exam_today,  # noqa: F401 — re-exported from app.app
     _now_next_from_slots,  # noqa: F401 — re-exported from app.app
     _today_ticker,  # noqa: F401 — re-exported from app.app
 )
@@ -194,8 +200,6 @@ _default_config = AppConfig.from_env()
 DATA_DIR = _default_config.data_dir
 DB_PATH = _default_config.db_path
 
-
-from blobatar.flask import init_app as _init_blobatar
 
 setup_logging()
 log = logging.getLogger("opensrm")
@@ -573,49 +577,25 @@ def _log_request(resp):
                     status=resp.status_code, duration_ms=duration_ms)
     return resp
 
-# ── Cross-site request guard ───────────────────────────────────────────────
-# v1.20.3: state-changing methods arriving from another site are refused
-# (403 + error= on the opensrm.http line) instead of trusting SameSite=Lax
-# alone. Sec-Fetch-Site is a forbidden header — a cross-site page can neither
-# strip nor forge it — so it leads; Origin covers older browsers. Neither
-# header present = non-browser client (curl, cron, tests) -> allowed.
-# /internal/push/tick authenticates with its own secret header -> exempt.
-_CROSS_SITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
-# session-authenticated POSTs served through the tunnel (see above);
-# the push tick is secret-header auth, same exemption for the same reason.
-_CROSS_SITE_EXEMPT = ("/internal/push/tick", "/internal/captcha", "/marks/tag")
-
-# Edge/proxy trust (Origin host check + X-Forwarded-Host) lives in app/edge.py.
+# ── Cross-site request guard + security headers ────────────────────
+# Both are request-trust RESPONSE policy, so they live next to the origin/host
+# guards in app/edge.py (that module already answers "is this request ours?").
+# The v1.20.3 rationale for the guard and the "HSTS only behind the verified CF
+# edge" rule are with the code, in edge.py. Re-exported here: create_app
+# registers them on the app and tests call A._cross_site_guard().
 from .edge import (  # noqa: E402,F401 — re-exported
+    _CROSS_SITE_EXEMPT,
+    _CROSS_SITE_METHODS,
+    _cross_site_guard,
     _origin_host_guard,
     _origin_matches_host,
     _origin_matches_public,
     _public_host,
+    _security_headers,
 )
 
 
-def _cross_site_guard():
-    if request.method not in _CROSS_SITE_METHODS:
-        return None
-    # exempt: POSTs that authenticate with the session cookie and are served
-    # through the Cloudflare tunnel — the tunnel rewrites the browser's
-    # same-origin fetch metadata (Sec-Fetch-Site/Origin no longer match the
-    # origin host once cloudflared fronts the POST), so a same-site user form
-    # would false-403 behind the tunnel while passing locally.
-    if request.path in _CROSS_SITE_EXEMPT:
-        return None
-    sfs = request.headers.get("Sec-Fetch-Site")
-    if sfs is not None and sfs.lower() not in ("same-origin", "none"):
-        return {"error": "cross-site request refused (Sec-Fetch-Site)"}, 403
-    origin = request.headers.get("Origin")
-    if origin is not None and not (
-            _origin_matches_host(origin, _public_host())
-            or _origin_matches_public(origin)):
-        return {"error": "cross-site request refused (Origin)"}, 403
-    return None
-
-
-# ── Security headers ───────────────────────────────────────────────
+# ── Unhandled-error safety net ─────────────────────────────────────
 def _unhandled_error(e):
     """Safety net: one greppable opensrm ERROR line for anything the app
     fails to catch (audit: no handler existed — sqlite lock errors and
@@ -635,23 +615,6 @@ def _unhandled_error(e):
                 "with this path and will show up on the next sync.</p>"), 500, \
                {"Content-Type": "text/html; charset=utf-8"}
     return {"ok": False, "error": "internal server error"}, 500
-
-def _security_headers(resp):
-    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-    resp.headers.setdefault("X-Frame-Options", "DENY")
-    resp.headers.setdefault("Referrer-Policy", "no-referrer")
-    resp.headers.setdefault("Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; "
-        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-        "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
-        "form-action 'self'; worker-src 'self'; manifest-src 'self'")
-    resp.headers.setdefault("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-    # audit: HSTS only when the request came through the VERIFIED CF edge
-    # (audit run-1 #18: bare cf-ray is client-assertable) — plain-HTTP local
-    # dev and direct-origin requests must never receive it
-    if _behind_cf():
-        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-    return resp
 
 # ── HTML Templates ─────────────────────────────────────────────────
 
@@ -686,7 +649,6 @@ from .scope_sync import (  # noqa: E402,F401
 from .static_data import (  # noqa: E402,F401 — re-exported
     SLOTS,
     TIMETABLE_TIME_OFFSETS,
-    TOOLS,
 )
 
 # usage_events retention: env-configurable (USAGE_EVENTS_RETENTION_DAYS,
@@ -712,6 +674,7 @@ from .views.dashboard import (  # noqa: E402,F401 — re-exported
     _load_component_tags,
     _week_marks,
     index,
+    panel_data,
 )
 
 # The timetable is fully portal-owned: the manual editor entry + save API are
@@ -726,7 +689,6 @@ from .views.timetable import (  # noqa: E402,F401 — re-exported
     _day_slots,
     _save_timetable_group,
     _teacher_groups,
-    _tools_entries,
     _tt_att_sig,
     _tt_countdown,
     _tt_editor_enabled,
@@ -870,8 +832,9 @@ def static_no_cache(filename):
         # audit 2026-09-27: without this header a scope of "/" is rejected
         # (default max scope = the script's directory, /static/) and
         # registration fails — swallowed by .catch(), so the PWA silently
-        # never worked. Registration now lives in login.js/dash.js (external
-        # files pass script-src 'self').
+        # never worked. Registration lives in login.js (the /login route) and
+        # web/src/data/pageChrome.ts (every other route, W5.4); both are
+        # external files, so script-src 'self' still holds.
         resp.headers["Service-Worker-Allowed"] = "/"
     elif request.args.get("v"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -904,6 +867,11 @@ def asset(name):
         _asset_cache[name] = hit
     return "/static/%s?v=%s" % (name, hit[1])
 
+
+# asset_dist() (the Vite dist/ URL mapper) lives in app/assets_dist.py to keep
+# this module under its line budget — see scripts/check_architecture.py.
+
+
 # ── Typed sync results ─────────────────────────────────────────────────
 # A failed sync carries a `kind`; its HTTP status comes from KIND_STATUS.
 # Both live in app/errors.py (pure data — no imports), so pipeline modules
@@ -929,6 +897,7 @@ from .routes_sync import (  # noqa: E402,F401
     _sync_min_interval_s,
     _tt_diff,
     _tt_sort_key,
+    api_data_state,
     api_get_timetable,
     api_login,
     api_login_preflight,
@@ -950,8 +919,9 @@ def marks_tag():
     netid = get_current_user()
     if not netid:
         return redirect("/login")
-    # fetch callers (dash.js soft refresh) ask for JSON and morph in place;
-    # a plain form POST keeps the redirect round-trip as the no-JS fallback
+    # fetch callers (the bundle's marks tag save) ask for JSON and repaint in
+    # place; a plain form POST keeps the redirect round-trip as the no-JS
+    # fallback
     wants_json = request.accept_mimetypes.best == "application/json"
     def _back(err=None):
         if wants_json:
@@ -1048,14 +1018,15 @@ from .routes_push import (  # noqa: E402,F401 — re-exported
 # ── Tab interaction beacon ───────────────────────────────────────────
 # Tabs are a client-side switch (no page load), so the server cannot see
 # which one a student actually reads — every dashboard load records
-# target="dashboard" and stops there. dash.js posts the tab name here on
-# switch so page-level usage is measurable at all.
+# target="dashboard" and stops there. The page posts the tab name here on
+# switch (web/src/data/pageChrome.ts bindItemBeacon, W5.4) so page-level usage
+# is measurable at all.
 #
 # Deliberately tiny: the response is a bare 204 with no body, the caller
 # ignores it, and every failure path still returns 204 — a dropped click
 # beacon must never surface as an error in a student's console.
 _TAB_NAMES = frozenset({"dashboard", "attendance", "timetable", "marks",
-                        "campus", "academics", "fees", "tools", "settings"})
+                        "campus", "academics", "fees", "settings"})
 
 # The fixed vocabulary for "what inside a tab did they touch". A CLOSED set is
 # the whole point: `item` arrives from the browser, and an open vocabulary
@@ -1074,8 +1045,6 @@ _ITEM_NAMES = frozenset({
     "fees-breakdown",
     "academics-transcript",
     "academics-credits",
-    "tools-feedback",        # feedback fill flow
-    "tools-push",            # reminder settings
     "profile-card",
     "sync-button",           # the manual refresh control
     "settings-device",
@@ -1253,7 +1222,6 @@ def create_app(config=None):
     # one request-scoped connection per request, closed when the app context
     # pops — including when a handler raises (app/db.py close_db).
     a.teardown_appcontext(close_db)
-    _init_blobatar(a)  # GET /avatar/<name> + `blobatar` Jinja filter
     # hooks in the order the decorators used to register them
     a.before_request(_log_request_start)
     a.before_request(_origin_host_guard)
@@ -1273,11 +1241,13 @@ def create_app(config=None):
     from .blueprints.feedback import bp as feedback_bp
     from .blueprints.internal import bp as internal_bp
     from .blueprints.marks import bp as marks_bp
+    from .blueprints.panels import bp as panels_bp
     from .blueprints.push import bp as push_bp
+    from .blueprints.shell import bp as shell_bp
     from .blueprints.timetable import bp as timetable_bp
 
     for _bp in (auth_bp, dashboard_bp, marks_bp, timetable_bp,
-                push_bp, feedback_bp, internal_bp):
+                push_bp, feedback_bp, internal_bp, panels_bp, shell_bp):
         a.register_blueprint(_bp)
     # boot the schema on THIS app's DB: the app context below is what points
     # db.connect() at config.db_path (per-app resolution in app/db.py).
@@ -1287,7 +1257,14 @@ def create_app(config=None):
         # pre-warm ddddocr so the first real scrape isn't +3s cold (was a
         # module-level thread at import time)
         threading.Thread(target=get_solver, daemon=True, name="srm-captcha-prewarm").start()
+    from app.assets_dist import asset_dist  # call-time: keeps app->assets_dist a leaf edge
     a.jinja_env.globals["asset"] = asset  # versioned /static/ URLs (DESIGN §10.16)
+    # P4.1 build output (content-hashed by Vite): '' when dist/ is not built yet,
+    # so the page falls back to the legacy scripts + app.css
+    a.jinja_env.globals["asset_dist"] = asset_dist
+    # P10.1 rollback knob (PREACT_ISLANDS=0): templates skip the island
+    # module when this is False; see docs/ROLLBACK.md
+    a.jinja_env.globals["preact_islands"] = config.preact_islands
     return a
 
 

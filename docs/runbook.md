@@ -41,6 +41,45 @@ that exists only there arrives empty. Every knob below goes into
 staging path. A staging deploy names `opensrm-dev` and passes `--no-deps`, or
 compose reconciles the whole project and recreates prod from `OPENSRM_TAG`.
 
+## Configuration reference
+
+Defaults are chosen for the live instance; every one is overridable.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| Port | 8083 | Web interface (compose maps loopback + cloudflared gateway → container 8080) |
+| Rate limit (netid) | 3 per 10 min | Scrapes per account — only counted when a sync actually runs; a queued/busy/cooldown rejection is free |
+| Rate limit (IP) | 10 per hour | Login attempts per IP |
+| Portal budget | 30 per 10 min | Aggregate server→portal requests: full logins + preflights share 20 (preflight capped at 10), refreshes hold a reserved floor of 10, one IP holds at most 6 unauthenticated tokens |
+| Sync queue wait | 45 s | How long a sync waits for a running one before returning "Sync in progress" (`SYNC_QUEUE_WAIT_S`; `0` = refuse immediately). Logins queue ahead of refreshes |
+| Sync concurrency | 1 | Portal pipelines at once (`SYNC_MAX_CONCURRENCY`) |
+| Portal cooldown | 5 → 30 min | After 3 consecutive portal failures: 5 min, doubling, capped at 30 |
+| Session | 30 days | Cookie lifetime |
+| DB lock wait | 10 s | How long a SQLite statement waits for a lock before failing |
+
+**Environment variables:**
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DATA_DIR` | `/app/data` | SQLite data directory (`srm.db`, `fernet.key`, `secret`) |
+| `SCOPE_FEATURES` | `hourwise,academics,fees,profile,attendance,marks` | Which SCOPE feature slugs are on; each slug maps to the operations it enables (`FEATURES` in `app/scope/ops.py`). `all` turns on everything, `off`/empty disables SCOPE entirely, an unknown slug logs a warning and is ignored |
+| `FERNET_KEYS` | unset | Comma-separated encryption keys at rest — **first key encrypts, every key decrypts** (rotation without data loss). Unset → `DATA_DIR/fernet.key`. Runbook: [SECURITY.md](../SECURITY.md#key-rotation) |
+| `SQLITE_JOURNAL_MODE` | `delete` | `delete` or `wal`. With `wal` a raw file copy is not a safe backup — copy the `-wal`/`-shm` sidecars too or use `sqlite3 ".backup"` |
+| `LOG_LEVEL` | `INFO` | DEBUG / INFO / WARNING / ERROR |
+| `SYNC_MIN_INTERVAL_S` | `300` | Refresh cache window: a refresh inside it answers from stored data — no portal contact, no quota charge (`0` disables) |
+| `SYNC_QUEUE_WAIT_S` | `45` | Seconds a sync waits in queue before the busy error (`0` = refuse immediately) |
+| `SYNC_MAX_CONCURRENCY` | `1` | Portal pipelines at once (read at startup) |
+| `PLAYWRIGHT_FALLBACK` | unset | Unset = archived: failures return a typed portal-down error, no browser in the image. `enabled` = fall back to Playwright (needs an image built `--build-arg WITH_PLAYWRIGHT=1`) |
+| `SRM_EGRESS_URL` + `SRM_PROXY_TOKEN` | unset | Route **portal** traffic through the optional Cloudflare egress worker instead of direct. SCOPE traffic is always direct |
+| `TIMETABLE_EDITOR` | unset | Unset = the manual timetable editor and its save API are archived (403). `enabled` = ops fallback if the portal's published grid ever breaks |
+| `PUSH_ENABLED` / `PUSH_DRY_RUN` / `PUSH_ALLOW_NETIDS` | off | Class-reminder rollout controls — [docs/push.md](push.md) |
+| `PUSH_TICK_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset | Web Push: tick-scheduler auth + VAPID keys (generated once by `scripts/generate_push_keys.py`) |
+| `METRICS_SECRET` | unset | Enables `GET /internal/metrics` behind `X-Metrics-Token` for the optional observability stack ([observability stack](#observability-stack-optional)) |
+| `USAGE_EVENTS_RETENTION_DAYS` | `365` | Usage-event retention, pruned automatically |
+| `NTFY_ALERT_URL` | unset | ntfy topic for ERROR-level faults (5xx/unhandled), rate-limited to 1/min |
+| `CHROMIUM_PATH` | auto | Chromium path for the archived Playwright fallback only |
+| `TZ` | `Asia/Kolkata` | Timezone |
+
 ## Build
 
 CI builds every green `main` push: the `tests` job (unit/docker/e2e) gates the
@@ -54,7 +93,7 @@ the running container: `docker inspect opensrm --format
 '{{json .Config.Labels}}'` → `org.opencontainers.image.version: 1.23.0`).
 A red suite therefore blocks the image; there is no build step in the image
 itself — the CSS is pre-compiled on the dev side and committed
-(`app/static/app.css`, CI re-builds it and fails if stale), so the runtime
+(`app/static/dist/assets/app-*.css`, CI re-builds it and fails if stale), so the runtime
 image carries no node/npm and no bundler.
 
 There is **one** deploy path. `cd-oclab.yml` deploys the oclab VPS, which serves
@@ -645,7 +684,7 @@ Every threshold was picked at design time with no production history —
 | Alert | Fires when | First action |
 |---|---|---|
 | OpenSRMAppDown | scrape down 5m | `docker ps` + `docker logs opensrm` |
-| OpenSRMPushTickStale | no tick >5m, 5m sustained | check the Hermes cron job + push-tick.log |
+| OpenSRMPushTickStale | no tick >5m, 5m sustained | `ssh oracle`, then check `/etc/cron.d/opensrm-push-tick` and `/var/log/opensrm-push-tick.log` |
 | OpenSRMSyncFailureRatioHigh | >20% failing, ≥10 syncs/h | read the error= breakdown |
 | OpenSRMParseEmpty | any parse-empty in 1h | compare a capture vs `app/portal/parsers/` |
 | OpenSRMSyncP95TooSlow | p95 >90s for 1h | correlate lock rejections |
@@ -684,30 +723,37 @@ it. The app runs with or without it (endpoint returns 401 to nothing).
 
 ## Push tick (scheduler, alerting, dead-man)
 
-**Scheduler: a Hermes cron job, not cron-job.org.** The job
-`opensrm-push-tick` (id `4352c6d4be31`, `* * * * *`, no-agent, enabled) runs
-`/opt/data/scripts/push-tick.sh` on the Hermes host, which POSTs
-`https://srm.200871.xyz/internal/push/tick` with `X-Push-Tick` (secret at
-`/opt/data/secrets/push_tick_secret`, 25 s timeout). Verified:
-`python3` read of `/opt/data/cron/jobs.json` → schedule/state above; one
-caller only, ~1/min (recon counted 725 `push/tick` 200s in ~776 min:
-`ssh lab 'grep -a -c "push/tick" /app/data/opensrm.log'`). cron-job.org is
-kept in [push.md](push.md) as an alternative scheduler only — the same
-URL/header/schedule can be entered there if the Hermes host ever goes away.
+**Scheduler: plain cron on oclab, the box that runs production.**
+`/etc/cron.d/opensrm-push-tick` runs `/usr/local/bin/opensrm-push-tick.sh`
+every minute as root. The script reads `PUSH_TICK_SECRET` from
+`/docker/opensrm/.env`, POSTs `https://srm.200871.xyz/internal/push/tick`
+with `X-Push-Tick` and a 25 s client timeout, and appends one line per
+attempt to `/var/log/opensrm-push-tick.log`. Both files are copied from
+`ops/oclab/` in this repo.
 
-The script is **silent on HTTP 200**, appends one JSON line per success to
-`/opt/data/cron/output/push-tick.log` (only successes write), and exits 1 only
-at **≥3 consecutive failures** (1st/2nd are silent by design — deploys
-routinely drop a tick or two). Failures alert through two independent chains:
+Verified 2026-11-27: ticks at 07:46, 07:47, 07:48, 07:49 and 07:50 IST, each
+`200` with `{"ok": true, "mode": "live"}`. The Prometheus gauge
+`opensrm_push_tick_last_success_timestamp_seconds` appeared in the same
+window, so the dead-man rule below has a series to watch.
 
-1. **Tick chain** — exit 1 → Hermes records a `cron_incidents` row and
-   delivers to chat + ntfy (38 incidents in the job's history, 36 alerted —
-   e.g. the Oct 8 20:11–21:47 deploy outage; evidence:
-   `python3` over `/opt/data/cron/executions.db`).
-2. **App chain** — `NTFY_ALERT_URL` set in the project env file → the app
-   POSTs its own ERROR-level (5xx/unhandled — **not** WARNING) log records to
-   ntfy, rate-limited 1/min (`app/logging_setup.py` `NtfyHandler`; on the lab:
-   `grep -cE "^NTFY_ALERT_URL=.+" /docker/opensrm/.env` → 1).
+The two earlier schedulers are gone from the live path:
+
+- Hermes cron `opensrm-push-tick`, id `4352c6d4be31` — **removed**
+  2026-11-27, with its script `/opt/data/scripts/push-tick.sh` and its log.
+  Nothing on the Hermes host drives the tick now.
+- cron-job.org `opensrm-push-tick`, id `8744871` — **disabled** (last run
+  2026-11-04 09:50 IST). It stays as the fallback for a broken oclab host.
+
+The script is silent in the cron-mail sense (its output goes to `/dev/null`)
+and it keeps no failure counter. It does not need one: the app's own gauge
+plus the Prometheus rule are the alert path, and they sit outside the process
+that fails. Failures still reach ntfy through two independent chains:
+
+1. **Stale-tick chain** — `OpenSRMPushTickStale` fires when the gauge is
+   more than 300 s old for 5 m, and Alertmanager delivers it to ntfy.
+2. **App chain** — `NTFY_ALERT_URL` in the project env file makes the app
+   POST its own ERROR-level (5xx/unhandled, **not** WARNING) log records to
+   ntfy, rate-limited 1/min (`app/logging_setup.py` `NtfyHandler`).
 
 ### Dead-man (implemented — Prometheus alert on the app's own gauge)
 
@@ -732,14 +778,11 @@ alarm lives OUTSIDE the process that fails, which was the whole point.
 Both the counter and the gauge are pinned by `tests/unit/test_push_tick.py`
 (27/27) and the rule is promtool-tested both ways.
 
-Not yet deployed on the lab: it needs the optional observability stack
-brought up (see [Observability stack](#observability-stack-optional)) —
-the metrics are in the app image, but until `METRICS_SECRET` + the stack
-go live, the dead-man watches nothing. The earlier proposal — a Uptime Kuma
-push monitor fed by `push-tick.sh` — stays a valid stack-free alternative
-(needs the Hermes-side script edit, outside this repo); the Prometheus
-route shipped instead because the rules are in git, promtool-tested, and
-the delivery path was verified end-to-end.
+Live on oclab since 2026-11-27. The observability stack runs there, and a
+direct query of `opensrm_push_tick_last_success_timestamp_seconds` through
+the Prometheus container returned a fresh series, so the dead-man watches a
+real value rather than nothing. A stack-free alternative — an Uptime Kuma
+push monitor fed by the tick script — stays valid but is not needed.
 
 ## Upgrade notes (accumulated)
 
