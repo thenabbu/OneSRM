@@ -519,7 +519,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default="docs/perf/baseline.md",
                     help="markdown report path (default docs/perf/baseline.md)")
-    ap.add_argument("--shots-dir", default="docs/screenshots/perf-baseline")
+    ap.add_argument("--shots-dir", default="/tmp/osrm-perf-shots")
     ap.add_argument("--skip-shots", action="store_true")
     args = ap.parse_args()
 
