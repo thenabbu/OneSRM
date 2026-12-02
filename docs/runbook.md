@@ -41,6 +41,45 @@ that exists only there arrives empty. Every knob below goes into
 staging path. A staging deploy names `opensrm-dev` and passes `--no-deps`, or
 compose reconciles the whole project and recreates prod from `OPENSRM_TAG`.
 
+## Configuration reference
+
+Defaults are chosen for the live instance; every one is overridable.
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| Port | 8083 | Web interface (compose maps loopback + cloudflared gateway → container 8080) |
+| Rate limit (netid) | 3 per 10 min | Scrapes per account — only counted when a sync actually runs; a queued/busy/cooldown rejection is free |
+| Rate limit (IP) | 10 per hour | Login attempts per IP |
+| Portal budget | 30 per 10 min | Aggregate server→portal requests: full logins + preflights share 20 (preflight capped at 10), refreshes hold a reserved floor of 10, one IP holds at most 6 unauthenticated tokens |
+| Sync queue wait | 45 s | How long a sync waits for a running one before returning "Sync in progress" (`SYNC_QUEUE_WAIT_S`; `0` = refuse immediately). Logins queue ahead of refreshes |
+| Sync concurrency | 1 | Portal pipelines at once (`SYNC_MAX_CONCURRENCY`) |
+| Portal cooldown | 5 → 30 min | After 3 consecutive portal failures: 5 min, doubling, capped at 30 |
+| Session | 30 days | Cookie lifetime |
+| DB lock wait | 10 s | How long a SQLite statement waits for a lock before failing |
+
+**Environment variables:**
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DATA_DIR` | `/app/data` | SQLite data directory (`srm.db`, `fernet.key`, `secret`) |
+| `SCOPE_FEATURES` | `hourwise,academics,fees,profile,attendance,marks` | Which SCOPE feature slugs are on; each slug maps to the operations it enables (`FEATURES` in `app/scope/ops.py`). `all` turns on everything, `off`/empty disables SCOPE entirely, an unknown slug logs a warning and is ignored |
+| `FERNET_KEYS` | unset | Comma-separated encryption keys at rest — **first key encrypts, every key decrypts** (rotation without data loss). Unset → `DATA_DIR/fernet.key`. Runbook: [SECURITY.md](../SECURITY.md#key-rotation) |
+| `SQLITE_JOURNAL_MODE` | `delete` | `delete` or `wal`. With `wal` a raw file copy is not a safe backup — copy the `-wal`/`-shm` sidecars too or use `sqlite3 ".backup"` |
+| `LOG_LEVEL` | `INFO` | DEBUG / INFO / WARNING / ERROR |
+| `SYNC_MIN_INTERVAL_S` | `300` | Refresh cache window: a refresh inside it answers from stored data — no portal contact, no quota charge (`0` disables) |
+| `SYNC_QUEUE_WAIT_S` | `45` | Seconds a sync waits in queue before the busy error (`0` = refuse immediately) |
+| `SYNC_MAX_CONCURRENCY` | `1` | Portal pipelines at once (read at startup) |
+| `PLAYWRIGHT_FALLBACK` | unset | Unset = archived: failures return a typed portal-down error, no browser in the image. `enabled` = fall back to Playwright (needs an image built `--build-arg WITH_PLAYWRIGHT=1`) |
+| `SRM_EGRESS_URL` + `SRM_PROXY_TOKEN` | unset | Route **portal** traffic through the optional Cloudflare egress worker instead of direct. SCOPE traffic is always direct |
+| `TIMETABLE_EDITOR` | unset | Unset = the manual timetable editor and its save API are archived (403). `enabled` = ops fallback if the portal's published grid ever breaks |
+| `PUSH_ENABLED` / `PUSH_DRY_RUN` / `PUSH_ALLOW_NETIDS` | off | Class-reminder rollout controls — [docs/push.md](push.md) |
+| `PUSH_TICK_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset | Web Push: tick-scheduler auth + VAPID keys (generated once by `scripts/generate_push_keys.py`) |
+| `METRICS_SECRET` | unset | Enables `GET /internal/metrics` behind `X-Metrics-Token` for the optional observability stack ([observability stack](#observability-stack-optional)) |
+| `USAGE_EVENTS_RETENTION_DAYS` | `365` | Usage-event retention, pruned automatically |
+| `NTFY_ALERT_URL` | unset | ntfy topic for ERROR-level faults (5xx/unhandled), rate-limited to 1/min |
+| `CHROMIUM_PATH` | auto | Chromium path for the archived Playwright fallback only |
+| `TZ` | `Asia/Kolkata` | Timezone |
+
 ## Build
 
 CI builds every green `main` push: the `tests` job (unit/docker/e2e) gates the
