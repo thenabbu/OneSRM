@@ -57,8 +57,8 @@ IN_F,  IN_S  = 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.50)'
 F_SANS  = "'Geist', system-ui, sans-serif"
 F_MONO  = "'Geist Mono', ui-monospace, monospace"
 F_SERIF = "'Instrument Serif', serif"
-W, H = 1024, 640
-LEGEND_Y = 566
+W, H = 1024, 680
+LEGEND_Y = 606
 R = 8          # elbow radius
 GAP = 6        # label mask → stroke gap (rule 2: 6–10px)
 PORT_MIN = 12  # two ports on one edge (rule 4)
@@ -420,6 +420,9 @@ def render(pending):
             add(f'<text x="{x+w//2}" y="{ty}" fill="{MUTED}" font-size="9" font-family="{F_MONO}" text-anchor="middle">{s}</text>')
             ty += 13
 
+    lowest = max((n["box"][1] + n["box"][3]) for n in NODES.values())
+    if lowest > LEGEND_Y - 26:
+        errors.append(f"legend overlaps content: lowest node bottom {lowest}, legend rule at {LEGEND_Y-14}")
     add(f'<line x1="32" y1="{LEGEND_Y-14}" x2="{W-32}" y2="{LEGEND_Y-14}" stroke="{RULE_A}" stroke-width="0.8"/>')
     add(f'<text x="32" y="{LEGEND_Y+2}" fill="{SOFT}" font-size="8" font-family="{F_MONO}" letter-spacing="0.14em">BOXES</text>')
     lx = 96

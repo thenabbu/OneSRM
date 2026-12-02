@@ -109,5 +109,5 @@ floats inside the diagram area.
 4. `test_audit_findings.py` still 75/75 (it pins README doc claims —
    e.g. the README must name no service-worker cache generation).
 5. Commit `architecture.html` + `architecture.png` + generator changes
-   together; if README copy changed, refresh
-   `docs/screenshots/readme/after-branch-readme-render.png` evidence.
+   together, and re-run `scripts/capture_golden.sh` if the README images
+   changed.
