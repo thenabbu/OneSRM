@@ -55,6 +55,9 @@ with no UI meaning):
      rule 2, so the sort key is the masked `-HASH` name and not the build hash
      (sorting on the real hash would put the order back at the mercy of every
      rebuild).
+ 10. The VERSION badge (`OpenSRM v3.0.0` in the footer and on the login card)
+     -> `OpenSRM vX.Y.Z`. A release bump changes no behaviour, but it drifted
+     three goldens on every release until it was masked.
 Session tokens, random netids and CSRF-ish values do not appear in the
 captured surface (verified: logout's Set-Cookie is the fixed epoch deletion
 cookie; /api/push/status carries no secret). If one ever does, mask it here and
@@ -228,6 +231,12 @@ def _sort_precache(m) -> str:
 RE_EPOCH_KEY = re.compile(r'("(?:ts|fetched_at|last_fetch|updated_at|last_sync|last_ok|fetched)"\s*:\s*)(\d{9,13})')
 
 
+# The footer badge and the login card print VERSION. A release bump is not a UI
+# change, but unmasked it drifts three goldens (settings DOM, routes.json,
+# api/login.json) on every single release.
+RE_VERSION = re.compile(r"OpenSRM v\d+\.\d+\.\d+")
+
+
 def normalize(s: str) -> str:
     """Mask the bits that move between runs/builds but mean nothing to a UI diff.
 
@@ -235,6 +244,7 @@ def normalize(s: str) -> str:
     """
     s = RE_VQ.sub("", s)                      # ?v=<hash> asset version queries
     s = RE_ASSET_HASH.sub(r"-HASH\2", s)      # dist build hashes in filenames
+    s = RE_VERSION.sub("OpenSRM vX.Y.Z", s)   # the VERSION badge on any page
     s = RE_PRECACHE.sub(_sort_precache, s)    # sw.js precache ORDER (after masking)
     s = RE_DT_ATTR.sub("", s)                 # sync-line data-ts/data-full epochs
     s = RE_AGOP.sub("()", s)                  # "(5m ago)" sync captions
@@ -266,6 +276,7 @@ def selftest() -> int:
         ('--mo-look-x:-1.64;', '--mo-look-x:0;'),
         ('{"ts": 1794600000, "name": "x"}', '{"ts": 0, "name": "x"}'),
         ('at 2026-11-13T21:00:00', 'at 1970-01-01T00:00:00'),
+        ('<span>OpenSRM v3.0.0</span>', '<span>OpenSRM vX.Y.Z</span>'),
         # sw.js precache ORDER: two builds of identical source, two orders, one body
         ('L().precache(e)})([{"revision":null,"url":"/a-AAAAAAAA.js"},'
          '{"revision":null,"url":"/b-BBBBBBBB.css"}])',
