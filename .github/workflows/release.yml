@@ -203,20 +203,31 @@ jobs:
           # GH_TOKEN is REQUIRED on this step: without it `gh` refuses to run
           # ("set the GH_TOKEN environment variable"), the tag list comes back
           # empty, and the rebuild writes a 2-line CHANGELOG over the real one.
-          # ponytail: one page of 500 releases; page if the repo ever passes it.
-          gh release list --repo "$GITHUB_REPOSITORY" --limit 500 \
-            --json tagName,publishedAt --jq '.[] | .tagName' \
-            | sort -V -r > /tmp/tags.txt
-          test -s /tmp/tags.txt
-          {
-            printf '# Changelog\n\n'
-            printf 'Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.\n'
-            while read -r tag; do
-              [ -n "$tag" ] || continue
-              printf '\n'
-              gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body
-            done < /tmp/tags.txt
-          } > CHANGELOG.md
+          # One paginated call carries every body. The old shape listed the
+          # tags, then called `gh release view` once per tag - 82 sequential
+          # API round trips on 2026-12-01, inside a 10-minute job.
+          # Base64 keeps one release per line: a body is multi-line and would
+          # break any line-oriented format. `\u0001` is the field separator.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | ((.tag_name + "\u0001" + (.body // "")) | @base64)' \
+            > /tmp/releases.b64
+          test -s /tmp/releases.b64
+          python3 -c '
+          import base64, re, sys
+          rows = []
+          for line in open("/tmp/releases.b64"):
+              line = line.strip()
+              if not line:
+                  continue
+              tag, _, body = base64.b64decode(line).decode().partition("\u0001")
+              rows.append((tag, body))
+          assert rows, "no releases"
+          rows.sort(key=lambda r: [int(n) for n in re.findall(r"\d+", r[0])], reverse=True)
+          sys.stdout.write("# Changelog\n\n")
+          sys.stdout.write("Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.\n")
+          for tag, body in rows:
+              sys.stdout.write("\n" + body.rstrip("\n") + "\n")
+          ' > CHANGELOG.md
           if git diff --quiet CHANGELOG.md; then echo "CHANGELOG already current"; exit 0; fi
           BR="docs/changelog-v${{ steps.v.outputs.version }}"
           git config user.name  "github-actions[bot]"
