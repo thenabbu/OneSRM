@@ -15,6 +15,7 @@ and the parsers. Re-exported from app.app, so the blueprints and tests that
 import these view functions by name are unchanged.
 """
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -32,6 +33,7 @@ from .db import (
     append_edit_log,
     clear_official_stamp,
     edit_log_entries,
+    ensure_user_row,
     group_id,
     group_slots,
     group_subjects,
@@ -405,6 +407,33 @@ def _ip_attempt_counts(res):
     return bool(res.get("ok")) or res.get("kind") not in _IP_FREE_KINDS
 
 
+def _scope_only_credential_check(netid, password):
+    """Verify the password in SCOPE-only mode, where nothing upstream does.
+
+    `app/scope/client.py:login()` authenticates on NetID ALONE — it
+    deliberately sends an empty password because the SCOPE backend rejects
+    any non-empty one. The portal was therefore the ONLY credential check,
+    so with PORTAL_LOGIN=off every password would be accepted and a session
+    handed out for any NetID: typing a classmate's NetID would open their
+    stored attendance, marks and personal details.
+
+    Verify against the credential already stored for the account instead.
+    An account with no stored row cannot be verified without the portal, so
+    it is refused until portal auth returns.
+    Returns None when the password is good, else a (payload, status) tuple.
+    """
+    row = user_password(netid)
+    stored = decrypt_pw(row["password"]) if row and row["password"] else None
+    if not stored:
+        return ({"ok": False,
+                 "error": "Portal login is paused — only accounts that have "
+                          "signed in before can use the app right now."}, 401)
+    # constant-time: this is the only password check left standing
+    if not hmac.compare_digest(stored, password):
+        return {"ok": False, "error": "invalid credentials — check your NetID/password"}, 401
+    return None
+
+
 def api_login():
     # audit: no force=True — require real application/json content-type
     d = request.get_json(silent=True)
@@ -447,6 +476,17 @@ def api_login():
         return {"ok": False, "error": f"Too many login attempts from this device (10/hour). Try again in {_ip_retry_text(ip)}."}, 429
 
     login_t0 = time.monotonic()
+    # SCOPE-only mode: nothing upstream verifies a password, so do it here
+    # BEFORE any work or session. Without this, PORTAL_LOGIN=off accepts any
+    # password for any NetID and hands out their stored data.
+    from .scraper import portal_login_enabled
+    if not portal_login_enabled():
+        bad = _scope_only_credential_check(netid, password)
+        if bad:
+            log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid,
+                        ip=ip, error="portal_off bad credential")
+            _track("login_fail", detail="portal_off_bad_cred", user=netid)
+            return bad
     try:
         res = fetch_attendance(netid, password, attempt=attempt)
     except Exception:
@@ -478,7 +518,17 @@ def api_login():
     # (single shared contract — see _merge_fetch_result); the one copy of
     # the upsert now lives in persist_sync, password passed so the row is
     # created/rotated exactly as before
-    persist_sync(netid, res, password=password)
+    if res.get("portal_disabled"):
+        # SCOPE-only mode: fetch_attendance skipped the portal, so
+        # write_user_sync never ran and this account may have no row at all
+        # (every SCOPE writer is UPDATE-only). Create/rotate it here first,
+        # or the whole SCOPE payload below lands on zero rows.
+        ensure_user_row(netid, encrypt_pw(password))
+        log_with_kv(log_auth, logging.INFO, "login ok (portal disabled)", netid=netid,
+                    ip=_client_ip(), duration_ms=login_ms)
+        _track("login_ok", detail="portal_off", user=netid)
+    else:
+        persist_sync(netid, res, password=password)
     # SCOPE is BACKGROUND work (each SOAP op is 4-8s upstream) — it must never
     # sit in the login response. The dashboard reloads once when it lands.
     _scope_sync_trigger(netid, password)
@@ -667,7 +717,13 @@ def _refresh_core(netid, password, source="request"):
             return {"ok": False, "error": res["error"]}, sync_status(res)
         # same single persistence path as login — no password arg: refresh
         # never rotates the stored credential
-        persist_sync(netid, res)
+        if res.get("portal_disabled"):
+            # SCOPE-only: nothing to persist from the portal, and this is an
+            # UPDATE-only path on a row that login already created. Skip it
+            # and let the SCOPE trigger below do the real work.
+            _track("sync_ok", user=netid)
+        else:
+            persist_sync(netid, res)
         # same rule as login: the SCOPE fetch runs in the background, never
         # inside the refresh response
         _scope_sync_trigger(netid, password)
@@ -750,6 +806,14 @@ def _run_preflight(netid):
 
 def api_login_preflight():
     d = request.get_json(silent=True)
+    # PORTAL_LOGIN=off: the warm login exists only to pre-solve the portal
+    # captcha and session, which this mode never uses. It reaches the portal
+    # through http_scraper.preflight() — a path that does NOT pass through
+    # fetch_attendance — so it needs its own guard, or the browser would keep
+    # hitting the portal on every password-field focus.
+    from .scraper import portal_login_enabled
+    if not portal_login_enabled():
+        return {"ok": True}, 204
     netid = ((d.get("netid") or "").strip().lower().split("@")[0]
              if isinstance(d, dict) and isinstance(d.get("netid"), str) else "")
     if not netid or not NETID_RE.match(netid):
