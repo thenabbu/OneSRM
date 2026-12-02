@@ -71,6 +71,11 @@ COLD_OPS = frozenset({
     "getStudentExamProvisionalResult",         # season payload, settles at the end
     "getStudentExamRevaluationResult",
     "getSubjects",                             # course registration, settles early
+    # Unpublished by the service on 2026-11-30 (live WSDL has 45 ops and
+    # getFeeDetails is the only fee call left). Cold so a resurrection or a
+    # removal costs one probe a day, not one per page visit.
+    "getStudentExamFeesDetails",
+    "getStudentTuitionFeesDetails",
 })
 
 SCOPE_TTL_S = 1800          # hot: 30 min, matches the app's sync cadence
@@ -148,6 +153,12 @@ def _pending_ops(stored, ops, now, force=False):
         e = stored.get(op) if isinstance(stored, dict) else None
         ts = e.get("ts") if isinstance(e, dict) else None
         if isinstance(ts, (int, float)) and ts and (now - int(ts)) < ttl_for(op):
+            continue
+        # A permanent op failure is stamped so a method the service no longer
+        # publishes backs off on its TTL instead of being retried on every
+        # page visit (that retry loop was the 2026-11-30 staging incident).
+        err_ts = e.get("err_ts") if isinstance(e, dict) else None
+        if isinstance(err_ts, (int, float)) and err_ts and (now - int(err_ts)) < ttl_for(op):
             continue
         out.append(op)
     return out
@@ -262,12 +273,19 @@ def scope_cold_sync(netid, password, force=False):
         pending_ordered = sorted(pending,
                                  key=lambda o: (o not in FIRST_PAINT_OPS, pending.index(o)))
         results = _fetch_pending(pending_ordered, session["sid"])
+        # Store every payload that landed BEFORE the abort policy runs. The
+        # pool has already finished, so an abort decision must never discard a
+        # good answer: one transport fault used to throw away 16 fetched ops
+        # (logs said ok=0 while 17 were dispatched).
+        for op in pending:
+            if results.get(op, (None,))[0] == "ok":
+                stored[op] = {"data": results[op][1], "ts": int(time.time())}
+                ok += 1
         # Deterministic order so logs and tests don't depend on thread scheduling.
         for op in pending:
             kind, val = results.get(op, ("err", ScopeError("op never fetched")))
             if kind == "ok":
-                stored[op] = {"data": val, "ts": int(time.time())}
-                ok += 1
+                continue
             elif kind == "auth":
                 # credential fault: ONE relogin + retry of THIS op, never a loop
                 try:
@@ -287,7 +305,14 @@ def scope_cold_sync(netid, password, force=False):
                 aborted = True
                 break
             else:
-                log.warning("scope.sync op=%s failed, skipped (stored key preserved): %s", op, val)
+                # Permanent op fault (e.g. a method the service stopped
+                # publishing): stamp err_ts so the op backs off on its TTL
+                # instead of being retried on every page visit, and keep any
+                # payload already stored (preserve-if-empty).
+                prev_e = stored.get(op) if isinstance(stored.get(op), dict) else {}
+                stored[op] = {**prev_e, "err": str(val)[:200], "err_ts": int(time.time())}
+                log.warning("scope.sync op=%s failed, backing off %ds (stored key preserved): %s",
+                            op, ttl_for(op), val)
                 skipped += 1
                 continue
         # an aborted run must NOT claim freshness — keep whatever stamp the row

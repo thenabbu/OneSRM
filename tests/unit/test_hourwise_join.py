@@ -1,6 +1,6 @@
 """Hourwise join — self-contained suite (temp DATA_DIR, seeded in-test).
 
-Covers the join contract (DESIGN-followed grid, "Detailed attendance"):
+Covers the join contract (DESIGN-followed grid, "Hourly Attendance"):
 weekday match against the user's group slots, missing hour key = no class
 (never an absence), OD never counted as absent, slot-miss fallback (NULL code
 / CL / custom / no row) = state kept but no subject name, period 7 unknown
@@ -77,7 +77,7 @@ def _get(env=None):
     else:
         os.environ["SCOPE_FEATURES"] = env
     try:
-        return CLIENT.get("/").get_data(as_text=True)
+        return CLIENT.get("/attendance").get_data(as_text=True)
     finally:
         if prev is None:
             os.environ.pop("SCOPE_FEATURES", None)
@@ -213,21 +213,25 @@ def t_grid_shape():
 
 
 def t_month_labels_follow_portal():
-    """Grid months align to the portal's `MMM / YYYY` labels; strays go last."""
+    """Grid months run NEWEST-first; portal rows still supply wording + pct.
+
+    The order used to be the portal's own list with strays appended, which put
+    Aug between Jul and Sep — string order, not date order. The page opens the
+    first month, so that order decided which month a reader saw.
+    """
     out = hourwise_view(FIX_ROWS, SLOTS, CUSTOM, portal_months={
                         "Oct / 2026": {"label": "Oct / 2026", "pct": 78},
                          "Sep / 2026": {"label": "Sep / 2026", "pct": 71}})
     got = [m["label"] for m in out["months"]]
-    assert got.index("Oct 2026") == 0 and got.index("Sep 2026") == 1, got
+    assert got == ["Nov 2026", "Oct 2026", "Sep 2026", "Aug 2026", "Jul 2026"], got
+    by = {m["label"]: m for m in out["months"]}
     # every month SCOPE reported still renders, nothing dropped for being early
     assert len(out["months"]) == len({d["full"][3:] for d in _all_days()}), out["months"]
-    # a month the portal never reported still renders, after the known ones
-    assert out["months"][0]["side"] == "Oct / 2026" and out["months"][0]["pct"] == 78
-    row = FIX_ROWS + [{"attendancedate": "20-Jul-2026", "h1": "P"}]
-    out = hourwise_view(row, SLOTS, CUSTOM,
-                        portal_months={"Oct / 2026": {"label": "Oct / 2026"}})
-    got = [m["label"] for m in out["months"]]
-    assert got.index("Oct 2026") == 0 and got[-1] == "Sep 2026" and "Jul 2026" in got, got
+    # the portal's own wording and percentage ride on the matching month
+    assert by["Oct 2026"]["side"] == "Oct / 2026" and by["Oct 2026"]["pct"] == 78
+    assert by["Sep 2026"]["side"] == "Sep / 2026" and by["Sep 2026"]["pct"] == 71
+    # a month the portal never reported renders under its own label, no pct
+    assert by["Nov 2026"]["side"] == "Nov 2026" and by["Nov 2026"]["pct"] is None
 
 
 # ── feature gate + render ───────────────────────────────────────────────────
@@ -236,13 +240,13 @@ def t_feature_off_no_join():
     os.environ["SCOPE_FEATURES"] = "off"
     try:
         assert _hourwise_data(NETID, GK) is None, "feature off -> no join data"
-        html = CLIENT.get("/").get_data(as_text=True)
+        html = CLIENT.get("/attendance").get_data(as_text=True)
     finally:
         if prev is None:
             os.environ.pop("SCOPE_FEATURES", None)
         else:
             os.environ["SCOPE_FEATURES"] = prev
-    assert "Detailed attendance" not in html, "section must be hidden"
+    assert "Hourly Attendance" not in html, "section must be hidden"
     assert "15 Oct · 1h" in html, "old count chip must render verbatim"
 
 
@@ -251,16 +255,20 @@ def t_feature_on_grid_render():
     data = _hourwise_data(NETID, GK)
     assert data and data[3] > 0, data
     for want in (
-        "Detailed attendance",                       # section title
+        "Hourly Attendance",                       # section title
         'id="hourwise-months"',
         'data-month="Oct 2026"',                     # month dropdown row
         # the section's month rows come from SCOPE months, never the portal guard
         '<span class="hk-label">Oct 2026</span>',
         "hw-c hw-c-a",                              # absent cell (letter + tint)
         "hw-c hw-c-od",                             # on-duty cell
+        'data-subject="DATA STRUCTURES AND ALGORITHMS (21CSC201J)"',  # the tap bubble's text
         "Thursday · 15 Oct 2026 · h1 · absent · DATA STRUCTURES AND ALGORITHMS (21CSC201J)",
     ):
         assert want in html, f"missing from render: {want}"
+    assert re.search(r'<details class="hw-month" data-month="[^"]+" open>', html), \
+        "the newest month must render open — a closed pane reads like a load failure"
+    assert "Estimates" not in html, "the Estimates card is gone from the page"
     assert "Last 14 school days" not in html, "rejected strip must be gone"
 
 
@@ -273,7 +281,7 @@ def t_scope_empty_renders_as_today():
     try:
         assert _hourwise_data(NETID, GK) is None, "empty scope -> no join"
         html = _get(env="hourwise")
-        assert "Detailed attendance" not in html and "15 Oct · 1h" in html, \
+        assert "Hourly Attendance" not in html and "15 Oct · 1h" in html, \
             "empty scope must render today's Absences card unchanged"
     finally:
         row = A.db()
@@ -293,7 +301,7 @@ def t_no_group_renders_as_today():
     try:
         assert _hourwise_data(NETID, GK) is None, "no slots -> no join"
         html = _get(env="hourwise")
-        assert "Detailed attendance" not in html and "15 Oct · 1h" in html, \
+        assert "Hourly Attendance" not in html and "15 Oct · 1h" in html, \
             "no timetable group must render today's Absences card unchanged"
     finally:
         row = A.db()
@@ -313,7 +321,7 @@ TESTS = [
     ("weekend row never gets a subject name", t_weekend_row_unnamed),
     ("cross-check vs attendance-subject within ±1", t_cross_check_subject_totals),
     ("month grid: newest-first days x 6 hours, counted from cells", t_grid_shape),
-    ("grid months align to the portal's month labels", t_month_labels_follow_portal),
+    ("grid months run newest-first, portal wording by label", t_month_labels_follow_portal),
     ("feature off -> no section, Absences card verbatim", t_feature_off_no_join),
     ("feature on -> detailed grid renders with titles", t_feature_on_grid_render),
     ("empty scope_json -> renders exactly as today", t_scope_empty_renders_as_today),

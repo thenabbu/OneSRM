@@ -21,6 +21,7 @@ grid, font and arrow control and render identically everywhere.
 | `docs/architecture.html` | Generated source of truth — self-contained, viewable in any browser, header comment carries the regen commands. |
 | `docs/architecture.png` | The asset README embeds (`@2`, 1920×1200 for the 960×600 canvas). |
 | `README.md` → Architecture | Embeds the PNG (`width="100%"`). |
+| `docs/ARCHITECTURE.md` | The prose companion: server, Preact islands, offline shell, privacy rules. |
 
 ## Workflow
 
@@ -28,7 +29,7 @@ grid, font and arrow control and render identically everywhere.
 python3 scripts/build_arch_diagram.py            # regenerates docs/architecture.html (fails on grid/text/label violations)
 python3 <diagram-design-skill>/scripts/export_png.py docs/architecture.html docs/architecture.png 2
 python3 <diagram-design-skill>/scripts/self_check.py docs/architecture.html
-DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_audit_findings.py   # 73/73 — pins README doc claims
+DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_audit_findings.py   # 75/75 — pins README doc claims
 ```
 
 Hermes agents: load the `diagram-design` skill and follow its
@@ -65,7 +66,7 @@ row:
 
 - Component names describe *responsibility*, not files: no `app/...` paths,
   no formIds, no percentages, no schema versions, no TTLs in boxes. Those are
-  facts for README prose and the Configuration tables (operational detail is
+  facts for README prose and the runbook's configuration tables (operational detail is
   a separate view from system architecture).
 - Split a combined box only where the code genuinely splits it (e.g. rate
   limits + portal budget live in `app/state.py` and are their own node;
@@ -105,8 +106,8 @@ floats inside the diagram area.
 2. `self_check.py` passes (accessible-SVG contract, single-file safety).
 3. Vision review at **1920 and 890px** — SHIP verdict, no label/arrow
    complaints; 890 is the README display width, check it explicitly.
-4. `test_audit_findings.py` still 73/73 (it pins README doc claims —
-   e.g. `opensrm-v40` must stay exactly once, in the PWA bullet).
+4. `test_audit_findings.py` still 75/75 (it pins README doc claims —
+   e.g. the README must name no service-worker cache generation).
 5. Commit `architecture.html` + `architecture.png` + generator changes
-   together; if README copy changed, refresh
-   `docs/screenshots/readme/after-branch-readme-render.png` evidence.
+   together, and re-run `scripts/capture_golden.sh` if the README images
+   changed.

@@ -59,9 +59,9 @@ from .portal_control import (
     _sync_queue_depth,
 )
 from .reqctx import _client_ip
-from .scope_sync import _scope_sync_state, _scope_sync_trigger
+from .scope_sync import _scope_sync_state, _scope_sync_trigger, scope_sync_due
 from .security import require_login
-from .state import _check_ip_rate, _ip_retry_text, _portal_cooldown_remaining, progress, rate_limiter
+from .state import _admit_ip, _charge_ip, _ip_retry_text, _portal_cooldown_remaining, progress, rate_limiter
 
 
 def _push_conf():
@@ -232,7 +232,7 @@ def _merge_fetch_result(existing, res, netid=None):
     marks-page failure that preserved marks_json (R1). One copy now.
     `existing` = current users row (dict row, or None on first fetch).
     Returns (personal_json, marks_json, subjects_json, exams_json,
-    faculty_json, fb_open, exam_events, attendance_json). attendance_json follows
+    faculty_json, fb_open, exam_events, attendance_json, portal_fees_json). attendance_json follows
     the same absent/empty-equals-preserve contract (audit run-1), with daily_absent
     merged per month. Any column kept because the fresh payload was empty/absent
     is logged once as `preserve kept stored data netid=… columns=…` (INFO) so
@@ -336,12 +336,32 @@ def _merge_fetch_result(existing, res, netid=None):
             except (IndexError, KeyError):
                 v = None
             fb_open = v if v is not None else 1
+    # Portal fee page (formId 72, StudentFeePayment.jsp): the dues authority
+    # now that the SCOPE backend stopped publishing getStudentExamFeesDetails
+    # (2026-11-30). Absent key = page not fetched (hot sync / cold off) or a
+    # dead session -> caller preserves the stored rows. A present but empty
+    # list is a REAL answer ("No fee Due Raised"), so it overwrites.
+    if "portal_fees" in res:
+        portal_fees_json = json.dumps(res["portal_fees"])
+    else:
+        # A pre-v20 restore or a hand-made test row lacks that column: read
+        # defensively, exactly like fb_open above, so a missing key can never
+        # 500 the login path.
+        try:
+            stored_fees = existing["portal_fees_json"] if existing else None
+        except (IndexError, KeyError):
+            stored_fees = None
+        if stored_fees:
+            _pres("portal_fees_json")
+            portal_fees_json = stored_fees
+        else:
+            portal_fees_json = "[]"
     if preserved and netid:
         # visibility: a keep because the fresh payload was empty is otherwise
         # silent — the subjects wipe (R1) shipped with no trace in the logs
         log_with_kv(log_auth, logging.INFO, "preserve kept stored data",
                     netid=netid, columns=",".join(preserved))
-    return personal_json, marks_json, subjects_json, exams_json, faculty_json, fb_open, exam_events, attendance_json
+    return personal_json, marks_json, subjects_json, exams_json, faculty_json, fb_open, exam_events, attendance_json, portal_fees_json
 
 
 def persist_sync(netid, res, password=None):
@@ -356,10 +376,10 @@ def persist_sync(netid, res, password=None):
     t_persist = time.monotonic()
     existing = user_sync_state(netid)
     (personal_json, marks_json, subjects_json, exams_json, faculty_json,
-     fb_open, exam_events, attendance_json) = _merge_fetch_result(existing, res, netid=netid)
+     fb_open, exam_events, attendance_json, portal_fees_json) = _merge_fetch_result(existing, res, netid=netid)
     write_user_sync(netid, encrypt_pw(password) if password is not None else None,
                     attendance_json, res["fetched"], personal_json, marks_json,
-                    subjects_json, exams_json, faculty_json, fb_open)
+                    subjects_json, exams_json, faculty_json, fb_open, portal_fees_json)
     # one-shot exam pushes (official release / room allotment): post-commit,
     # background thread — detection already read pre-write rows, and the
     # single gunicorn worker must not wait on a push round-trip
@@ -374,6 +394,17 @@ def persist_sync(netid, res, password=None):
     # this one is disk-bound, and mixing them hides which is actually slow.
     metrics.observe("opensrm_sync_phase_duration_seconds",
                     time.monotonic() - t_persist, phase="persist")
+
+
+# Kinds that mean the attempt never left our own code (sync busy, cooldown,
+# per-netid cap, portal disabled). No portal request happened, so none of them
+# may spend one of the 10-per-hour per-IP login tokens.
+_IP_FREE_KINDS = frozenset({"busy", "rate_limited", "portal_cooldown", "portal_off"})
+
+
+def _ip_attempt_counts(res):
+    """Did this attempt actually reach the portal (so it spends a token)?"""
+    return bool(res.get("ok")) or res.get("kind") not in _IP_FREE_KINDS
 
 
 def _scope_only_credential_check(netid, password):
@@ -436,9 +467,13 @@ def api_login():
     # Previously 11 trivial `{}` POSTs (valid JSON dict, no credentials) burned
     # the 10/hour budget and 429'd the rest of the hour — a cheap self-DoS on
     # shared campus NAT that never even reached the portal.
-    if not _check_ip_rate(_client_ip()):
-        log_with_kv(log_auth, logging.WARNING, "login ip limited", ip=_client_ip())
-        return {"ok": False, "error": f"Too many login attempts from this device (10/hour). Try again in {_ip_retry_text(_client_ip())}."}, 429
+    # 2026-11-25: check-only here; the token is spent below, and only when the
+    # attempt actually reached the portal. Ten failed logins used to lock a
+    # user out for an hour while the portal was healthy.
+    ip = _client_ip()
+    if not _admit_ip(ip):
+        log_with_kv(log_auth, logging.WARNING, "login ip limited", ip=ip)
+        return {"ok": False, "error": f"Too many login attempts from this device (10/hour). Try again in {_ip_retry_text(ip)}."}, 429
 
     login_t0 = time.monotonic()
     # SCOPE-only mode: nothing upstream verifies a password, so do it here
@@ -449,19 +484,27 @@ def api_login():
         bad = _scope_only_credential_check(netid, password)
         if bad:
             log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid,
-                        ip=_client_ip(), error="portal_off bad credential")
+                        ip=ip, error="portal_off bad credential")
             _track("login_fail", detail="portal_off_bad_cred", user=netid)
             return bad
-    res = fetch_attendance(netid, password, attempt=attempt)
+    try:
+        res = fetch_attendance(netid, password, attempt=attempt)
+    except Exception:
+        # The request got as far as the pipeline; charge conservatively so an
+        # internal crash cannot become a free brute-force channel.
+        _charge_ip(ip)
+        raise
+    if _ip_attempt_counts(res):
+        _charge_ip(ip)
     login_ms = int((time.monotonic() - login_t0) * 1000)
     if not res["ok"]:
-        log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid, ip=_client_ip(),
+        log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid, ip=ip,
                     error=res["error"][:80], duration_ms=login_ms)
         _track("login_fail", detail=res["error"][:60], user=netid)
         # audit F4: auth failures are 401; busy/rate are 429/503
         code = sync_status(res)
         return {"ok": False, "error": res["error"]}, code
-    log_with_kv(log_auth, logging.INFO, "login ok", netid=netid, ip=_client_ip(),
+    log_with_kv(log_auth, logging.INFO, "login ok", netid=netid, ip=ip,
                 duration_ms=login_ms, subjects=len(res.get("marks", [])))
     _track("login_ok", detail=f"{login_ms}ms", user=netid)
     # The wait a FIRST-TIME user actually feels. Kept out of the shared sync
@@ -550,6 +593,25 @@ def _last_sync_age(netid):
     if fetched <= 0:
         return None
     return max(0.0, time.time() - fetched)
+
+
+@require_login
+def api_data_state():
+    """Is this account's stored data old? Answer only — start nothing.
+
+    The dashboard used to answer this from its own markup (`data-ts`), so a tab
+    left open believed its own age for ever and every later visit said "8h ago"
+    until somebody pressed sync. The browser now asks, and the two paths that
+    refresh once it says yes are the ones that already existed: the scope poll
+    (`/api/scope/status`) and the data poll (this route again).
+    """
+    netid = get_current_user()
+    if not netid:
+        return {"ok": False, "error": "not logged in"}, 401
+    age = _last_sync_age(netid)
+    window = _sync_min_interval_s()
+    return {"ok": True, "age_s": None if age is None else int(age),
+            "window_s": window, "stale": age is None or age >= window}
 
 
 def _cached_sync_answer(netid, window):
@@ -708,7 +770,14 @@ def api_scope_status():
         ops = ops_for(enabled_features())
     except Exception:
         ops = []
-    return {"ok": True, "state": _scope_sync_state(netid), "ops": len(ops)}
+    return {"ok": True, "state": _scope_sync_state(netid), "ops": len(ops),
+            # OP NAMES, not a payload: the catalog is public app configuration
+            # (app/scope/ops.py), carries no user data, and lets a client or a
+            # test build a complete blob. A DUT that guesses the enabled set
+            # writes one missing op, which keeps the account 'stale' forever and
+            # makes a working fix look broken.
+            "op_names": list(ops),
+            "sync_due": scope_sync_due(netid)}
 
 # ── Login preflight: browser fires this when the user focuses the
 #    password field — warms the portal session + solves the captcha

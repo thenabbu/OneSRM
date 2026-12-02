@@ -9,6 +9,13 @@ So `secureToken` is load-bearing. The telemetry magnitudes are not: with
 `secureToken` present, the OLD fabricated counters (5 clicks / 32 moves /
 10 keys / 8500 ms) and a `cptoken` interaction total of 3 both logged in.
 
+Corrected 2026-11-26: that last clause was measured against an account with
+attempts to spend, and it conflated "the portal evaluated this" with "the
+portal accepted this". Re-measured on fabricated NetIDs, only served attempts
+exist, so the difference is visible: the cptoken interaction total and its
+elapsed part are load-bearing. See portal-p6/DISCARD.md. The blob's exact
+magnitudes below stay pinned because they are the same judged shape.
+
 That matters because "Invalid credentials" is the same string the portal returns
 for a wrong password, so a missing `secureToken` reads as bad credentials. This
 file pins the field that must keep being forwarded, and keeps the rest honestly
@@ -56,18 +63,33 @@ def test_post_login_forwards_secure_token():
     )
 
 
-def test_telemetry_stays_self_consistent():
-    # cosmetic, but free: a blob whose timing contradicts itself is the sort of
-    # detail a bot check may start using, so keep it honest
-    p = json.loads(base64.b64decode(H._telemetry_b64(time.time() - 3)))
-    assert p["currentDomain"] == H.PORTAL_HOST
-    assert p["timeOnPageMs"] == p["submitTime"] - p["startTime"]
-    assert 1200 <= p["timeOnPageMs"] <= 10000
-    assert H._telemetry_interactions() == H._TEL_CLICKS + H._TEL_KEYS
+def test_telemetry_payload_is_the_judged_blob():
+    # MEASURED 2026-11-25 (portal-p4/REGRESSION.md): an empty telemetryPayload
+    # is NOT ignored — the portal discards the submit and never checks the
+    # password (16,324 B, "Invalid credentials", no attempts-remaining counter;
+    # arms E1/E6). The blob below keeps the submit JUDGED (16,455 B, "You have
+    # 2 out of 3 login attempts remaining"; arms E3/E5 with bf1f147e's own
+    # cptoken). A different self-consistent blob is rejected (arm E4), so this
+    # pins the exact wire shape, not just "some JSON".
+    raw = H._telemetry_b64(time.time() - 30)
+    blob = json.loads(base64.b64decode(raw))
+    assert (blob["mouseClicks"], blob["mouseMovements"], blob["keystrokeCount"],
+            blob["typingSpeedMs"]) == (4, 7, 22, 6108), blob
+    assert blob["timeOnPageMs"] == 10000, blob   # clamped dwell, as sent by E3/E5
+    src = Path(__file__).resolve().parent.parent.parent / "app" / "http_scraper.py"
+    assert '"telemetryPayload": _telemetry_b64(ctx["t0"])' in src.read_text(), \
+        "the login POST must send the measured blob, never an empty value"
+    # MEASURED 2026-11-26 (portal-p6/DISCARD.md): the cptoken interaction total
+    # is CLICKS+KEYS=26, not mousemove+keydown. The mousemove total (29) is part
+    # of the wire shape the portal silently DISCARDS — same body, same blob,
+    # 15,597 B untouched login page.
+    assert H._telemetry_interactions() == H._TEL_CLICKS + H._TEL_KEYS == 26, (
+        f"cptoken interaction total must be CLICKS+KEYS=26 (judged), got "
+        f"{H._telemetry_interactions()}")
 
 
 if __name__ == "__main__":
     test_login_page_parses_secure_token()
     test_post_login_forwards_secure_token()
-    test_telemetry_stays_self_consistent()
+    test_telemetry_payload_is_the_judged_blob()
     print("login secureToken contract checks OK")
