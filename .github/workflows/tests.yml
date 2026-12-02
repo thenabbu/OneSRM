@@ -240,6 +240,14 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # `cache-to: type=gha` writes the Actions cache, and a contents:read token
+    # is refused with "cache write denied: token has no writable scopes". That
+    # failed this job on EVERY pull request -- so the `docker` required check on
+    # main could never pass, and every merge into main needed an admin bypass.
+    # Forks never receive a write token, so this widens nothing they can use.
+    permissions:
+      contents: read
+      actions: write
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
