@@ -8,6 +8,7 @@ Imports app.crypto + app.db only; re-exported from app.app.
 """
 import logging
 import threading
+import time
 
 from .crypto import decrypt_pw
 from .db import user_password
@@ -17,6 +18,16 @@ log = logging.getLogger("opensrm")
 
 _scope_sync_lock = threading.Lock()
 _scope_sync_running: set = set()
+# netid -> monotonic time of the last failed run. Without this a dead upstream
+# is re-kicked on EVERY dashboard visit: `scope_needs_sync` stays true (nothing
+# landed), so the next page load starts another batch. Measured on prod with
+# SCOPE answering 404 - 19 attempts in 3.5 minutes for two accounts.
+# In-process on purpose: the loop is per-worker and per-visit, and a restart
+# clearing it is harmless.
+# ponytail: fixed window, per process. Make it exponential and shared if a
+# multi-worker deploy ever needs one global cooldown.
+SCOPE_SYNC_FAIL_BACKOFF_S = 600
+_scope_sync_failed_at: dict = {}
 
 
 def _scope_sync_trigger(netid, password):
@@ -46,7 +57,9 @@ def _scope_sync_trigger(netid, password):
     def _run():
         try:
             scope_cold_sync(netid, password)
+            _scope_sync_failed_at.pop(netid, None)
         except Exception as e:  # a background job must never kill the worker
+            _scope_sync_failed_at[netid] = time.monotonic()
             log.warning("scope.sync background failed netid=%s error=%s", netid, str(e)[:120])
         finally:
             with _scope_sync_lock:
@@ -64,6 +77,12 @@ def _scope_sync_kick_if_stale(netid):
     try:
         from app.scope.sync import scope_needs_sync
         if not scope_needs_sync(netid):
+            return
+        # A dead upstream must not be retried once per page load. The previous
+        # attempt's failure buys this account a quiet window; the blob stays
+        # reported as stale, so the UI keeps saying the data is not fresh.
+        failed_at = _scope_sync_failed_at.get(netid)
+        if failed_at is not None and time.monotonic() - failed_at < SCOPE_SYNC_FAIL_BACKOFF_S:
             return
         row = user_password(netid)
         if not row:
