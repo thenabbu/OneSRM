@@ -11,8 +11,13 @@ on:
         default: false
 
 # audit: default token is read-only; build job opts into packages:write itself
+# `actions: write` is here for the CALLED workflow, not for these jobs: a
+# reusable workflow can never be granted more than its caller's top level, so
+# tests.yml's docker job (which needs actions:write for `cache-to: type=gha`)
+# made this whole workflow fail at startup_failure without it.
 permissions:
   contents: read
+  actions: write
 
 # A manual dispatch from a feature branch could otherwise publish :latest
 # from code that never passed the main-push gates.
