@@ -84,6 +84,8 @@ ci: add PR trigger to lint workflow
 A screenshot proves a UI change, so it belongs in the conversation — never in
 the clone. Deleting a committed image later does not shrink the repo, because
 the blob stays in history: 179 such files used to cost every clone 10.7 MB.
+The shots that predate this policy now sit on that same release, named
+`<dir>--<file>` (for example `perf-baseline--baseline-1024x768-login.png`).
 
 ```bash
 scripts/pr_image.sh login-shot.png
