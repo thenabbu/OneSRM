@@ -2,19 +2,421 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.0.0
+
+### What changed
+
+- **v3**: establish the v3 version line for the frontend rewrite
+- web: land Vite + TypeScript + Tailwind v4 toolchain (P2.1, zero behavior change)
+- **dash**: route-aware softRefresh + drop the tab machine (F1/F2/F3/F8)
+- **e2e**: point the XSS suite at /timetable, where the seeded payload now renders
+- **e2e,dash**: re-express four suites for routes; stop refresh from dropping focus
+- **web**: land the Preact island foundation (P4.1)
+- **web**: zod contracts for the four panel APIs
+- **web**: Dexie v1 persistence — netid-scoped panel stores, quota eviction, logout wipe
+- **web**: typed design-token bridge for daisyUI classes
+- **web**: cache-first panel read path with validated network fallback
+- **web**: wire logout to the netid-scoped wipe, capped and private-mode safe
+- wip(p6.1): attendance island from timed-out worker run
+- **web**: dashboard widgets as a Preact island (P6.2)
+- **web**: P6.1 attendance Preact island
+- wip(p6.3): marks island in progress, preserved mid-run
+- **web**: P6.3 marks island - drop the nested wrapper grid
+- wip(p6.4): timetable island, preserved after first timeout
+- **web**: hydrate the fees tab's rows as a Preact island (P6.5)
+- **web**: academics tab as a Preact island (P6.6)
+- **web**: P6.6 academics island - drop the nested wrapper (the P6.3 bug again)
+- **web**: campus island — cards in both shapes, server markup fallback
+- **web**: campus island narrows the union by value; marks hydration itself
+- **web**: clear the mount before render + P6.7 fragment (3rd nest)
+- **web**: clear the mount before rendering an island
+- **web**: settings island — personal details collapse repaints from props
+- wip(p6.9): tools island, preserved + nest fixed
+- **web**: P6.9 tools island - fragment + marker on the mount (4th nest)
+- **web**: wire islands to loadPanel — cache-first read path (P7.1)
+- **web**: P7.2 staleness caption for cache-served islands
+- **web**: P7.3 render typed load failures instead of blank panels
+- **api**: island read endpoints for marks, timetable, tools
+- **web**: make the P7.2 caption render, scope removeStale, unhook attendance wrapper
+- **web**: cache path for 6 of 9 panels, not 3
+- **views**: stop the timetable island block from HTML-escaping the grid
+- **offline**: real offline support - cached shell + Dexie rows + total logout wipe
+- **offline**: shell cache, island attendance feed, Vite base fix
+- wip(offline): precache the built bundle from the SW at activate
+- wip(offline): manifest at a servable path, sequential hydration, single-mount claim
+- **web**: mount each island once; server props win and stop
+- assets(icons): P8.1 output recovered from a timed-out card
+- **assets**: serve the dist entry at the URL its chunks import
+- wip(p8.2): add workbox-build devDep + workbox-config for the SW swap
+- wip(p8.2): sw-template + generated worker; cache name hashes bundle bytes
+- wip(p8.3): decision note for tools/settings Dexie stores
+- **pwa**: bundle the SW for a service-worker environment
+- **pwa**: point apple-touch-icon at the 180px asset in all 10 templates
+- **offline**: stop the SW activate step deleting the shell cache
+- **pwa**: skipWaiting so the worker actually activates
+- **pwa**: sync the rebuilt dist so every precached URL resolves
+- **offline**: a dead server makes preloadResponse reject, killing the navigation
+- **offline**: persist the server payload on the online-success path
+- **pwa**: complete the icon set, drop 6 orphaned iOS splash files
+- **pwa**: logout must clear EVERY cache, not just CACHE_NAME
+- **pwa**: update + install banner
+- **a11y**: axe-core audit of all 9 routes - 11 fatal violations -> 0
+- **p10.1**: PREACT_ISLANDS rollback flag + runbook
+- **9.6**: cross-browser proof works off-box - 9/9 in Firefox
+- **dashboard**: add Profile widget to the Preact dashboard island
+- **dashboard**: restore the card/card-body wrapper in the island (W2.6)
+- **web**: warmShells bails when signed out — 8 /shell/* on /login kept networkidle from settling
+- **dash**: skip the auto-sync when stored creds cannot decrypt
+- **nav**: the sync caption clears the server's hidden attribute too
+- **web**: the sync-age island writes `hidden` as an attribute too
+- **settings**: the accordion defaults and the copy a11y stamps survive the island
+- **web**: the settings island survives a host with no matchMedia
+- **golden**: the ready signal also waits for the gaze driver's first write
+- canary: pipeline health check t_a01482ef
+- **templates**: one space before each attribute on the settings gear
+- **offline**: write queue for deferred tags (P7.4)
+- **sync**: a sync carries DATA, not markup (W5.1b)
+- **push**: fill the lead options before render() picks the saved value
+- Revert "feat(sync): a sync carries DATA, not markup (W5.1b)"
+- **log**: one console adapter, silent in prod (W4.2)
+- **a11y**: pick an interpreter that actually has playwright, or the step lies
+- **refresh**: one refresh primitive in web/src, not three files reaching into dash.js (W5.2a)
+- **copy**: one copy implementation in web/src, not a dash.js cluster the islands can't see (W5.2b)
+- **attendance**: own the graph/table view state in web/src, not dash.js (W5.2c)
+- **timetable**: own the editor in web/src, not timetable.js (W5.4a)
+- **page-chrome**: own 5 dash.js page-chrome rows in web/src (W5.4b)
+- **user-actions**: own 4 dash.js user-action rows in web/src (W5.4c)
+- **background**: own the 3 dash.js background rows in web/src (W5.4d)
+- **pull**: port the four pull.js rows into the bundle (W5.4e)
+- **w5.4**: delete dash.js, timetable.js, pull.js and drag-drop-touch.js
+- **sw**: commit the rebuilt service worker
+- **pwa**: skipWaiting only on first install; an update waits for the user (W7.3c)
+- **pwa**: install wording for iOS, and the manifest shortcuts (W7.4)
+- **W8.4**: webkit needs GTK4 deps, and one refused navigation must not abort the leg
+- **canary**: the token is the 64-hex line, not line 1
+- **W8.4**: webkit route noise and firefox offline navigation
+- **W8.4**: drop a committed node_modules symlink, ignore it properly
+- W8.6: panel of judges - one adversarial judge per criterion E1-E14
+- W8.6: judge E8 reads only run: lines, not step labels
+- W8.6: judge E8 collects block-scalar run bodies too
+- W8.6: E1 judges the published branch tip, not an unpushed local commit
+- W8.6: PoJ round 1 verdicts + judge briefs
+- **W8.6a**: report a vision-provider outage as UNREACHABLE, not a UI regression
+- **W8.6a**: keep the outage headline on one line
+- **poj**: resolve the interpreter and node_modules from this checkout
+- **preact**: five parity gaps against the main build
+- **pwa**: paint the shell when the network stalls, swap routes in place, unclip the icons
+- **tools**: drop the never-rendered "Personal details" row
+- **nav**: announce a route swap, and re-arm the binders that keyed on island mounts
+- **tt**: only retry the editor bind where the editor can appear
+- **sw**: a shell may only be the first paint of ITS OWN route
+- **nav**: no view transition when the user asks for reduced motion
+- diag(sw): tag each navigation response with the branch that answered it
+- **sw**: a falsy navigation preload falls through to the strategy
+- **css**: build for a target that speaks oklch, so tokens are not downlevelled
+- **icons**: OneSRM PWA icon set, rendered from vector sources
+- **observability**: count people per hour, not Prometheus series
+- **sync**: PORTAL_LOGIN=off serves SCOPE-only while the portal blocks us
+- **auth**: verify the password in SCOPE-only mode
+- **portal**: classify a captcha 4xx by body shape, never fabricate a window
+- **portal**: restore real telemetry blob — empty payload is not judged
+- **portal**: restore the cptoken shape the portal judges
+- **web**: re-arm the delete-account row after a soft-nav route swap
+- **pwa**: phone-only install card, one answer per device, navbar handoff
+- **exams**: fetch official timetable per exam window so hall/seat show
+- **cd**: verify the dev deploy on the box, not through Cloudflare
+- **fees**: rebuild the fees tab around the deadline, not the number
+- **e2e**: point the fees row selector at the redesign's row grid
+- **settings**: one short delete-account explainer, even spacing
+- **exams**: read the nested hall/seat cells and show seat without a hall
+- **exams**: room number is the hall, trailing cell is the seat
+- **exams**: one official timetable fetch per listed window, not per candidate
+- **marks**: scored/max headline, grade for /100 courses, one IE pair per subject
+- **web**: tap-away closes the marks tag panel, not every <details> on the page
+- **attendance**: desktop two panes, no Estimates, newest month open, tap a cell
+- **marks**: Grade headline tint in the academics blue, grid fills the width
+- **tt**: the live marker rides today, not None
+- **tt**: slot-level live marker (not day-level)
+- **web**: update the page in place instead of asking for a reload
+- **pwa**: skip reloadOnNextBoot on pages without sync caption
+- **pwa**: a boot swap with nothing waiting must not reload
+- **pwa**: swap the bundle only while the tab is hidden
+- **attendance**: re-arm the graph/table toggle after a soft navigation
+- **scope**: a dead SOAP op must not abort the run or loop forever
+- **cd**: read the dev deploy's own proof, not a shell the key refuses
+- **offline**: serve a full page snapshot offline, shrink the label to a navbar badge
+- **fees**: read dues from the portal's own fee page (formId 72)
+- **attendance**: wider subject meter pane, "Hourly Attendance"
+- **dashboard**: an exam today replaces the ticker and the timetable hero
+- **scope**: first sign-in shows the SCOPE pages without a reload (#286)
+- **ui**: OneSRM wordmark on the navbar and login
+- **ui**: brand on settings, plain and unboxed; quieter login card
+- **web**: override cross-spawn to the patched 7.1 line
+
+### Internal
+
+- **v3**: split the 9-panel document into 9 real routes (P3.1)
+- **v3**: gated routes answer for themselves; four tests assert again
+- **test**: pin the day-card assertion to a weekday, not the wall clock
+- **api**: one view model, four read endpoints for the gated panels (P50)
+- sort the dashboard import block (ruff I001)
+- add a positive control to the cross-student isolation test
+- pin the dashboard island's row order and badge token
+- wip(p6.3): marks island mount + tests, preserved mid-run
+- sort the fees_island import (ruff I001)
+- academics island — hydration, tints, pending-first order, fallback
+- island props mirror the template groups; import the island helpers by name
+- drop the unused json import the WIP left behind
+- acceptance for the cache-first islands + data-netid server side
+- run test_readpath_netid in the unit suite
+- **web**: restore split multi-line registry entries in main.ts
+- register the 3 island routes in the app-factory golden list
+- **scripts**: P7.4 offline proof as a script, not a card
+- rebuild dist with all 9 islands
+- **offline**: cache hashed chunks, align attendance store schema
+- assert the REAL server payload paints rows
+- commit the icon gate a dead run left behind
+- deterministic hydration signal; stop the logout crash
+- logout leg skips when the server is down (it was asserting a chrome-error page)
+- RED — hydrateAll twice mounts every island twice
+- P7.6 diagnosis — the entry bundle is evaluated twice
+- wire the offline proof into gates.sh and the e2e job
+- P7.10 — every one of the 9 islands must paint in a real browser
+- wip(p7.10): empty-by-design becomes an asserted outcome, not a docstring
+- empty-by-design is now an asserted outcome, proven able to fail
+- stop the crash hiding failures; real count is 5 not 1
+- wire the two orphaned unit tests into the job
+- rebuilt worker with the shell-cache fix
+- rebuilt worker + dist for the preload fix
+- correct the decision note's commit provenance
+- the docblock already points here — say who wrote it
+- rebuild dist for the cache-write fix
+- accept the minified form of the 503 fallback
+- fix three assertions that broke when the SW became a minified build
+- drop two debug probes, keep and rename P7.11's real staleness test
+- assert the cache name by value, not by the CACHE_NAME identifier
+- stress leg — slow, flaky, repeated reloads
+- wire a11y + stress into gates.sh behind one seeded boot
+- dut_suite.sh runs the 10 orphaned DUT scripts
+- --browser flag for route_paint (webkit/firefox capable)
+- wire test_rollback_flag + test_island_api, check_docs D3+D9 green
+- record image build + digest opensrm-scan:20261112-0024
+- rebuild image at HEAD, record digest opensrm-scan:20261112-0644
+- put web/ (tsc + design tsc + vitest) under the test gate
+- Trivy scan of opensrm-scan@sha256:31b40d1e…
+- correct the false 'built from current HEAD' claim
+- **p2.3b**: rebuild stale dist CSS (no daisyUI) + wire css_parity into the gate
+- **dev**: LAN-accessible dev build for laptop + phone testing
+- **p0.3b**: declare the CI corepack step in gates.sh CI_ONLY, so check_docs D8 passes
+- freeze Phase 1 golden captures as the parity baseline
+- dut_suite.sh gets its own port 18189 so it cannot collide with run_push_duts' 18186
+- add detach subcommand for mission workers (L4 detached worktrees)
+- pin actions/setup-node to resolvable v4.0.4 commit
+- move cross-site guard + security headers to app/edge.py
+- L39 asserts the gated HSTS behaviour across app/, not app.py
+- assert each panel on its own route (MPA, not the old SPA)
+- rebuild dist for 23821cc
+- reach /settings by its real MPA nav link; stop pinning a lab browser path
+- measure the pull gesture's refresh DELTA, not the page's lifetime count
+- click the mobile dock's real <a> for the timetable, not a removed button
+- drive the SW push suite by real CDP-delivered pushes, not minted names
+- only executable scripts count as an injected script
+- rebuild dist for 12e9728 (settings accordion + matchMedia guard)
+- capture_golden.py takes --repo, waits on a ready signal, masks volatile fields
+- pin blobatar's random avatar phases so screenshots are byte-identical
+- freeze the gaze driver and unbind data-ts from a space
+- pin the client clock to the blob ts (sync caption age)
+- clock.install takes seconds and keeps ticking - pin to blob_ts
+- pin chromium rasterisation so PNGs are byte-identical
+- W3.1 capture note + track notes/build/
+- commit the v2 (pre-migration) baseline, captured twice byte-identical
+- **golden**: --check mode — capture and diff against a committed baseline
+- commit the v3 (post-islands) baseline + wire the drift gate into CI
+- keep the golden capture in the e2e failure artifact
+- **golden**: the gate prints what moved, not just which file
+- **golden**: pin the perf tier — the low tier was the runner's, not the app's
+- temp(golden-gate): prove the gate bites — one word of UI text, reverted next
+- revert TEMP text change; run the golden gate before the browser suites
+- temp(golden-gate): prove the gate bites — one inert attribute, reverted next
+- revert the golden-gate probe; record what the gate caught
+- **lint**: ruff I001 in five app/ files, and lint feat/** pushes
+- base.html owns the head, navbars and dock once; home.html extends it
+- L46 follows the manifest link into base.html
+- netid cache key follows home.html into base.html
+- all 9 dashboard pages extend base.html
+- one source for SCHEMAS + atomic multi-table writes
+- the sync has no morph left to budget, say that precisely
+- sort the sw precache order, wait for the push card (W3.5)
+- Revert "docs(tests): the sync has no morph left to budget, say that precisely"
+- adopt @testing-library/preact, port the island tests to it (W4.3)
+- pin the capture clock and re-capture tests/golden/v3 (W3.7)
+- rebuild the bundle for the re-applied sync (W5.1b)
+- re-capture tests/golden/v3 after the sync re-apply (W5.1c)
+- a DOM-contract parity DUT, proven on the profile widget (W5.1)
+- **gates**: run_step ran env assignments as a program, so two steps never tested
+- **golden**: run the capture with the interpreter that has playwright
+- assert the wiring in a browser — one binder, live toast (W5.2a)
+- wait for the painted document, not 250ms - the DUT raced its stylesheet
+- re-capture tests/golden/v3 at e73226e (copy cluster left dash.js)
+- one HYDRATED_ATTR and one host type, not ten copies (W5.3)
+- **e2e**: test for the Chromium binary, not the browsers directory
+- arm test_timetable_edit_dut in CI + re-capture goldens at 814f591
+- **ci**: authenticate releases API + validate shape; re-capture goldens at ea0b6d5
+- **dash**: guard the delete copy inside its handlers, ship the rebuilt bundle (W5.4c)
+- **ci**: re-capture the 3 goldens W5.4c/W5.4d moved (dash.js, sw.js, metrics)
+- **w5.4**: the two globals the tests drove by name, and the poll budget that read dash.js
+- dut_server.sh: default SCOPE_FEATURES to dut_suite.sh's list
+- fail the gate on a golden whose URL no longer resolves
+- **test**: scope the forbidden-token grep to the tree it names
+- **test**: scan only the shipped tree for the removed morph library
+- delete the unbaselined flat golden tree
+- remove .hookdir, a local hooks path 835b594 committed by accident
+- W5.5 exit gate — legacy names are gone AND unreachable
+- state the CSP count in the route-paint summary
+- W6.2 — prove the outbox upgrade path, gate the route scope
+- W6.3 — network cut on all nine routes, logout wipes every student (#199)
+- re-baseline sw.js + metrics after the W6.3 rebuild (#200)
+- run Tests on PRs into feat/preact-migration, not only after merge
+- W7.1 decision - keep workbox-build, do not migrate to vite-plugin-pwa (#206)
+- run ruff on PRs into feat/preact-migration
+- **pwa**: W7.2 — the 33-file icon set, one head partial, a gate that reads real pixels
+- re-baseline after W7.2 — +32 head nodes, 23 splash URLs pinned
+- require a result when completing a kanban card
+- assert the update banner a student actually sees (W7.3)
+- the banner string is missing bottom-20 AND shadow-lg (W7.3)
+- **css**: scan web/src in both Tailwind entries; gate the class list
+- drop an unused local, count CSS files only
+- rebuild dist + worker once on the W7.3b tip; re-capture goldens
+- rebuild app/static/app.css — it was stale on the base tip
+- re-capture after the app.css rebuild
+- checkpoint early, and gitignore .hookdir
+- W7.5 — the five SW exit assertions, in the existing network-cut suite
+- **test**: W7.5 — E2 matches the SW's own 503 sentence, D2 re-poisons, F hooks the activated worker
+- **a11y,test**: keyboard/focus/landmark gates + offline-flap and low-memory legs, both in CI (W8.1)
+- **ci**: compare the image revision only after a real deploy
+- **ci**: retire the lab deploy workflow, so one path deploys oclab
+- re-capture v3 at 1bd8908 so the SW revision and gzip sizes match the committed build
+- **ci**: point the deploy at the production hostname
+- **ci**: pnpm audit gates web/ deps; the scans run on the migration branch
+- **ci**: print the pnpm-audit counts, not just the verdict
+- **ci**: check the pushed image is actually labelled with this commit
+- **dashboard**: the exam-card header wraps instead of overlapping at 390px
+- **ci**: a vision model looks at every route x mobile/desktop screenshot
+- the vision verdicts for 3a43760 (18/18 MATCH)
+- recompile app.css for the exam-card wrap classes
+- recapture v3 metrics for the recompiled app.css
+- record the CI evidence, and correct the hash claim
+- paint the 9 routes in Chromium, WebKit AND Firefox in CI
+- probe: disable the vision step to free the quota-blocked e2e steps
+- probe: name the 10 webkit libs instead of the 177-package superset
+- probe: quote the variable so shellcheck SC2086 passes
+- probe: print full Playwright error instead of just the first line
+- probe: args.browser not a.browser (the arg namespace is args)
+- probe: add the three libs webkit's launcher actually names now
+- **PROBE**: b -> browser (the else branch assigned to wrong variable)
+- Revert "PROBE: disable the vision step to free the quota-blocked e2e steps"
+- **W8.4**: add the apt lib line to CI_ONLY so check_docs D8 passes
+- re-baseline the two goldens the SW change moved
+- verify classed doc claims against the repo, not just prose shape
+- one broken route still reds the job, not only all of them
+- run the Panel of Judges in CI and in the full gate bar
+- add ARCHITECTURE.md, and put the Preact client layer on the architecture page
+- **ci**: fetch the PR head before judging it
+- withdraw the Panel of Judges step it cannot yet satisfy
+- prove PREACT_ISLANDS both directions on all 9 routes (W9.2)
+- add the release rollback runbook A2 already claims exists
+- **templates**: version the navbar logo, and make the icon gate see <img src>
+- seed the droppable cache instead of hoping the page creates one
+- record the fresh-clone proof at 59f8a92 - 79 PASS, 0 FAIL, 0 SKIP
+- independent auditor sweep of E1-E14 at 59f8a92 - 13 PASS / 1 FAIL (E12)
+- FINAL_REPORT.md - per-unit evidence table, deviations, residual risks
+- fix two evidence paths D6 cannot resolve
+- panel round 4 at b675bd7 - 14 PASS / 0 FAIL / 0 ERROR
+- preact parity fixes on srm-dev
+- **nav**: keep the settings gear current across a soft swap; pin the linked stylesheet
+- re-capture v3
+- re-baseline v3 for the parity fixes; smoke + capture follow the new shape
+- **tt**: rebind the timetable editor after a soft swap; pin the right CSS link in L47
+- re-capture v3 after the route-swap signal
+- re-capture v3 after scoping the editor retry
+- wait for the tint transition instead of sleeping 300 ms
+- re-capture v3 for the shell-panel header
+- say WHICH islands the browser got when one is missing
+- re-capture v3 for the SW branch tag
+- re-baseline v3 on the merged preact tip
+- retry the navbar hit-test instead of sampling it once
+- use the official blobatar + daisyUI paths, drop the fork and patchworks
+- point the DUTs and gates at the official avatar, not the house port
+- one accessor for the compiled sheet, and the CI feature flags
+- re-baseline v3 for the official avatar and the oklch theme
+- the avatar is rendered in the browser, not by a server filter
+- run PR gates on dev, and guard main against non-promotion heads
+- re-run the gate set against the dev base
+- authenticate the release lookup that chooses the upgrade-smoke base
+- publish a staging image and deploy it to srm-dev automatically
+- merge-dev needs always() or it silently skips
+- describe the dev/main model agents now work in
+- re-baseline v3 for the new activity_by_hour metric
+- **portal**: classify WAF/403 answers and stop one stub pausing everyone
+- build exam-card fixtures from the clock, not 25 Nov 2026
+- **portal**: identify the edge filter by headers, decode gzip, stop faking telemetry
+- mask the activity_by_hour label, which tracks the real hour
+- pin the cptoken interaction total the portal judges
+- **ci**: skip vision step gracefully when GEMINI_API_KEY secret absent
+- **ci**: use secrets context directly for vision step guard
+- **ci**: use env context for vision step guard, fix invalid secrets in if
+- rebuild app/static/dist for the delete-row re-arm
+- before/after for the delete-row re-arm
+- re-capture v3 (sw hash, root.html mobile navbar id, metrics)
+- track bound delete rows in a WeakSet, not a data- attribute
+- refresh the before shot from the same seeded account
+- put the Paid block in a card, like every other block
+- **templates**: keep legacy script names out of the dialog comment
+- drive the tick from oclab cron, not a hosted or Hermes scheduler
+- re-trigger the PR gate
+- **ci**: stop the dev-push Tests run from cancelling itself
+- run test_tt_island_live (check_docs D3)
+- capture /api/data/state and re-baseline
+- mask age_s in the data-state golden
+- add sync-line to fakeSW tests for reloadOnNextBoot
+- rebuild dist and re-capture goldens after the dev rebase
+- rebuild dist, arm the new DUT in CI, re-capture goldens
+- pin the clock so the view-model check cannot expire
+- record the SCOPE dead-op sync loop
+- rebuild dist + re-capture goldens on the rebased tree
+- **nav**: five-slot dock whose More grows the dock up, every page in the desktop bar
+- rebuild dist and re-capture goldens on the 4a54196 base
+- point dependabot at dev
+- **fees**: reword a comment that tripped the login enumeration scan
+- rebuild dist + re-capture goldens on the 4500489 base
+- delete the Tools tab and panel
+- route counts follow the Tools removal in tests.yml
+- stop paying twice for every push
+- four parallel e2e legs behind a docs-only diff gate
+- **ci**: an unreachable corroborator is an outage, not a UI regression
+- the failure-log uploader was scanning the runner's root
+- the golden capture has 8 tabs, not 9
+- drop OpenCV from the runtime image
+- **security**: bump ws to 8.23.0 and retire the picomatch acceptance
+- drop 33 screenshots nothing references
+- quantise docs screenshots to 256-colour PNG
+- cut the README to a landing page
+- keep screenshot evidence out of the clone
+- refresh screenshots and diagram, drop self-hosting framing
+- drop four evidence images the README no longer names
+- move 83 evidence screenshots to the assets release
+
 ## v2.12.4
 
 ### What changed
 
 - **portal**: name the real cause — secureToken, not the telemetry shape
 
-
 ## v2.12.3
 
 ### What changed
 
 - **portal**: send telemetry the portal accepts, not a fabricated one
-
 
 ## v2.12.2
 
@@ -28,7 +430,6 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 - publish both architectures and deploy the oclab VPS automatically
 - **ci**: verify the live edge from the box, not from the runner
 
-
 ## v2.12.1
 
 ### What changed
@@ -40,7 +441,6 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 
 - **release**: bump the trio automatically, never push main
 - stop the day-card check depending on the wall clock
-
 
 ## v2.12.0
 
@@ -65,13 +465,11 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 - **portal**: capture a labelled CAPTCHA dataset on every successful login (#165)
 - bump ruff to 0.17.3 and pip-audit to 2.10.1
 
-
 ## v2.11.0
 
 ### What changed
 
 - scope: fetch the real dues, fix the fees tab showing ₹0 to a student who owes (#150)
-
 
 ## v2.10.1
 
@@ -220,7 +618,6 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 - remove the in-app release-notes feed; GitHub Releases is the changelog
 - seed rich data in scroll-dependent suites
 
-
 ## v2.10.0
 
 ### What changed
@@ -324,7 +721,6 @@ _Internal-only release: no user-visible change._
 ### What changed
 
 - SCOPE sync speedup versioned
-
 
 ## v2.6.1
 
@@ -959,7 +1355,6 @@ _Internal-only release: no user-visible change._
 
 - Web Push class reminders (PR #23): migration 11 push tables, pure due-calculation, pywebpush sender, /internal/push/tick + /api/push/*, SW push handlers + receipt, reminders card, docs. Rollout: PUSH_ENABLED off by default.
 
-
 ## v1.9.0
 
 ### Internal
@@ -1258,3 +1653,5 @@ _Internal-only release: no user-visible change._
 - **version**: x.y.z from VERSION file — APP_VERSION constant, rendered on login + mobile navbar; pyproject synced; bump policy documented
 - **ui**: v1.1.0 — logo navbar + sync/actions/mobile icons-in-navbar; marks tab server-rendered (lazy-loader deleted; its first-button-only binding broke mobile); overall attendance compact; risk-first copy; click-to-copy values; smooth dock transitions; login note rewritten; SW network-first for /static/ (cache-first served stale JS with fresh HTML — the dead-navbar root cause)
 - README/CONTRIBUTING for the 1.1.0 setup — fix formId 17→13 (marks, not personal), drop marks.js refs, preflight/network-first/dividers/copy bullets, version bump policy
+
+Screenshots linked from PR and issue bodies. Not app assets: nothing here is committed or shipped.
