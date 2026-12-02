@@ -20,7 +20,7 @@
     "@blobatar/preact": "2.7.0",
     "blobatar": "2.7.0",
     "dexie": "^4",
-    "preact": "^10.27.0",
+    "preact": "^11.2.0",
     "zod": "^4"
   },
   "devDependencies": {
