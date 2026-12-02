@@ -8,13 +8,11 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 
 - **portal**: name the real cause — secureToken, not the telemetry shape
 
-
 ## v2.12.3
 
 ### What changed
 
 - **portal**: send telemetry the portal accepts, not a fabricated one
-
 
 ## v2.12.2
 
@@ -28,7 +26,6 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 - publish both architectures and deploy the oclab VPS automatically
 - **ci**: verify the live edge from the box, not from the runner
 
-
 ## v2.12.1
 
 ### What changed
@@ -40,7 +37,6 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 
 - **release**: bump the trio automatically, never push main
 - stop the day-card check depending on the wall clock
-
 
 ## v2.12.0
 
@@ -65,13 +61,11 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 - **portal**: capture a labelled CAPTCHA dataset on every successful login (#165)
 - bump ruff to 0.17.3 and pip-audit to 2.10.1
 
-
 ## v2.11.0
 
 ### What changed
 
 - scope: fetch the real dues, fix the fees tab showing ₹0 to a student who owes (#150)
-
 
 ## v2.10.1
 
@@ -220,7 +214,6 @@ Generated from git history by scripts/release_notes.py. Every GitHub Release bod
 - remove the in-app release-notes feed; GitHub Releases is the changelog
 - seed rich data in scroll-dependent suites
 
-
 ## v2.10.0
 
 ### What changed
@@ -324,7 +317,6 @@ _Internal-only release: no user-visible change._
 ### What changed
 
 - SCOPE sync speedup versioned
-
 
 ## v2.6.1
 
@@ -959,7 +951,6 @@ _Internal-only release: no user-visible change._
 
 - Web Push class reminders (PR #23): migration 11 push tables, pure due-calculation, pywebpush sender, /internal/push/tick + /api/push/*, SW push handlers + receipt, reminders card, docs. Rollout: PUSH_ENABLED off by default.
 
-
 ## v1.9.0
 
 ### Internal
@@ -1258,3 +1249,5 @@ _Internal-only release: no user-visible change._
 - **version**: x.y.z from VERSION file — APP_VERSION constant, rendered on login + mobile navbar; pyproject synced; bump policy documented
 - **ui**: v1.1.0 — logo navbar + sync/actions/mobile icons-in-navbar; marks tab server-rendered (lazy-loader deleted; its first-button-only binding broke mobile); overall attendance compact; risk-first copy; click-to-copy values; smooth dock transitions; login note rewritten; SW network-first for /static/ (cache-first served stale JS with fresh HTML — the dead-navbar root cause)
 - README/CONTRIBUTING for the 1.1.0 setup — fix formId 17→13 (marks, not personal), drop marks.js refs, preflight/network-first/dividers/copy bullets, version bump policy
+
+Screenshots linked from PR and issue bodies. Not app assets: nothing here is committed or shipped.
