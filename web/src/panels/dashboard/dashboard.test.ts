@@ -136,7 +136,7 @@ describe('P6.2 dashboard island', () => {
     expect(rows[0]).toBe('Computer Organization And Architecture');
     expect(q().getByText(/First exam in/)).toBeTruthy();
     expect(q().getByText('Dr. Priyanka Gupta')).toBeTruthy();
-    expect(q().getByText('Auto-fill mid-sem feedback')).toBeTruthy();
+    expect(q().getByText('Auto-fill semester feedback')).toBeTruthy();
   });
 
   it('exam row prints the subject code once per breakpoint (not twice)', async () => {
@@ -283,7 +283,7 @@ describe('P6.2 dashboard island', () => {
   it('the CTA is absent when there is no feedback plan', async () => {
     document.body.innerHTML = newPage({ ...PROPS, fb_plan: false });
     await hydrateAll(document, Date.now() / 1000);
-    expect(q().queryByText('Auto-fill mid-sem feedback')).toBeNull();
+    expect(q().queryByText('Auto-fill semester feedback')).toBeNull();
   });
 
   it('invalid props leave the server markup untouched', async () => {

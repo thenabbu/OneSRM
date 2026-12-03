@@ -30,7 +30,7 @@ import time
 
 from . import captcha_dataset, metrics
 from .captcha import CAPTCHA_JS, LOGIN_URL, solve_captcha_b64
-from .db import set_cold_fetch, user_cold_fetch
+from .db import set_cold_fetch, user_cold_fetch, user_feedback
 from .errors import sync_error
 from .portal.parsers.attendance import parse_attendance
 from .portal.parsers.common import MONTHS, _cells
@@ -634,9 +634,14 @@ def fetch_attendance(netid, password, authorized=False, attempt=None):
             # no token -> nothing lands in the unauthenticated progress map
             if attempt:
                 _set_progress(attempt, step, pct, netid=netid)
+        def _fb_map_present(nid):
+            """True when this account already has a harvested teacher map."""
+            raw = (user_feedback(nid) or {"faculty_map_json": ""})["faculty_map_json"]
+            return bool(raw) and raw.strip() not in ("", "{}")
         helpers = {"portal_fail_once": _portal_fail_once, "portal_ok": _live("_portal_ok"),
                    "save_session": _save_session, "load_session": _load_session,
-                   "clear_session": _clear_session, "set_progress": _progress_pub}
+                   "clear_session": _clear_session, "set_progress": _progress_pub,
+                   "fb_map_present": _fb_map_present}
         # Hot/cold split: cold data (personal/courses) re-fetched only when
         # stale >24h; hot (attendance/marks) always.
         row = user_cold_fetch(netid)
