@@ -1,9 +1,9 @@
 {
   "api": {
     "/": {
-      "bytes": 57253,
+      "bytes": 56124,
       "content_type": "text/html; charset=utf-8",
-      "gzip_bytes": 13514,
+      "gzip_bytes": 13419,
       "status": 200
     },
     "/api/data/state": {
@@ -291,9 +291,9 @@
   },
   "pages": {
     "/": {
-      "dom_nodes": 370,
-      "html_bytes": 57253,
-      "html_gzip_bytes": 13514,
+      "dom_nodes": 365,
+      "html_bytes": 56124,
+      "html_gzip_bytes": 13419,
       "js_bytes": 46430,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
@@ -319,7 +319,7 @@
       "script_tags": 3
     }
   },
-  "revision": "3a1c47c",
+  "revision": "4ce1294",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -363,12 +363,12 @@
     }
   },
   "totals": {
-    "api_bytes": 601138,
-    "api_gzip_bytes": 192943,
+    "api_bytes": 600009,
+    "api_gzip_bytes": 192848,
     "dom_nodes_all_panels": 2081,
-    "dom_nodes_page": 370,
-    "html_bytes": 75008,
-    "html_gzip_bytes": 18587,
+    "dom_nodes_page": 365,
+    "html_bytes": 73879,
+    "html_gzip_bytes": 18492,
     "js_bytes": 51307,
     "js_gzip_bytes": 17372
   }

@@ -176,7 +176,7 @@ from app.app import _fb_plan  # noqa: E402
 
 plan = _fb_plan(fmap)
 check("plan skips unknown-only subject", len(plan) == 3, repr(plan))
-check("plan fields", set(plan[0].keys()) == {"subject", "teacher", "staff_id", "comment", "qids"}, repr(plan[0]))
+check("plan fields", set(plan[0].keys()) == {"subject", "teacher", "name", "kind", "staff_id", "comment", "qids"}, repr(plan[0]))
 check("teacher name+kind", plan[0]["teacher"] == "Dr.Priyanka Gupta (Theory)", repr(plan[0]))
 check("staff_id carried", plan[0]["staff_id"] == "50001", repr(plan[0]))
 check("BOTH DSA teachers planned",

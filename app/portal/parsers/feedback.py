@@ -15,6 +15,8 @@ def _fb_plan(faculty_map):
         for sid, tname, kind in r["staff"]:
             plan.append({"subject": r["name"],
                          "teacher": f"{tname} ({kind})" if kind else tname,
+                         "name": tname,
+                         "kind": kind,
                          "staff_id": sid,
                          "comment": "none",
                          # window-global question ids learned at harvest time:
