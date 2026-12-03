@@ -99,7 +99,7 @@ def run():
               and "GHOST SUBJECT" not in content.upper())
         check("staff name rendered", "Dr.Test Alpha" in content)
         check("second staff rendered", "Dr.Test Beta" in content)
-        check("kind label (Practical)", "(Practical)" in content)
+        check("third teacher rendered", "Dr.Test Gamma" in content)
         check("code chip", "21CSC201J" in content and "21LEM201T" in content)
         check("source footnote", "From the semester feedback form" in content)
         # subject names title-cased
@@ -116,10 +116,10 @@ def run():
         mcontent = page.locator("#fb-modal").inner_text()
         check("modal explains opt-in", "Opt-in" in mcontent)
         check("modal lists mechanics", "EXCELLENT" in mcontent and 'comment is "none"' in mcontent and "one form per teacher" in mcontent)
-        check("modal shows teacher", "Dr.Test Alpha (Theory)" in mcontent)
-        check("modal shows SECOND teacher row", "Dr.Test Beta (Theory)" in mcontent)
+        check("modal shows teacher", "Dr.Test Alpha" in mcontent)
+        check("modal shows SECOND teacher name inline", "Dr.Test Beta" in mcontent)
         check("modal count: 3 teachers", "Fill feedback for 3 teachers" in mcontent)
-        check("modal shows comment none", 'comment “none”' in mcontent)
+        check("modal states the rule once, not per row", mcontent.count("EXCELLENT") == 1, mcontent)
         check("modal per-subject list", "Data Structures And Algorithms" in mcontent)
         box = page.locator("#fb-modal").bounding_box()
         check("modal visible", box is not None and box["height"] > 100, str(box))
@@ -166,7 +166,14 @@ def run():
         mpage = mctx.new_page()
         mpage.goto(BASE + "/", wait_until="networkidle")
         mpage.locator("#fb-cta").click()  # modal open in the shot; overflow sees the worst case
+        mpage.wait_for_timeout(350)  # let the sheet's slide transition settle before measuring
         mpage.screenshot(path="/tmp/fb-dut-shots/dash_mobile.png", full_page=True)
+        # the sheet is fixed to the viewport, so a full-page shot cannot prove it
+        # fits: take the viewport shot and measure the box against 851
+        mpage.screenshot(path="/tmp/fb-dut-shots/modal_mobile.png")
+        mbox = mpage.locator("#fb-modal .modal-box").bounding_box()
+        check("mobile sheet fits the viewport",
+              mbox is not None and mbox["y"] >= 0 and mbox["y"] + mbox["height"] <= 852, str(mbox))
         # horizontal overflow check at 393
         overflow = mpage.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
         check("no horizontal overflow @393", overflow <= 0, f"scrollWidth-clientWidth={overflow}")

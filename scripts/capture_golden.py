@@ -579,10 +579,10 @@ def api_capture(base: str, token: str, out: Path) -> dict:
                 text = re.sub(r'(opensrm_activity_by_hour\{hour=")[0-9]{2}', r"\g<1>00", text)
             nb = text.encode()  # sizes reflect the captured (normalized) artifact
             rec = {"path": path, "status": status, "content_type": ctype,
-                   "bytes": len(nb), "gzip_bytes": gz(nb), "body": text}
+                   "bytes": len(nb), "body": text}
         else:
             rec = {"path": path, "status": status, "content_type": ctype,
-                   "bytes": len(raw), "gzip_bytes": gz(raw),
+                   "bytes": len(raw),
                    "body_b64": base64.b64encode(raw).decode()}
         (out / "api" / f"{api_name(path)}.json").write_text(jdump(rec) + "\n")
         results[path] = rec
@@ -917,20 +917,18 @@ def metrics(results: dict, browser: dict, api_dir: Path, out: Path, rev: str = "
         refs = js_refs(rec["body"], results)
         js_union |= set(refs)
         pages[path] = {
-            "html_bytes": rec["bytes"], "html_gzip_bytes": rec["gzip_bytes"],
+            "html_bytes": rec["bytes"],
             "script_tags": len(re.findall(r"<script\b", rec["body"])),
             "js_files": refs,
             "js_bytes": sum(results[r]["bytes"] for r in refs if r in results),
-            "js_gzip_bytes": sum(results[r]["gzip_bytes"] for r in refs if r in results),
             "dom_nodes": browser["page_nodes"] if path == "/" else None,
         }
     tabs = {t: {"panel_html_bytes": len(browser["tabs_html"][t].encode()),
-                "panel_html_gzip_bytes": gz(browser["tabs_html"][t].encode()),
                 "panel_dom_nodes": browser["tabs_nodes"][t]} for t in TABS}
     api = {}
     for f in sorted(api_dir.glob("*.json")):
         r = json.loads(f.read_text())
-        api[r["path"]] = {"bytes": r.get("bytes"), "gzip_bytes": r.get("gzip_bytes"),
+        api[r["path"]] = {"bytes": r.get("bytes"),
                           "content_type": r.get("content_type"), "status": r["status"]}
     doc = {
         # Which revision this baseline is. Two captures are only comparable when
@@ -939,11 +937,8 @@ def metrics(results: dict, browser: dict, api_dir: Path, out: Path, rev: str = "
         "pages": pages, "tabs": tabs, "api": api,
         "totals": {
             "html_bytes": sum(p["html_bytes"] for p in pages.values()),
-            "html_gzip_bytes": sum(p["html_gzip_bytes"] for p in pages.values()),
             "js_bytes": sum(results[r]["bytes"] for r in js_union if r in results),
-            "js_gzip_bytes": sum(results[r]["gzip_bytes"] for r in js_union if r in results),
             "api_bytes": sum(v["bytes"] for v in api.values() if v["bytes"] is not None),
-            "api_gzip_bytes": sum(v["gzip_bytes"] for v in api.values() if v["gzip_bytes"] is not None),
             "dom_nodes_page": browser["page_nodes"],
             "dom_nodes_all_panels": sum(browser["tabs_nodes"].values()),
         },
