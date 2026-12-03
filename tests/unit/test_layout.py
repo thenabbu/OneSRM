@@ -170,7 +170,7 @@ check("'attend N' budget rendered by the timetable grid (/timetable)",
 check("people card lays widgets out 2-up (cols contract)",
       'sm:grid-cols-2' in html, "cols wrapper missing")
 check("teachers grouped + Practical mode tag",
-      'From the mid-sem feedback form' in html and 'Practical' in html
+      'From the semester feedback form' in html and 'Practical' in html
       and 'Dr. Beta Gamma' in html)
 check("notices widget gone from the dashboard", 'Notices' not in html,
       "a release-notes feed reappeared on the dashboard")

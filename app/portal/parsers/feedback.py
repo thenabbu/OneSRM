@@ -16,5 +16,10 @@ def _fb_plan(faculty_map):
             plan.append({"subject": r["name"],
                          "teacher": f"{tname} ({kind})" if kind else tname,
                          "staff_id": sid,
-                         "comment": "none"})
+                         "comment": "none",
+                         # window-global question ids learned at harvest time:
+                         # the portal renders no rows once a subject has a
+                         # registered teacher, so the live pages can go fully
+                         # compact before the remaining teachers are filled
+                         "qids": r["qids"]})
     return plan

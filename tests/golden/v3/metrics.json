@@ -1,9 +1,9 @@
 {
   "api": {
     "/": {
-      "bytes": 57260,
+      "bytes": 57253,
       "content_type": "text/html; charset=utf-8",
-      "gzip_bytes": 13517,
+      "gzip_bytes": 13514,
       "status": 200
     },
     "/api/data/state": {
@@ -285,15 +285,15 @@
     "/static/sw.js": {
       "bytes": 30868,
       "content_type": "text/javascript; charset=utf-8",
-      "gzip_bytes": 9893,
+      "gzip_bytes": 9892,
       "status": 200
     }
   },
   "pages": {
     "/": {
       "dom_nodes": 370,
-      "html_bytes": 57260,
-      "html_gzip_bytes": 13517,
+      "html_bytes": 57253,
+      "html_gzip_bytes": 13514,
       "js_bytes": 46430,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
@@ -301,7 +301,7 @@
         "/static/push.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 15579,
+      "js_gzip_bytes": 15578,
       "script_tags": 5
     },
     "/login": {
@@ -315,11 +315,11 @@
         "/static/perf.js",
         "/static/sw.js"
       ],
-      "js_gzip_bytes": 12609,
+      "js_gzip_bytes": 12608,
       "script_tags": 3
     }
   },
-  "revision": "273266e",
+  "revision": "3a1c47c",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -338,7 +338,7 @@
     },
     "dashboard": {
       "panel_dom_nodes": 172,
-      "panel_html_bytes": 16327,
+      "panel_html_bytes": 16329,
       "panel_html_gzip_bytes": 3743
     },
     "fees": {
@@ -363,13 +363,13 @@
     }
   },
   "totals": {
-    "api_bytes": 601145,
-    "api_gzip_bytes": 192947,
+    "api_bytes": 601138,
+    "api_gzip_bytes": 192943,
     "dom_nodes_all_panels": 2081,
     "dom_nodes_page": 370,
-    "html_bytes": 75015,
-    "html_gzip_bytes": 18590,
+    "html_bytes": 75008,
+    "html_gzip_bytes": 18587,
     "js_bytes": 51307,
-    "js_gzip_bytes": 17373
+    "js_gzip_bytes": 17372
   }
 }
