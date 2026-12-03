@@ -28,6 +28,8 @@ dev = [
     "ruff==0.17.4",
     "pip-audit==2.10.1",
     "actionlint-py==1.7.12.25",
+    "pytest==9.0.2",
+    "rust-just==1.59.0",
 ]
 
 [project.scripts]

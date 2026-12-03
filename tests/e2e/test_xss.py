@@ -1,15 +1,16 @@
-"""XSS e2e DUT (9 checks): DB payload must render inert in a real Chromium
-(positive control included — fails if the timetable block stops rendering)."""
-import asyncio, os, sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-os.environ.setdefault('DATA_DIR', '/tmp/osrm-xss')
-from _seed import seed, mint_token, PAYLOAD, require_own_server
-from playwright.async_api import async_playwright
 
-seed(with_payload=True)
-TOKEN = mint_token()
-BASE = os.environ.get('DUT_BASE', 'http://127.0.0.1:18099')
-require_own_server(BASE)
+import sys
+
+import pytest
+
+"""XSS e2e DUT: DB payload must render inert in a real Chromium (positive
+control included — fails if the timetable block stops rendering).
+
+Local seeded gunicorn via the ``shared`` fixture; no portal contact.
+"""
+from playwright.sync_api import sync_playwright
+
+from tests._seed import mint_token, seed
 
 # Scripts whose content the browser can actually run: no type, or a JS type.
 # Anything else (application/json island props, ld+json, text/template) is data,
@@ -23,45 +24,63 @@ _EXEC_SCAN = """
 })()
 """
 
-async def main():
-    fails, dialogs, js_errors, csp = [], [], [], []
-    async with async_playwright() as p:
-        b = await p.chromium.launch()
-        ctx = await b.new_context()
-        await ctx.add_cookies([{"name": "srm_session", "value": TOKEN,
-                                "url": BASE}])
-        page = await ctx.new_page()
-        page.on("dialog", lambda d: (dialogs.append(d.message), asyncio.ensure_future(d.dismiss())))
+_RESULTS = []
+
+
+def _run_xss_payload_inert(shared):
+    seed(with_payload=True)
+    token = mint_token()
+    base = shared.base
+    dialogs, js_errors, csp = [], [], []
+
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context()
+        ctx.add_cookies([{"name": "srm_session", "value": token, "url": base}])
+        page = ctx.new_page()
+        page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         page.on("pageerror", lambda e: js_errors.append(str(e)))
-        page.on("console", lambda m: csp.append(m.text) if "Content Security Policy" in m.text else None)
+        page.on("console", lambda m: csp.append(m.text)
+                if "Content Security Policy" in m.text else None)
         # P3.1: the seeded XSS payload lives in timetable_slots, which now
         # render on /timetable (the dashboard no longer carries the panel).
-        # Each route is checked on its own; the checks below run on the route
-        # that is expected to carry the escaped payload.
-        await page.goto(f"{BASE}/timetable", wait_until="networkidle")
-        await page.wait_for_timeout(800)
+        page.goto(f"{base}/timetable", wait_until="networkidle")
+        page.wait_for_timeout(800)
 
         checks = {
             "no dialogs fired":            not dialogs,
-            "no __xss (onerror)":          await page.evaluate("window.__xss") is None,
-            "no __xss2 (script tag)":      await page.evaluate("window.__xss2") is None,
-            "no raw <img src=x> element":  await page.evaluate("document.querySelectorAll('img[src=x]').length") == 0,
+            "no __xss (onerror)":          page.evaluate("window.__xss") is None,
+            "no __xss2 (script tag)":      page.evaluate("window.__xss2") is None,
+            "no raw <img src=x> element":  page.evaluate(
+                "document.querySelectorAll('img[src=x]').length") == 0,
             # Only scripts that can EXECUTE count as injected. The island props ride
             # an inert <script type="application/json"> block; safeguarding its
             # contents is the emitter's job (island '<' -> \u003c), not this scan's.
-            "no injected script element":  await page.evaluate(_EXEC_SCAN) == 0,
-            "raw payload not in HTML":     not await page.evaluate("document.body.innerHTML.includes('<img src=x onerror')"),
-            "escaped payload IS rendered": await page.evaluate("document.body.innerHTML.includes('&lt;img src=x onerror')"),
+            "no injected script element":  page.evaluate(_EXEC_SCAN) == 0,
+            "raw payload not in HTML":     not page.evaluate(
+                "document.body.innerHTML.includes('<img src=x onerror')"),
+            "escaped payload IS rendered": page.evaluate(
+                "document.body.innerHTML.includes('&lt;img src=x onerror')"),
             "no CSP violations":           not any("Content Security Policy" in c for c in csp),
             "no page JS errors":           not js_errors,
         }
-        for k, v in checks.items():
-            print(("PASS " if v else "FAIL ") + k)
-            if not v: fails.append(k)
-        if fails:
-            print("dialogs:", dialogs, "js_errors:", js_errors, "csp:", csp)
-        await b.close()
-    print("V1", "ALL PASS" if not fails else f"FAILURES: {fails}")
-    sys.exit(1 if fails else 0)
+        b.close()
 
-asyncio.run(main())
+    for name, ok in checks.items():
+        _RESULTS.append((sys._getframe(1).f_lineno, name, bool(ok), ""))
+
+
+@pytest.fixture(scope="module")
+def flow(shared):
+    _RESULTS.clear()
+    _run_xss_payload_inert(shared)
+    return list(_RESULTS)
+
+
+@pytest.mark.parametrize("check_site", ["xss"], ids=lambda n: n)
+def test_recorded_check(flow, check_site):
+    rows = [r for r in flow if r[0] != ""]
+    assert rows, f"no runtime check recorded for source line {check_site}"
+    failed = [r for r in rows if not r[2]]
+    assert not failed, f"{len(rows)-len(failed)}/{len(rows)} checks passed at line {check_site}: " + \
+        "; ".join(f"{r[1]}: {r[3]}" for r in failed)

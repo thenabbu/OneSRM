@@ -1,7 +1,8 @@
 """Probe: why does /static/sw.js fail to install?
 
-Captures the console, page errors and service-worker events that offline_paint.py
-does not, so a SW failure has a cause instead of just a red line.
+Captures the console, page errors and service-worker events that
+tests/e2e/_offline_flow.py does not, so a SW failure has a cause instead of
+just a red line.
 """
 import sys
 import time

@@ -50,194 +50,26 @@ concurrency:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # zizmor: nothing after checkout needs the token in .git/config.
           persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          # Keyed on uv.lock (+ restore-keys fallback) by the action itself;
-          # the hand-rolled actions/cache step had no restore-keys, so any
-          # lockfile change was a cold cache every run.
           enable-cache: true
 
-      - name: Sync dependencies (frozen lockfile, browser extra for the fallback tests)
-        run: uv sync --frozen --extra browser
+      - name: Sync locked dependencies
+        run: uv sync --locked --extra browser
 
-      # Each suite is its own step so a red one names itself in the checks UI.
-      # DATA_DIR is inline per step: a fresh empty dir, so migrations run at
-      # import and the suite seeds its own state.
-      - name: test_audit_findings (static checks)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_audit_findings.py
-      - name: check_architecture (app-module import DAG + app.py ratchet)
-        run: PYTHONPATH=. .venv/bin/python scripts/check_architecture.py
-      # gates.sh has always run this, so the local bar could go red while CI
-      # stayed green on the exact same tree.
-      - name: check_docs (docs must not contradict the code)
-        run: PYTHONPATH=. .venv/bin/python scripts/check_docs.py
-      # Unit 8.2. Icons drift silently: a stale 1024 declared as 512 installs
-      # badly on Android and nobody notices until a home-screen icon looks wrong.
-      # Reads real IHDR bytes + the template wiring, and self-tests its own
-      # ability to fail on every run.
-      - name: check_icons (manifest + template wiring + real IHDR sizes)
-        run: PYTHONPATH=. .venv/bin/python scripts/check_icons.py
-      # W7.3b. A class NEITHER stylesheet contains (bottom-20, shadow-lg,
-      # btn-circle) passed a stylesheet-vs-stylesheet diff and shipped a button
-      # 2400px off-screen. This one starts from web/src instead.
-      - name: check_css_classes (every class web/src writes has a CSS rule)
-        run: PYTHONPATH=. .venv/bin/python scripts/check_css_classes.py
-      - name: test_app_factory (create_app isolation)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_app_factory.py
-      # The verdict a dashboard asks for instead of reading its own data-ts.
-      - name: test_data_state_route (GET /api/data/state)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_data_state_route.py
-      - name: test_exams (end-sem parser)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exams.py
-      - name: test_exams_view (exam card view model)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exams_view.py
-      - name: test_exam_day_today (exam day replaces ticker + hero)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exam_day_today.py
-      - name: test_tt_history (timetable edit log)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_tt_history.py
-      - name: test_tt_hero (hero attendance join passthrough)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_tt_hero.py
-      - name: test_tt_island_live (island marks one running period)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_tt_island_live.py
-      - name: test_relogin_save (mid-scrape relogin)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_relogin_save.py
-      - name: test_fernet_rotation (FERNET_KEYS MultiFernet + rotate script)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_fernet_rotation.py
-      - name: test_official_tt (portal formId-10 parser + contract)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_official_tt.py
-      - name: test_assets_dist_url (dist entry must equal the URL its chunks import)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_assets_dist_url.py
-      - name: test_offline_shell (offline shell carries structure but no PII)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_offline_shell.py
-      - name: test_logout_wipes_caches (logout clears every cache, not just CACHE_NAME)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_logout_wipes_caches.py
-      # W7.5-1 + W7.5-5 at the source level: no page markup in the precache
-      # manifest, the push handler still there, and skipWaiting() still guarded
-      # to a first install. A rebuild regenerates app/static/sw.js, so these are
-      # cheap to lose and invisible to a green browser run.
-      - name: test_sw_precache_no_html (no page markup precached; push + guarded skipWaiting)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_sw_precache_no_html.py
-      - name: test_sessions (session lifecycle contract)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_sessions.py
-      - name: test_account_delete (schema-driven account-deletion residue)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_account_delete.py
-      - name: test_login_reject (rejection classifier + quotas)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_login_reject.py
-
-      - name: test_scope_only_mode (PORTAL_LOGIN off - no portal traffic, users row created)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_only_mode.py
-      - name: test_telemetry_trap (the currentDomain bot trap)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_telemetry_trap.py
-      - name: test_login_hardening (WAF/secureToken/captcha-403/per-IP budget)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_login_hardening.py
-      - name: test_state_classes (rate/progress/portal-health locks + pruning)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_state_classes.py
-      - name: test_fault_handling (corrupt-row degradation)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_fault_handling.py
-      - name: test_logging_telemetry (ntfy/rotation/scrub)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_logging_telemetry.py
-      - name: test_metrics (observability counters + /internal/metrics auth)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_metrics.py
-      - name: test_observability_assets (ops stack guard rails)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_observability_assets.py
-      - name: test_activity_by_hour (people per hour-of-day, not series)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_activity_by_hour.py
-      - name: test_sync_cache (refresh cache window + per-netid single flight)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_sync_cache.py
-      - name: test_sync_queue (bounded wait + priority + budget buckets)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_sync_queue.py
-      - name: test_canary_sync (canary_sync.sh end-to-end)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_canary_sync.py
-      - name: test_marks_view (marks view model)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_marks_view.py
-      - name: test_settings_push_ssr (reminder card first paint)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_settings_push_ssr.py
-      - name: test_layout (card/widget engine)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_layout.py
-      - name: test_css_safelist (render-time classes exist in app.css)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_css_safelist.py
-      - name: test_perf_budget (third-party-free pages, cache headers, reload sites)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_perf_budget.py
-      # W5.5's grep gate: the hybrid is GONE from the served tree and from the
-      # workbox precache, not merely unreferenced by the templates. Comments in
-      # web/src and tests/ that name the deleted files are the record of the
-      # deletion and are deliberately out of scope (see the suite's docstring).
-      - name: test_legacy_gone (no live reference to the deleted legacy scripts)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_legacy_gone.py
-      - name: test_attendance_view (attendance view model)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_attendance_view.py
-      - name: test_att_firstpaint (no stale Absences card during a scope sync)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_att_firstpaint.py
-      - name: test_feedback (harvester + opt-in plan)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_feedback.py
-      - name: test_push_calc (due window + blocks)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_push_calc.py
-      - name: test_push_store (claims + at-most-once)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_push_store.py
-      - name: test_push_send (mocked pywebpush)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_push_send.py
-      - name: test_push_tick (tick auth + allowlist)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_push_tick.py
-      - name: test_push_api (push REST endpoints)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_push_api.py
-      - name: test_login_guide_static (login flow, source level)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_login_guide_static.py
-      - name: test_supply_chain (image tags + scan workflow pins)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_supply_chain.py
-      - name: healthz
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_healthz.py
-      - name: test_db_concurrency (db() lock timeout + journal mode)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_db_concurrency.py
-      - name: test_db_layer (request-scoped connection + transaction isolation)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_db_layer.py
-      - name: test_cross_site_guard (cross-site POST refused, same-origin allowed)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_cross_site_guard.py
-      - name: test_route_auth (every non-public route refuses anonymous)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_route_auth.py
-      - name: test_comment_balance (no orphaned CSS comment)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_comment_balance.py
-      - name: test_captcha_dataset (captcha image+OCR pairs written only on a confirmed login)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_captcha_dataset.py
-      - name: test_auto_sync (dashboard refreshes stale portal data)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_auto_sync.py
-      - name: test_product_analytics (visit beacon + analytics recording)
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_product_analytics.py
-      - name: test_scope_client (SCOPE wire, toggles, m018, cold sync, Tools gate)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_client.py
-      - name: test_scope_academics (Academics tab, CGPA math + feature gate)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_academics.py
-      # These four suites existed and passed but were never wired into CI
-      # (found by an independent docs/gate review). Each needs PYTHONPATH=.
-      - name: test_hourwise_join (hourwise rows joined to the timetable)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_hourwise_join.py
-      - name: test_scope_campus (SCOPE campus tab + alive-empty fixtures)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_campus.py
-      - name: test_scope_fees (SCOPE fees ledger + dues math)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_fees.py
-      - name: test_scope_profile (SCOPE profile enrichment + Settings merge)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_profile.py
-      - name: test_scope_sync_backoff (a dead upstream is not re-kicked every visit)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_sync_backoff.py
-      - name: test_readpath_netid (P7.1 offline read path — data-netid is the cache key)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_readpath_netid.py
-      # P10.1 rollback flag, BOTH directions on EVERY panel route: PREACT_ISLANDS
-      # unset must still hydrate (default ON), and off must degrade to
-      # server-rendered panels, not a 500 — and must differ from ON by the module
-      # tag only, so neither direction can silently lose a section.
-      - name: test_rollback_flag (PREACT_ISLANDS, both directions, all 8 routes)
-        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_rollback_flag.py
-      # The vision gate's own three states, against a stub provider: a 503 must
-      # read UNREACHABLE, a broken page must read REAL UI REGRESSION.
-      - name: test_vision_verify (a provider outage is not a UI regression)
-        run: .venv/bin/python tests/unit/test_vision_verify.py
+      # One command, same as local: ruff over the whole repo, actionlint,
+      # lockfile freshness, static architecture/docs/asset gates, and pytest
+      # discovery of every tests/unit test. A new test file runs here with no
+      # workflow edit; zero collection or an unexpected skip fails the job.
+      - name: just check-unit
+        run: uv run --locked just check-unit
 
   docker:
     runs-on: ubuntu-latest
@@ -406,96 +238,59 @@ jobs:
             echo "heavy=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The old single job was five unrelated gates in one 12-minute box, so a PR
-  # verdict waited on the slowest of them. Four parallel legs share the same
-  # setup and each ends near 6 minutes. The `e2e` job below keeps the required
-  # check's name.
-  e2e-legs:
+  # Browser e2e: pytest discovers tests/e2e; fixtures own their servers, free
+  # ports and cleanup. One job instead of a per-file step list, so a test added
+  # in the right directory runs here with no workflow edit. The legacy drivers
+  # (a11y, stress, offline proof) were converted into this suite too.
+  #
+  # The three engines are a browser MATRIX, not a test list: OPENSRM_E2E_ENGINES
+  # widens the offline-paint tests the same way ENGINES did for
+  # scripts/offline_proof.sh. Locally the default is chromium.
+  e2e:
     needs: [changes]
-    # always(): a failed `changes` job must not skip the legs. Its empty output
+    # always(): a failed `changes` job must not skip the gate. Its empty output
     # is not 'false', so everything runs.
     if: always() && needs.changes.outputs.heavy != 'false'
-    strategy:
-      fail-fast: false
-      matrix:
-        # browser: 27 HTTP suites + self-booting DUTs        (~204s)
-        # vision:  golden drift + 9 routes x 2 widths, model (~150s)
-        # offline: 3 engines + the nine-route network cut    (~187s)
-        # a11y:    axe/Tab stress, push DUTs, dut coverage   (~41s)
-        leg: [browser, vision, offline, a11y]
     runs-on: ubuntu-latest
-    # 15 min was enough for one engine. W8.4 runs the offline proof three times
-    # (each with its own server boot, since the offline leg kills it on purpose)
-    # and apt-installs webkit's GTK4 deps; the measured job was 5m49s before the
-    # third engine could actually launch.
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # zizmor: nothing after checkout needs the token in .git/config.
           persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          # Keyed on uv.lock (+ restore-keys fallback) by the action itself;
-          # the hand-rolled actions/cache step had no restore-keys, so any
-          # lockfile change was a cold cache every run.
           enable-cache: true
 
-      - name: Sync dependencies (frozen lockfile, browser extra for the DUTs)
-        run: uv sync --frozen --extra browser
+      - name: Sync locked dependencies
+        run: uv sync --locked --extra browser
 
-      # The cache path MUST equal PLAYWRIGHT_BROWSERS_PATH below. Setting the
-      # env var moves the install target, so caching the default
-      # ~/.cache/ms-playwright saved a directory nothing ever wrote to.
+      # The cache path MUST equal PLAYWRIGHT_BROWSERS_PATH below: setting the
+      # env var moves the install target.
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pw-browsers
-          # One cache per leg: four legs writing one key means three miss.
-          key: pw-${{ runner.os }}-${{ matrix.leg }}-${{ hashFiles('uv.lock') }}
+          key: pw-${{ runner.os }}-e2e-${{ hashFiles('uv.lock') }}
 
-      # Headless shell only — these suites never need a headed browser.
-      # Same PLAYWRIGHT_BROWSERS_PATH as the run steps below: the browser must
-      # land where the suites look for it.
-      #
-      # W8.4: webkit and firefox are here for the offline proof's engine matrix
-      # (scripts/offline_proof.sh, ENGINES on its step). The offline path is
-      # where the three engines genuinely differ — service-worker lifetime over
-      # a dead origin, Cache API storage partitioning, secure-context rules — so
-      # a Chromium-only run proves one third of what the card asks for. These
-      # two come from `playwright install` proper (there is no --only-shell for
-      # them).
-      #
-      # --with-deps is REQUIRED for webkit — its build is webkit-ubuntu-26.04
-      # and the runner is 24.04, so launch fails with "Host system is missing
-      # dependencies". But plain --with-deps installs a 177-package superset (a
-      # full X11 + GStreamer tree) and ate the entire job timeout on its own.
-      # The real gap is the ten libraries the launcher names, so install those
-      # and let apt resolve their dependencies.
-      #
-      # firefox gets no --with-deps: it launched fine on the stock runner
-      # (measured — it painted every route in the first matrix run), so only the
-      # download is needed.
-      # Chromium only: the browser, vision and a11y legs never launch webkit or
-      # firefox, so installing all three cost ~48s in each of them.
-      - name: Install Playwright chromium (shell only)
-        if: matrix.leg != 'offline'
+      # Headless shell for chromium. webkit/firefox come from `playwright
+      # install` proper: the offline-paint engine matrix is where they differ
+      # (service-worker lifetime over a dead origin, Cache API partitioning).
+      - name: Install Playwright browsers
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: .venv/bin/playwright install --only-shell chromium
+        run: |
+          .venv/bin/playwright install --only-shell chromium
+          .venv/bin/playwright install webkit firefox
 
-      - name: WebKit system libraries (the 10 the launcher names)
-        if: matrix.leg == 'offline'
+      # WebKit's launcher names ten missing libraries on the 24.04 runner;
+      # install those and let apt resolve their dependencies. libx264's package
+      # name carries the soname version, so resolve it rather than hardcode it.
+      - name: WebKit system libraries
         run: |
           sudo apt-get update -qq
-          # libx264's package name carries the soname version (164 on 24.04,
-          # 165 on 26.04), so resolve it rather than hardcode it.
           X264=$(apt-cache search --names-only '^libx264-[0-9]+$' | head -1 | cut -d' ' -f1)
-          # The launcher names the exact missing libs at runtime. Iteration 1 named
-          # 10 libs; this build (webkit-ubuntu-26.04 on 24.04 runner) names only
-          # these three after the 10 are installed. Install those too.
           sudo apt-get install -y -qq --no-install-recommends \
             libgtk-4-1 libgraphene-1.0-0 libevent-2.1-7t64 libopus0 \
             libgstreamer-plugins-base1.0-0 libgstreamer1.0-0 \
@@ -503,61 +298,77 @@ jobs:
             libmanette-0.2-0 libgles2 libavif16 "${X264:-libx264-164}" \
             libflite1 libsoup-3.0-0 libwayland-server0
 
-      - name: Install Playwright webkit and firefox
-        if: matrix.leg == 'offline'
+      - name: Browser e2e (pytest discovery)
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: |
-          .venv/bin/playwright install --only-shell chromium
-          .venv/bin/playwright install webkit firefox
+          OPENSRM_E2E_ENGINES: chromium,webkit,firefox
+        run: uv run --locked just e2e
 
-      # W3.3 golden drift gate: re-capture the 8 routes and diff them against the
-      # committed tests/golden/v3, naming every file that moved (and for the first
-      # text artifacts, the changed line and column). It lives in THIS job and not
-      # in unit: it boots gunicorn and drives chromium, and the browsers are already
-      # installed here. --no-screens is deliberate — the goldens were captured on
-      # the laptop, and PNG bytes encode the capture host's font stack, so only
-      # dom/, api/, routes.json and metrics.json are byte-comparable across hosts.
-      #
-      # FIRST run step on purpose: it is the cheapest signal in the job and it must
-      # not be skipped because something else failed. Measured: a one-word UI change
-      # failed the browser suites first and this step never ran, turning "the gate
-      # says what drifted" into "some DUT is red".
-      - name: Golden drift (tests/golden/v3 --check)
-        if: matrix.leg == 'vision'
+      - name: Collect failure logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-failure-logs
+          path: |
+            /tmp/opensrm-pytest-e2e.log
+            /tmp/suite-*.log
+            /tmp/gunicorn*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Golden drift + vision verdicts. Chromium only: the goldens are captured on
+  # the laptop and only dom/api/routes/metrics are byte-comparable across hosts.
+  vision:
+    needs: [changes]
+    if: always() && needs.changes.outputs.heavy != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Sync locked dependencies
+        run: uv sync --locked --extra browser
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/pw-browsers
+          key: pw-${{ runner.os }}-vision-${{ hashFiles('uv.lock') }}
+
+      - name: Install Playwright chromium (shell only)
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        # --out is explicit so the NEXT step can judge the same pixels: one
-        # browser pass, two gates. Without it the capture lands in a random
-        # mkdtemp tree and the vision step would have to drive chromium again.
+        run: .venv/bin/playwright install --only-shell chromium
+
+      # FIRST run step: the cheapest signal, and it must not be skipped because
+      # a browser suite failed. --out is explicit so the NEXT step judges the
+      # same pixels: one browser pass, two gates.
+      - name: Golden drift (tests/golden/v3 --check)
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: bash scripts/capture_golden.sh --check --no-screens --out "$RUNNER_TEMP/golden-ci"
 
-      # W8.3: the screenshots finally get LOOKED AT. The drift gate has always
-      # run with --no-screens (PNG bytes encode the capture host's font stack),
-      # so tests/golden/v3/screens - 27 committed images - were decoration: no
-      # gate, anywhere, ever compared them to anything. A vision model now
-      # judges every route at mobile and desktop width for the breakage a byte
-      # diff cannot see (blank panel, clipped content, blocks drawn on top of
-      # each other), and writes a verdict file per pair.
-      #
       # It FAILS the job when a pair is not a MATCH, and also when it cannot
-      # run at all: a missing key is a red step, never a skip - a verification
-      # that silently does not happen is the exact defect this step exists to
-      # end. Reuses the capture the drift gate just made.
-      # Fork PRs get no repository secrets (GitHub never exposes them to
-      # pull_request runs from a fork), so the key is absent there by
-      # construction and the step would red for a reason the contributor cannot
-      # fix. Same guard the GHCR upgrade smoke uses. Any PR from a branch in
-      # THIS repo - which is how every change to this repo lands - still runs it.
+      # run at all: a missing key is a red step, never a skip. Fork PRs get no
+      # repository secrets, so the key is absent there by construction; any PR
+      # from a branch in THIS repo still runs it.
       - name: Vision verification (8 routes x mobile/desktop, real model)
-        if: matrix.leg == 'vision' && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.GEMINI_API_KEY != '')
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.GEMINI_API_KEY != ''
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: .venv/bin/python scripts/vision_verify.py --capture-dir "$RUNNER_TEMP/golden-ci" --out "$RUNNER_TEMP/vision"
 
       - name: Vision verdicts + the pixels the model saw
-        if: matrix.leg == 'vision' && (always())
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vision-verdicts
@@ -566,184 +377,6 @@ jobs:
             ${{ runner.temp }}/golden-ci/screens/*.png
           if-no-files-found: warn
           retention-days: 7
-
-      # SCOPE_FEATURES is DERIVED from the app's own registry, never hand-copied.
-      # The feature list and the env that enables it used to be two literals that
-      # had to agree by hand; a new slug in app/scope/ops.py:FEATURES would leave
-      # four panels 404ing while the suites that seed them went red for no
-      # visible reason. One source of truth, exported to the rest of the job.
-      - name: SCOPE_FEATURES from app.scope.ops.FEATURES
-        run: |
-          set -eu
-          SCOPE=$(PYTHONPATH=. .venv/bin/python -c 'from app.scope.ops import FEATURES; print(",".join(FEATURES))')
-          echo "SCOPE_FEATURES=$SCOPE" >> "$GITHUB_ENV"
-          echo "SCOPE_FEATURES=$SCOPE"
-
-      # One gunicorn backs all of these; every suite asserts the listener is
-      # its own server (require_own_server) before it tests anything.
-      # test_route_panels seeds a fabricated SCOPE blob and asserts the four
-      # data-gated panels render, so the server needs the features the blob
-      # answers — without this its four gated routes 404 and "no sibling
-      # panel leaked" passes on an empty page (the F6 hole).
-      - name: Browser suites that need a server
-        if: matrix.leg == 'browser'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: |
-          bash scripts/ci_e2e_http.sh \
-            test_sw test_xss test_navbar test_route_panels test_panel_api test_marks_dut test_personal \
-            test_background_dut \
-            test_nav_routes \
-            test_sync_data_dut \
-            test_refresh_wiring \
-            test_copy_rearm \
-            test_att_view_rearm \
-            test_touchfeel_dut \
-            test_lowtier_dut \
-            test_pull_dut \
-            test_perf_budget_e2e \
-            test_delete_dut \
-            test_att_dut test_feedback_dut test_feedback_contrast test_login_guide_check \
-            test_fees_dut test_scope_profile_dut \
-            test_widget_parity_dut \
-            test_page_chrome_dut \
-            test_scope_first_paint \
-            test_island_api
-
-      - name: test_dash_fit (dashboard fit DUT, self-booting)
-        if: matrix.leg == 'browser'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_dash_fit.py
-
-      - name: test_dut_official_tt (official timetable DUT, self-booting)
-        if: matrix.leg == 'browser'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_dut_official_tt.py
-
-      # The timetable EDITOR, which nothing else covers: the suite boots its OWN
-      # two servers with TIMETABLE_EDITOR pinned enabled then archived, so it
-      # cannot ride the shared server above (ci_e2e_http.sh pins no such env and
-      # the suite sets DATA_DIR at import). After W5.4 deletes timetable.js this
-      # step is the only thing between us and a silent editor break.
-      - name: test_timetable_edit_dut (timetable editor DUT, self-booting)
-        if: matrix.leg == 'browser'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_timetable_edit_dut.py
-
-      # The offline read path: online visit writes the cache, then the SAME
-      # server is killed and the page must still paint. Boots its own server on
-      # 18183 (nothing above holds that port), so it needs no fixture here.
-      # The script exits non-zero when any leg fails, which is the whole point
-      # of this step — a gate that cannot fail is worse than no gate.
-      #
-      # W8.4: ENGINES puts route_paint.py AND offline_paint.py through all three
-      # engines. Each engine gets its own server boot because the offline leg
-      # kills it on purpose. Roughly 3x this step's old wall time; the job's
-      # timeout-minutes (line 324) has the headroom.
-      - name: Offline read path, 3 engines (scripts/offline_proof.sh)
-        if: matrix.leg == 'offline'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-          ENGINES: chromium webkit firefox
-        run: bash scripts/offline_proof.sh
-
-      # W6.3: the network-cut suite. All eight routes with the network cut
-      # against the BUILT dist, two-student isolation on one device, and FOUR
-      # separately named logout wipe assertions (IndexedDB rows, Cache API
-      # shell/PII, push subscription, Web Storage). Self-booting: own DATA_DIR,
-      # own gunicorn on a free port, and it derives SCOPE_FEATURES itself instead
-      # of inheriting this job's copy, so a drift in the env cannot make it pass
-      # on four 404s.
-      - name: Network-cut suite, eight routes (test_offline_routes.py)
-        if: matrix.leg == 'offline'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: .venv/bin/python tests/e2e/test_offline_routes.py
-
-      # Accessibility (axe-core over 8 routes + a live Tab walk and a focus-ring
-      # check) and stress (slow link, flaky API, repeated reloads, offline
-      # flapping, a 4x-throttled client under heap churn). Both need a seeded,
-      # LOGGED-IN server, so they share one boot in scripts/a11y_stress.sh —
-      # the same script gates.sh runs locally.
-      #
-      # PORT 18188 on purpose: run_push_duts.sh below owns 18185-18187.
-      - name: Accessibility + stress (scripts/a11y_stress.sh)
-        if: matrix.leg == 'a11y'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-          PORT: '18188'
-        run: VENV="$PWD/.venv" bash scripts/a11y_stress.sh
-
-      # Boots its own three gunicorn instances (18185 unconfigured /
-      # 18186 push-enabled / 18187 same DB with push env stripped) and runs
-      # test_push_sw + test_push_ui against them.
-      - name: Push DUTs (test_push_sw + test_push_ui)
-        if: matrix.leg == 'a11y'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: VENV="$PWD/.venv" bash tests/e2e/run_push_duts.sh
-
-      # dut_suite.sh (gates.sh's local DUT runner) deliberately has no step of
-      # its own here: every suite it lists already runs in this workflow via
-      # ci_e2e_http.sh, which is why dut_suite.sh exists for the LOCAL bar. This
-      # step asserts that coverage instead of trusting a comment — if a DUT is
-      # added to dut_suite.sh and not to the list above, CI goes red here rather
-      # than the new script being silently untested on the runner forever.
-      # It greps the whole file, so the suites may sit in any leg.
-      - name: dut_suite.sh coverage (every DUT runs in this workflow)
-        if: matrix.leg == 'a11y'
-        run: |
-          set -eu
-          WANT=$(grep -oE 'SCRIPTS="[^"]*"' scripts/dut_suite.sh \
-                 | tr -d '"' | sed 's/^SCRIPTS=//')
-          MISSING=""
-          for s in $WANT; do
-            grep -qE "\\b$s\\b" .github/workflows/tests.yml || MISSING="$MISSING $s"
-          done
-          if [ -n "$MISSING" ]; then
-            echo "::error::dut_suite.sh runs scripts this CI job does not:$MISSING"
-            echo "Add them to the ci_e2e_http.sh step above, or CI never runs them."
-            exit 1
-          fi
-          echo "dut_suite.sh's $(echo "$WANT" | wc -w) DUT scripts all run in this job"
-
-      - name: Collect failure logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-failure-logs-${{ matrix.leg }}
-          path: |
-            /tmp/suite-*.log
-            /tmp/gunicorn-ci.log
-            /tmp/gun-*.log
-            /tmp/golden-check-*/
-            ${{ github.workspace }}/golden-ci/**
-          if-no-files-found: ignore
-          retention-days: 7
-
-
-  # Branch protection requires a check NAMED `e2e`. The work moved into four
-  # matrix legs, so this job keeps the name and reports their combined result.
-  e2e:
-    needs: [e2e-legs]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Every e2e leg passed
-        env:
-          RESULT: ${{ needs.e2e-legs.result }}
-        run: |
-          set -eu
-          case "$RESULT" in
-            success|skipped) echo "e2e legs: $RESULT" ;;
-            *) echo "::error::e2e legs: $RESULT"; exit 1 ;;
-          esac
   # web/ — the Preact islands. Nothing else in this file touches TypeScript, so
   # before this job a type error or a broken island could merge with every
   # workflow green. Runs the same three gates the local build does, via one

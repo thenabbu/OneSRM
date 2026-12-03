@@ -14,37 +14,22 @@ Measured on prod: the panel read 11 while 1 person had been active in the last
 5 minutes and 3 in the last hour.
 
 The replacement metric is built from usage_events instead of a counter, so these
-tests attack the query and the render path directly.
-
-Runner style: plain script, check(name, fn), self-contained (temp SQLite, no
-server, no network). CI: tests.yml unit job.
+tests attack the query and the render path directly. No server, no network.
 """
-import os
 import sqlite3
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import pytest
 
-from app import metrics, observability  # noqa: E402
-
-FAILS = []
-TOTAL = [0]
+from app import metrics, observability
 
 # 2026-06-15 00:00 IST as a UTC epoch. Fixed so the buckets are checkable.
 BASE_IST = 1781461800
 
 
-def check(name, fn):
-    TOTAL[0] += 1
-    try:
-        fn()
-        print(f"  ok  {name}")
-    except AssertionError as e:
-        FAILS.append(name)
-        print(f"FAIL  {name}: {e}")
-    except Exception as e:
-        FAILS.append(name)
-        print(f"FAIL  {name}: raised {type(e).__name__}: {e}")
+@pytest.fixture
+def isolated_gauge_families(monkeypatch):
+    """Gauge registrations are process-global; keep each test's to itself."""
+    monkeypatch.setattr(metrics, "_gauge_fams", dict(metrics._gauge_fams))
 
 
 def _db():
@@ -73,7 +58,7 @@ def _by_hour(conn, now):
         observability._now_sql = real
 
 
-def case_counts_people_not_events():
+def test_counts_people_not_events_or_series():
     c = _db()
     for _ in range(5):
         _ev(c, BASE_IST + 9 * 3600, "alice")          # 09:00, five events
@@ -84,7 +69,7 @@ def case_counts_people_not_events():
     assert len(got) == 1, f"only one hour has data, got {sorted(got)}"
 
 
-def case_uses_ist_not_utc():
+def test_buckets_are_ist_hour_of_day_not_utc():
     c = _db()
     # 2026-06-15 18:30 UTC == 2026-06-16 00:00 IST -> bucket "00".
     utc = 1781548200
@@ -94,7 +79,7 @@ def case_uses_ist_not_utc():
         f"18:30 UTC is 00:00 IST, expected bucket 00, got {sorted(got)}")
 
 
-def case_window_excludes_old_rows():
+def test_seven_day_window_excludes_old_rows():
     c = _db()
     now = BASE_IST + 2 * 86400 + 6 * 3600
     _ev(c, now - 8 * 86400, "ancient")   # 8 days back -> outside the 7d window
@@ -103,7 +88,7 @@ def case_window_excludes_old_rows():
     assert got == {"05": 1}, f"only the 05:00 row counts, got {got}"
 
 
-def case_future_rows_ignored():
+def test_future_dated_rows_are_ignored():
     """A row stamped after `now` must not count.
 
     Clock skew (or a restored backup from a box with a fast clock) would
@@ -117,7 +102,7 @@ def case_future_rows_ignored():
     assert got == {"05": 1}, f"the future row leaked in, got {got}"
 
 
-def case_anonymous_excluded():
+def test_anonymous_traffic_is_not_a_person():
     c = _db()
     _ev(c, BASE_IST + 3600, "")                  # logged-out traffic
     _ev(c, BASE_IST + 3600, "dave")
@@ -126,28 +111,16 @@ def case_anonymous_excluded():
         f"anonymous must not count as a person, got {got}")
 
 
-def case_unreadable_source_renders_nothing():
+def test_unreadable_source_renders_no_series(isolated_gauge_families):
     """A dead DB must produce NO lines, never a page of zeroes."""
     metrics.gauge_family("opensrm_test_broken", lambda: None)
     text = metrics.render()
     assert "opensrm_test_broken" not in text, "a None family must render nothing"
 
 
-def case_series_is_renderable():
+def test_hour_series_renders_with_labels(isolated_gauge_families):
     metrics.gauge_family("opensrm_test_hours",
                          lambda: [((("hour", "07"),), 3), ((("hour", "09"),), 1)])
     text = metrics.render()
     assert 'opensrm_test_hours{hour="07"} 3' in text, text[-400:]
     assert 'opensrm_test_hours{hour="09"} 1' in text, text[-400:]
-
-
-check("counts people, not events or series", case_counts_people_not_events)
-check("buckets are IST hour-of-day, not UTC", case_uses_ist_not_utc)
-check("7-day window excludes old rows", case_window_excludes_old_rows)
-check("future-dated rows are ignored", case_future_rows_ignored)
-check("anonymous traffic is not a person", case_anonymous_excluded)
-check("unreadable source renders no series", case_unreadable_source_renders_nothing)
-check("hour series renders with labels", case_series_is_renderable)
-
-print(f"\n{TOTAL[0] - len(FAILS)}/{TOTAL[0]} passed")
-sys.exit(1 if FAILS else 0)

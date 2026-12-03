@@ -7,9 +7,9 @@ record of the deletion rather than a use of it.
 
   * `web/src/**` -- ~30 provenance comments ("ported out of dash.js:165-185")
     that explain WHY each module exists. Deleting them deletes the reason.
-  * `tests/` and `tests/golden/v2` -- the suites assert the absence (that is
-    their job) and v2 is a dated capture of the OLD build: an artefact, not
-    code. v3 carries none of these names.
+  * `tests/` -- the suites assert the absence (that is their job). The old
+    `tests/golden/v2` capture of the OLD build was removed in the Phase 0
+    repository-hygiene pass; v3 carries none of these names.
   * `notes/` and `docs/` -- the mission's decision log.
 
 So this gate is scoped on LIVE REFERENCES, not on the token:
@@ -40,37 +40,33 @@ So this gate is scoped on LIVE REFERENCES, not on the token:
 Break-proved the honest way: re-adding `<script defer src="{{ asset('dash.js')
 }}">` to a template turns check 1 red, and putting the bare word in a comment
 does not -- which is the distinction this file exists to keep.
-
-Run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_legacy_gone.py
 """
 import os
 import re
-import shutil
-import sys
-import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, REPO)
-DATA = tempfile.mkdtemp(prefix="osrm-legacy-")
-os.environ["DATA_DIR"] = DATA
-import atexit  # noqa: E402
-
-atexit.register(shutil.rmtree, DATA, ignore_errors=True)
 
 TEXT_EXT = (".py", ".html", ".js", ".ts", ".tsx", ".css", ".json", ".sh", ".md",
             ".yml", ".yaml", ".txt", ".jsx")
 
-fails = []
-total = [0]
-
-
-def check(name, ok, detail=""):
-    total[0] += 1
-    # detail is a failure explanation, never decoration: a passing line that
-    # also prints "[]" reads as a warning and trains the reader to skip it.
-    print(("PASS " if ok else "FAIL ") + name + (f" -- {detail}" if detail and not ok else ""))
-    if not ok:
-        fails.append(name)
+# `\b` after `.js` is load-bearing: timetable.json and timetable.js.map both
+# start with timetable.js and neither is a legacy JS reference. The positive
+# control below asserts that this boundary still holds against a real
+# timetable.json in the tree.
+LEGACY_JS = re.compile(r"(?:dash|timetable)\.js\b", re.I)
+# In a JS/CSS/JSON file the name can only be LIVE inside a string literal (a
+# script tag does not exist there, and prose does not carry quotes around it).
+QUOTED_REF = re.compile(r"""["'][^"'\n]*(?:dash|timetable)\.js[^"'\n]*["']""", re.I)
+# Jinja {# #} and HTML <!-- --> are how a template documents a decision. Two
+# comments in this tree name dash.js on purpose, explaining the load order and
+# the Tailwind safelist they protect -- deleting the name would delete the
+# reason. Comments are stripped for the HTML pass only: a script tag cannot
+# live inside one, so this cannot hide a real reference.
+JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+SOFTREFRESH_LIVE = re.compile(r"(?:\bsoftRefresh\s*\(|window\.softRefresh\b"
+                              r"|\bsoftRefresh\s*=\s*function|\.softRefresh\s*=)")
+SERVED = ("app/templates", "app/static")
 
 
 def walk(roots, skip=()):
@@ -89,26 +85,6 @@ def walk(roots, skip=()):
                     continue
 
 
-# ── the patterns ───────────────────────────────────────────────────────────
-# `\b` after `.js` is load-bearing: timetable.json and timetable.js.map both
-# start with timetable.js and neither is a legacy JS reference. Check 6 asserts
-# that this boundary still holds against a real timetable.json in the tree.
-LEGACY_JS = re.compile(r"(?:dash|timetable)\.js\b", re.I)
-# In a JS/CSS/JSON file the name can only be LIVE inside a string literal (a
-# script tag does not exist there, and prose does not carry quotes around it).
-QUOTED_REF = re.compile(r"""["'][^"'\n]*(?:dash|timetable)\.js[^"'\n]*["']""", re.I)
-# Jinja {# #} and HTML <!-- --> are how a template documents a decision. Two
-# comments in this tree name dash.js on purpose, explaining the load order and
-# the Tailwind safelist they protect -- deleting the name would delete the
-# reason. Comments are stripped for the HTML pass only: a script tag cannot
-# live inside one, so this cannot hide a real reference.
-JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
-HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
-SOFTREFRESH_LIVE = re.compile(r"(?:\bsoftRefresh\s*\(|window\.softRefresh\b"
-                              r"|\bsoftRefresh\s*=\s*function|\.softRefresh\s*=)")
-SERVED = ("app/templates", "app/static")
-
-
 def code_only(rel, text):
     """The file with its prose comments removed; JS line comments are left
     alone (a minified bundle is one line, and stripping `//` would cut it short
@@ -118,69 +94,67 @@ def code_only(rel, text):
     return text
 
 
-# ── 1. the served tree carries no reference to a deleted script ────────────
-hits = []
-for rel, text in walk(SERVED, skip=("node_modules",)):
-    stripped = code_only(rel, text)
-    pat = LEGACY_JS if rel.endswith(".html") else QUOTED_REF
-    for m in pat.finditer(stripped):
-        hits.append(f"{rel}: {m.group(0)[:60]}")
-check("no script/asset()/quoted path names dash.js or timetable.js in the served tree",
-      not hits, "; ".join(sorted(set(hits))[:5]))
+def test_no_served_reference_to_a_deleted_script():
+    hits = []
+    for rel, text in walk(SERVED, skip=("node_modules",)):
+        stripped = code_only(rel, text)
+        pat = LEGACY_JS if rel.endswith(".html") else QUOTED_REF
+        for m in pat.finditer(stripped):
+            hits.append(f"{rel}: {m.group(0)[:60]}")
+    assert not hits, "; ".join(sorted(set(hits))[:5])
 
-# ── 2. the workbox precache names neither ─────────────────────────────────
-precache = []
-for rel in ("web/workbox-config.js", "app/static/sw.js"):
-    p = os.path.join(REPO, rel)
-    if not os.path.exists(p):
-        precache.append(f"{rel} is MISSING -- the precache can never be asserted")
-        continue
-    with open(p, encoding="utf-8", errors="ignore") as fh:
-        text = fh.read()
-    # Quoted strings only: a precache entry is always a string literal, while
-    # workbox-config.js:73 names dash.js in prose explaining format:'iife'.
-    # That comment is the reason the worker is a classic script; deleting it
-    # with the name would delete the reason.
-    for m in re.finditer(r"[\"'][^\"'\n]*(?:dash|timetable)\.js[^\"'\n]*[\"']", text):
-        precache.append(f"{rel}: {m.group(0)[:60]}")
-check("workbox precache names neither dash.js nor timetable.js",
-      not precache, "; ".join(precache[:5]))
 
-# ── 3. no softRefresh call site left ──────────────────────────────────────
-soft = []
-for rel, text in walk(SERVED + ("web/src",), skip=("node_modules",)):
-    if ".test." in rel or rel.endswith(".test.tsx"):
-        continue          # these assert the removal, by name, on purpose
-    for m in SOFTREFRESH_LIVE.finditer(text):
-        soft.append(f"{rel}: {m.group(0)[:40]}")
-check("no softRefresh() call site or window.softRefresh assignment",
-      not soft, "; ".join(soft[:5]))
+def test_workbox_precache_names_neither_legacy_script():
+    precache = []
+    for rel in ("web/workbox-config.js", "app/static/sw.js"):
+        p = os.path.join(REPO, rel)
+        if not os.path.exists(p):
+            precache.append(f"{rel} is MISSING -- the precache can never be asserted")
+            continue
+        with open(p, encoding="utf-8", errors="ignore") as fh:
+            text = fh.read()
+        # Quoted strings only: a precache entry is always a string literal,
+        # while workbox-config.js:73 names dash.js in prose explaining
+        # format:'iife'. That comment is the reason the worker is a classic
+        # script; deleting it with the name would delete the reason.
+        for m in re.finditer(r"[\"'][^\"'\n]*(?:dash|timetable)\.js[^\"'\n]*[\"']", text):
+            precache.append(f"{rel}: {m.group(0)[:60]}")
+    assert not precache, "; ".join(precache[:5])
 
-# ── 4. idiomorph is unmentionable in the served tree ──────────────────────
-morph = [rel for rel, text in walk(SERVED, skip=("node_modules",))
-         if "idiomorph" in text.lower()]
-check("idiomorph absent from the served tree", not morph, str(morph[:5]))
 
-# ── 5. the deleted files are still deleted ────────────────────────────────
-gone = [p for p in ("app/static/dash.js", "app/static/timetable.js",
-                    "app/static/vendor/idiomorph.min.js")
-        if os.path.exists(os.path.join(REPO, p))]
-check("dash.js, timetable.js and the vendored morph library do not exist",
-      not gone, str(gone))
+def test_no_softrefresh_call_site_or_assignment():
+    soft = []
+    for rel, text in walk(SERVED + ("web/src",), skip=("node_modules",)):
+        if ".test." in rel or rel.endswith(".test.tsx"):
+            continue          # these assert the removal, by name, on purpose
+        for m in SOFTREFRESH_LIVE.finditer(text):
+            soft.append(f"{rel}: {m.group(0)[:40]}")
+    assert not soft, "; ".join(soft[:5])
 
-# ── 6. positive control: the word boundary still excludes timetable.json ──
-# If someone "fixes" a future false positive by loosening the regex, this goes
-# red before the loosening can hide a real reference.
-app_py = os.path.join(REPO, "app", "app.py")
-legit = open(app_py, encoding="utf-8", errors="ignore").read() if os.path.exists(app_py) else ""
-control = "timetable.json" in legit
-check("positive control: timetable.json is still a live reference in app/app.py",
-      control, "app/app.py no longer mentions it -- re-point this control")
-check("the timetable pattern does NOT match timetable.json",
-      LEGACY_JS.search("load('timetable.json')") is None,
-      f"matched {LEGACY_JS.search('load(timetable.json)')}")
 
-print(f"\nTOTAL: {total[0]} checks | PASS {total[0]-len(fails)} | FAIL {len(fails)}")
-if fails:
-    print("FAILED: " + ", ".join(fails))
-sys.exit(1 if fails else 0)
+def test_idiomorph_absent_from_the_served_tree():
+    morph = [rel for rel, text in walk(SERVED, skip=("node_modules",))
+             if "idiomorph" in text.lower()]
+    assert not morph, str(morph[:5])
+
+
+def test_deleted_files_are_still_deleted():
+    gone = [p for p in ("app/static/dash.js", "app/static/timetable.js",
+                        "app/static/vendor/idiomorph.min.js")
+            if os.path.exists(os.path.join(REPO, p))]
+    assert not gone, str(gone)
+
+
+def test_positive_control_timetable_json_is_still_live_in_app():
+    """If someone 'fixes' a false positive by loosening the regex, this goes
+    red before the loosening can hide a real reference."""
+    app_py = os.path.join(REPO, "app", "app.py")
+    legit = open(app_py, encoding="utf-8", errors="ignore").read() \
+        if os.path.exists(app_py) else ""
+    assert "timetable.json" in legit, (
+        "app/app.py no longer mentions it -- re-point this control")
+
+
+def test_timetable_pattern_does_not_match_timetable_json():
+    assert LEGACY_JS.search("load('timetable.json')") is None, (
+        f"matched {LEGACY_JS.search('load(timetable.json)')}")

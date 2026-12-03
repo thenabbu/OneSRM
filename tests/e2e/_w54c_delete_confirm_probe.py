@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('DATA_DIR', '/tmp/osrm-w54c')
-from _seed import seed, mint_token, require_own_server  # noqa: E402
+from _seed import mint_token, require_own_server, seed  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 seed(with_payload=False)

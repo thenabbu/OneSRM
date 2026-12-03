@@ -4,20 +4,17 @@ shell), unknown widget ids render NOTHING and never 500, widget derivations
 (budget rows risk-first, teacher initials/mode, ticker states), and the
 dashboard stylesheet block the partials depend on. Red-proof: breaks if the
 grid, the guards or the derivations drift.
-Run: DATA_DIR=/tmp/osrm-layout .venv/bin/python tests/unit/test_layout.py"""
-import json, os, sys, time
-os.environ.setdefault("DATA_DIR", "/tmp/osrm-layout")
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, REPO)
+"""
+import json
+import time
+from datetime import datetime as _dt
+from datetime import timedelta as _td
+from pathlib import Path
 
-from app import app as A  # noqa: E402  (DATA_DIR first)
+import pytest
 
-results = []
-def check(name, ok, detail=""):
-    results.append((name, ok))
-    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f" — {detail}" if not ok else ""))
+REPO = Path(__file__).resolve().parent.parent.parent
 
-# ── seed: profile + marks + faculty (incl. a Practical) + attendance ───────
 PERSONAL = {"Program": "B.Tech", "Batch": "2025", "Semester": "III SEMESTER",
             "Section": "A", "Student Name": "Test Student"}
 MARKS = [{"code": "21CSC201J", "title": "DATA STRUCTURES",
@@ -44,176 +41,242 @@ COURSES = [
      "attended": 0, "max_hours": 0},
 ]
 
-c = A.db()
-c.execute("DELETE FROM component_tags")
-c.execute("""INSERT OR REPLACE INTO users(netid, password, personal_details_json,
-             marks_json, attendance_json, faculty_map_json, last_fetch)
-             VALUES('zz9999','x',?,?,?,?,?)""",
-          (json.dumps(PERSONAL), json.dumps(MARKS),
-           json.dumps({"courses": COURSES, "monthly": [], "period": None,
-                       "daily_absent": {}}),
-           json.dumps(FACULTY), int(time.time())))
-# timetable: 3 class slots on EVERY weekday (any-day ticker runs)
-gk = A._group_key(PERSONAL)
-c.execute("""INSERT OR IGNORE INTO timetable_groups(group_key, program, batch,
-             semester, section) VALUES(?, 'CSE CC', 2025, 3, 'A')""", (gk,))
-gid = c.execute("SELECT id FROM timetable_groups WHERE group_key=?", (gk,)).fetchone()[0]
-for d in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday"):
-    # periods 1..3 = class slots (period 0 is the break marker in SLOTS)
-    for p, code in ((1, "21CSC201J"), (2, "21CSC202J"), (3, "21LEM201T")):
-        c.execute("""INSERT OR IGNORE INTO timetable_slots(group_id, day, period,
-                     subject_code, subject_name, location)
-                     VALUES(?,?,?,?,?,?)""", (gid, d, p, code, "Test Subject", "R1"))
-c.commit(); c.close()
 
-TOKEN = A.make_session_token("zz9999")
-def GET(path="/"):
-    cl = A.app.test_client()
-    cl.set_cookie("srm_session", TOKEN)
-    return cl.get(path)
+@pytest.fixture
+def seeded(app):
+    """Profile + marks + faculty (incl. a Practical) + attendance + timetable."""
+    c = app.db()
+    c.execute("DELETE FROM component_tags")
+    c.execute("""INSERT OR REPLACE INTO users(netid, password, personal_details_json,
+                 marks_json, attendance_json, faculty_map_json, last_fetch)
+                 VALUES('zz9999','x',?,?,?,?,?)""",
+              (json.dumps(PERSONAL), json.dumps(MARKS),
+               json.dumps({"courses": COURSES, "monthly": [], "period": None,
+                           "daily_absent": {}}),
+               json.dumps(FACULTY), int(time.time())))
+    # timetable: 3 class slots on EVERY weekday (any-day ticker runs)
+    gk = app._group_key(PERSONAL)
+    c.execute("""INSERT OR IGNORE INTO timetable_groups(group_key, program, batch,
+                 semester, section) VALUES(?, 'CSE CC', 2025, 3, 'A')""", (gk,))
+    gid = c.execute("SELECT id FROM timetable_groups WHERE group_key=?", (gk,)).fetchone()[0]
+    for d in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday"):
+        # periods 1..3 = class slots (period 0 is the break marker in SLOTS)
+        for p, code in ((1, "21CSC201J"), (2, "21CSC202J"), (3, "21LEM201T")):
+            c.execute("""INSERT OR IGNORE INTO timetable_slots(group_id, day, period,
+                         subject_code, subject_name, location)
+                         VALUES(?,?,?,?,?,?)""", (gid, d, p, code, "Test Subject", "R1"))
+    c.commit()
+    c.close()
+    return app, gk
+
+
+@pytest.fixture
+def client(seeded):
+    app, gk = seeded
+    token = app.make_session_token("zz9999")
+
+    def get(path="/"):
+        cl = app.app.test_client()
+        cl.set_cookie("srm_session", token)
+        return cl.get(path)
+
+    return app, gk, get
+
 
 # ── 1. registry coherence ──────────────────────────────────────────────────
-expect_layout = [("day", 4, 2), ("assess", 8, None), ("people", 8, None)]
-got = [(c_["id"], c_["span"], c_.get("row_span")) for c_ in A.LAYOUT]
-check("LAYOUT spans/row_spans exact", got == expect_layout, str(got))
-ids = [w for c_ in A.LAYOUT for w in c_["widgets"]]
-check("every LAYOUT widget id registered", all(w in A.WIDGETS for w in ids),
-      str([w for w in ids if w not in A.WIDGETS]))
-check("every WIDGETS partial exists on disk",
-      all(os.path.isfile(os.path.join(REPO, "app", "templates", v["partial"]))
-          for v in A.WIDGETS.values()))
-check("min_w contract >= 250 for all widgets",
-      all(v["min_w"] >= 250 for v in A.WIDGETS.values()), str(A.WIDGETS))
-check("assess/people carry `when` guards",
-      "when" in A.LAYOUT[1] and "when" in A.LAYOUT[2])
+def test_layout_spans_exact(app):
+    expect_layout = [("day", 4, 2), ("assess", 8, None), ("people", 8, None)]
+    got = [(c_["id"], c_["span"], c_.get("row_span")) for c_ in app.LAYOUT]
+    assert got == expect_layout, str(got)
+
+
+def test_every_layout_widget_registered(app):
+    ids = [w for c_ in app.LAYOUT for w in c_["widgets"]]
+    assert all(w in app.WIDGETS for w in ids), \
+        str([w for w in ids if w not in app.WIDGETS])
+
+
+def test_every_widget_partial_exists(app):
+    assert all((REPO / "app" / "templates" / v["partial"]).is_file()
+               for v in app.WIDGETS.values())
+
+
+def test_min_width_contract(app):
+    assert all(v["min_w"] >= 250 for v in app.WIDGETS.values()), str(app.WIDGETS)
+
+
+def test_assess_people_have_when_guards(app):
+    assert "when" in app.LAYOUT[1] and "when" in app.LAYOUT[2]
+
 
 # ── 2. derivations ─────────────────────────────────────────────────────────
-views = [A._course_view(x) for x in COURSES]
-rows = A._budget_rows(views)
-check("budget rows: risk-first order + dropped empty + names + signed margin",
-      rows == [("Data Structures And Algorithms", "+3", 2),
-               ("Professional Ethics", "0", 1),
-               ("Discrete Structures", "-3", 0)], str(rows))
-tg = A._teacher_groups(A._faculty_view(FACULTY, []))
-staff0 = {s["name"]: s for s in tg[0]["staff"]}
-check("teacher initials + mode parsed (honorific stripped)",
-      staff0["Dr. Test Alpha"]["ini"] == "TA"
-      and staff0["Dr. Test Alpha"]["mode"] == "Theory"
-      and staff0["Dr. Beta Gamma"]["ini"] == "BG"
-      and staff0["Dr. Beta Gamma"]["mode"] == "Practical", str(tg))
+def test_budget_rows_risk_first(app):
+    views = [app._course_view(x) for x in COURSES]
+    rows = app._budget_rows(views)
+    assert rows == [("Data Structures And Algorithms", "+3", 2),
+                    ("Professional Ethics", "0", 1),
+                    ("Discrete Structures", "-3", 0)], str(rows)
+
+
+@pytest.fixture
+def teachers(app):
+    return app._teacher_groups(app._faculty_view(FACULTY, []))
+
+
+def test_teacher_initials_and_mode(teachers):
+    staff0 = {s["name"]: s for s in teachers[0]["staff"]}
+    assert staff0["Dr. Test Alpha"]["ini"] == "TA" \
+        and staff0["Dr. Test Alpha"]["mode"] == "Theory" \
+        and staff0["Dr. Beta Gamma"]["ini"] == "BG" \
+        and staff0["Dr. Beta Gamma"]["mode"] == "Practical", str(teachers)
+
+
+def test_honorific_spacing_normalised(teachers):
+    solo = [g for g in teachers if g["name"] == "Professional Ethics"][0]["staff"][0]
+    assert solo["name"] == "Dr. Solo Faculty", str(solo)
+
 
 # ticker states via a fake clock (seed has 3 classes every weekday)
 class FakeDT:
     @staticmethod
     def now():
-        import datetime as _dt
         return FakeDT._t
-class RealDT:  # restore helper
-    pass
-_s = A.SLOTS
-# slots for OUR seeded periods (0/1/2) — SLOTS order may lead with others
-_own = {1, 2, 3}
-_first_start = next(s["start"] for s in _s
-                    if s["type"] == "class" and s["period"] in _own)
-_last_end = [s for s in _s if s["type"] == "class" and s["period"] in _own][-1]["end"]
 
-def at(day, hhmm):
-    import datetime as _dt
-    FakeDT._t = _dt.datetime.strptime(f"2026-10-12 {hhmm}", "%Y-%m-%d %H:%M")
-    # 2026-10-12 is a Monday; strftime('%A') from FakeDT.now drives the day
-    A.datetime = type("M", (), {"now": staticmethod(lambda: FakeDT._t)})
-    return A._today_ticker(gk)
 
-import datetime as _dt
-real_dt = A.datetime
-FakeDT._t = _dt.datetime(2026, 10, 12, 9, 45)  # Monday placeholder
-mid_first = _dt.datetime.strptime(_first_start, "%H:%M") + _dt.timedelta(minutes=10)
-done_t = _dt.datetime.strptime(_last_end, "%H:%M") + _dt.timedelta(minutes=5)
-t1 = at("Monday", mid_first.strftime("%H:%M"))
-solo = [g for g in tg if g["name"] == "Professional Ethics"][0]["staff"][0]
-check("honorific spacing normalised for display",
-      solo["name"] == "Dr. Solo Faculty", str(solo))
-check("ticker in-class: state=now, prev None, next scheduled",
-      t1 and t1["state"] == "now" and t1["prev"] is None
-      and t1["now"]["code"] == "21CSC201J" and t1["next"]["code"] == "21CSC202J",
-      str(t1))
-t2 = at("Monday", done_t.strftime("%H:%M"))
-check("ticker day-done: state=done, prev = last class",
-      t2 and t2["state"] == "done" and t2["now"] is None
-      and t2["prev"]["code"] == "21LEM201T", str(t2))
-FakeDT._t = _dt.datetime(2026, 10, 18, 10, 0)  # Sunday: no timetable day
-t3 = A._today_ticker(gk)
-check("ticker weekend/no-timetable day -> None (widget hidden)", t3 is None, str(t3))
-A.datetime = real_dt
+@pytest.fixture
+def ticker(seeded, monkeypatch):
+    app, gk = seeded
+    own = {1, 2, 3}
+    first_start = next(s["start"] for s in app.SLOTS
+                       if s["type"] == "class" and s["period"] in own)
+    last_end = [s for s in app.SLOTS
+                if s["type"] == "class" and s["period"] in own][-1]["end"]
+
+    def at(day, hhmm):
+        FakeDT._t = _dt.strptime(f"2026-10-12 {hhmm}", "%Y-%m-%d %H:%M")
+        # 2026-10-12 is a Monday; strftime('%A') from FakeDT.now drives the day
+        monkeypatch.setattr(app, "datetime",
+                            type("M", (), {"now": staticmethod(lambda: FakeDT._t)}))
+        return app._today_ticker(gk)
+
+    mid_first = _dt.strptime(first_start, "%H:%M") + _td(minutes=10)
+    done_t = _dt.strptime(last_end, "%H:%M") + _td(minutes=5)
+    return app, gk, at, mid_first.strftime("%H:%M"), done_t.strftime("%H:%M")
+
+
+def test_ticker_in_class(ticker):
+    _app, _gk, at, mid_first, _done = ticker
+    t1 = at("Monday", mid_first)
+    assert t1 and t1["state"] == "now" and t1["prev"] is None \
+        and t1["now"]["code"] == "21CSC201J" and t1["next"]["code"] == "21CSC202J", str(t1)
+
+
+def test_ticker_day_done(ticker):
+    _app, _gk, at, _mid_first, done_t = ticker
+    t2 = at("Monday", done_t)
+    assert t2 and t2["state"] == "done" and t2["now"] is None \
+        and t2["prev"]["code"] == "21LEM201T", str(t2)
+
+
+def test_ticker_weekend_no_timetable_day(seeded, monkeypatch):
+    app, gk = seeded
+    FakeDT._t = _dt(2026, 10, 18, 10, 0)  # Sunday: no timetable day
+    monkeypatch.setattr(app, "datetime",
+                        type("M", (), {"now": staticmethod(lambda: FakeDT._t)}))
+    assert app._today_ticker(gk) is None
+
 
 # ── 3. HTTP renders ────────────────────────────────────────────────────────
-r = GET()
-html = r.get_data(as_text=True)
-check("GET / 200", r.status_code == 200, str(r.status_code))
-check("full-width engine grid renders", 'lg:grid-cols-12' in html)
-check("day card spans 4 + row-span 2", 'lg:col-span-4' in html and 'lg:row-span-2' in html)
-check("assess + people cards present (when-filter OR-semantics)",
-      html.count('lg:col-span-8') == 2, str(html.count('lg:col-span-8')))
-check("marks chip renders", 'Internal marks' in html and '17.5/20' in html)
-# P3.1: the budget rows/alert classes render on /attendance now, not on "/";
-# the layout assertions above stay on "/" because the cards live there.
-# 'attend N' is rendered by the timetable grid, which now lives on /timetable.
-# Each token is asserted against the ONE route that must render it — joining
-# the pages first let a token pass on either page, which is no assertion.
-_att = GET("/attendance").get_data(as_text=True)
-_tt = GET("/timetable").get_data(as_text=True)
-check("attendance keeps the per-subject margin classes, drops Estimates (/attendance)",
-      'att-neg' in _att and 'can skip' not in _att,
-      "neg=%s skip=%s" % ('att-neg' in _att, 'can skip' in _att))
-check("'attend N' budget rendered by the timetable grid (/timetable)",
-      'attend 3' in _tt, "'attend 3' %s /timetable" % ('in' if 'attend 3' in _tt else 'MISSING from'))
-check("people card lays widgets out 2-up (cols contract)",
-      'sm:grid-cols-2' in html, "cols wrapper missing")
-check("teachers grouped + Practical mode tag",
-      'From the mid-sem feedback form' in html and 'Practical' in html
-      and 'Dr. Beta Gamma' in html)
-check("notices widget gone from the dashboard", 'Notices' not in html,
-      "a release-notes feed reappeared on the dashboard")
-check("stylesheet block present (wlabel/wbox/att-neg)",
-      all(k in html for k in ('.wlabel{', '.wbox{', '.att-neg{')))
-check("institute email, no Gmail", "zz9999@srmist.edu.in" in html)
+def test_dashboard_layout_renders(client):
+    _app, _gk, get = client
+    r = get()
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200, str(r.status_code)
+    assert 'lg:grid-cols-12' in html
+    assert 'lg:col-span-4' in html and 'lg:row-span-2' in html
+    assert html.count('lg:col-span-8') == 2, str(html.count('lg:col-span-8'))
+    assert 'Internal marks' in html and '17.5/20' in html
 
-# unknown widget id renders nothing, never 500
-orig = A.LAYOUT
-A.LAYOUT = orig + [{"id": "bogus-card", "span": 4, "widgets": ["nope"]}]
-r2 = GET()
-A.LAYOUT = orig
-h2 = r2.get_data(as_text=True)
-check("unknown widget id: 200 and renders nothing",
-      r2.status_code == 200 and 'nope' not in h2, f"{r2.status_code}")
 
-# all-empty cards dropped: strip marks+faculty+attendance -> only day card
-c = A.db()
-c.execute("""UPDATE users SET marks_json='[]', faculty_map_json='{}',
-             attendance_json=? WHERE netid='zz9999'""",
-          (json.dumps({"courses": [], "monthly": [], "period": None,
-                       "daily_absent": {}}),))
-c.commit(); c.close()
-# The seed has classes Mon-Fri only, and both widgets this checks are
-# weekday-driven (today.html hides itself on an empty day by design). Pin the
-# clock to a weekday or the assertion only passes Tue-Fri and fails every
-# weekend — which is exactly how this stayed "known pre-existing".
-A.datetime = type("M", (), {"now": staticmethod(
-    lambda: _dt.datetime(2026, 10, 12, 9, 45))})  # Monday 09:45
-try:
-    h3 = GET().get_data(as_text=True)
-finally:
-    A.datetime = real_dt
-check("all-empty cards hidden (no orphan shells)",
-      'lg:col-span-4' in h3 and 'lg:col-span-8' not in h3)
-# The ticker widget hides itself on a weekend / a day with no timetable slots
-# ("ticker weekend/no-timetable day -> None" above), so 'Today' is only in the
-# markup on a school day. The card's own weekend line is 'Done for today'.
-# Asserting bare 'Today' made this suite red every Saturday and Sunday - it
-# blocked PR #162's unit job on a Sunday and every auto-bump PR since.
-check("day card still renders its widgets",
-      'This week' in h3 and ('Today' in h3 or 'Done for today' in h3), h3[:400])
+def test_attendance_margin_classes_on_attendance_route(client):
+    _app, _gk, get = client
+    # P3.1: the budget rows/alert classes render on /attendance now, not on "/";
+    # the layout assertions above stay on "/" because the cards live there.
+    # 'attend N' is rendered by the timetable grid, which now lives on /timetable.
+    att = get("/attendance").get_data(as_text=True)
+    assert 'att-neg' in att and 'can skip' not in att, \
+        "neg=%s skip=%s" % ('att-neg' in att, 'can skip' in att)
 
-fails = [n for n, ok in results if not ok]
-print(f"\n{len(results)-len(fails)}/{len(results)} PASS" + (f" | FAILED: {fails}" if fails else ""))
-sys.exit(1 if fails else 0)
+
+def test_attend_n_on_timetable_route(client):
+    _app, _gk, get = client
+    tt = get("/timetable").get_data(as_text=True)
+    assert 'attend 3' in tt, "'attend 3' %s /timetable" % (
+        'in' if 'attend 3' in tt else 'MISSING from')
+
+
+def test_people_card_two_up(client):
+    _app, _gk, get = client
+    html = get().get_data(as_text=True)
+    assert 'sm:grid-cols-2' in html, "cols wrapper missing"
+    assert 'From the mid-sem feedback form' in html and 'Practical' in html \
+        and 'Dr. Beta Gamma' in html
+
+
+def test_notices_widget_gone(client):
+    _app, _gk, get = client
+    html = get().get_data(as_text=True)
+    assert 'Notices' not in html, "a release-notes feed reappeared on the dashboard"
+
+
+def test_stylesheet_block_present(client):
+    _app, _gk, get = client
+    html = get().get_data(as_text=True)
+    assert all(k in html for k in ('.wlabel{', '.wbox{', '.att-neg{'))
+
+
+def test_institute_email_no_gmail(client):
+    _app, _gk, get = client
+    html = get().get_data(as_text=True)
+    assert "zz9999@srmist.edu.in" in html
+
+
+def test_unknown_widget_id_renders_nothing(client, monkeypatch):
+    app, _gk, get = client
+    monkeypatch.setattr(app, "LAYOUT",
+                        app.LAYOUT + [{"id": "bogus-card", "span": 4, "widgets": ["nope"]}])
+    r2 = get()
+    h2 = r2.get_data(as_text=True)
+    assert r2.status_code == 200 and 'nope' not in h2, f"{r2.status_code}"
+
+
+@pytest.fixture
+def empty_cards(client):
+    """All-empty cards dropped: strip marks+faculty+attendance -> only day card."""
+    app, gk, get = client
+    c = app.db()
+    c.execute("""UPDATE users SET marks_json='[]', faculty_map_json='{}',
+                 attendance_json=? WHERE netid='zz9999'""",
+              (json.dumps({"courses": [], "monthly": [], "period": None,
+                           "daily_absent": {}}),))
+    c.commit()
+    c.close()
+    # The seed has classes Mon-Fri only, and both widgets this checks are
+    # weekday-driven (today.html hides itself on an empty day by design). Pin
+    # the clock to a weekday or the assertion only passes Tue-Fri and fails
+    # every weekend — which is exactly how this stayed "known pre-existing".
+    return app, gk, get
+
+
+def test_all_empty_cards_hidden(empty_cards, monkeypatch):
+    app, _gk, get = empty_cards
+    monkeypatch.setattr(app, "datetime", type("M", (), {"now": staticmethod(
+        lambda: _dt(2026, 10, 12, 9, 45))}))  # Monday 09:45
+    h3 = get().get_data(as_text=True)
+    assert 'lg:col-span-4' in h3 and 'lg:col-span-8' not in h3
+    # The ticker widget hides itself on a weekend / a day with no timetable slots
+    # ("ticker weekend/no-timetable day -> None" above), so 'Today' is only in the
+    # markup on a school day. The card's own weekend line is 'Done for today'.
+    # Asserting bare 'Today' made this suite red every Saturday and Sunday - it
+    # blocked PR #162's unit job on a Sunday and every auto-bump PR since.
+    assert 'This week' in h3 and ('Today' in h3 or 'Done for today' in h3), h3[:400]

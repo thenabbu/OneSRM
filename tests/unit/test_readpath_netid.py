@@ -8,27 +8,30 @@ Checks:
   - presentation() actually passes it (source check — the render needs a DB).
 
 Self-contained: no server, no DB, no DATA_DIR.
-Run: .venv/bin/python tests/unit/test_readpath_netid.py
 """
 import re
-import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(REPO))
-
-from app.views.layout import session_netid  # noqa: E402
-
 TEMPLATES = REPO / "app" / "templates"
 
 
-def test_valid_netid_passes_through():
+@pytest.fixture
+def session_netid():
+    from app.views.layout import session_netid
+
+    return session_netid
+
+
+def test_valid_netid_passes_through(session_netid):
     assert session_netid("ng2776") == "ng2776"
     assert session_netid("ab") == "ab"          # shortest legal
     assert session_netid("a" * 20) == "a" * 20  # longest legal
 
 
-def test_anything_off_grammar_is_blanked():
+def test_anything_off_grammar_is_blanked(session_netid):
     # Each of these would become a cache key if it reached the page.
     for junk in (None, "", "   ", "NG2776", "ng 2776", 'ng"2776', "ng<2776",
                  "ng2776<script>", "a", "a" * 21, "ng-2776", "ng2776\n"):
@@ -66,11 +69,3 @@ def test_presentation_passes_the_sanitised_value():
     src = (REPO / "app" / "views" / "dashboard.py").read_text()
     assert "data_netid=session_netid(netid)" in src
     assert "from .layout import LAYOUT, WIDGETS, session_netid" in src
-
-
-if __name__ == "__main__":
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            fn()
-            print(f"ok  {name}")
-    print("ALL PASS")

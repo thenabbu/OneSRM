@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The dist entry must be served at the URL its own chunks import (P7.6).
 
 Vite emits island chunks importing the shared entry RELATIVELY:
@@ -19,74 +18,77 @@ against the URL the page is told to load.
 import json
 import os
 import re
-import sys
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, REPO)
+import pytest
 
-from app.assets_dist import _STATIC_DIR, asset_dist  # noqa: E402
+from app.assets_dist import _STATIC_DIR, asset_dist
 
 DIST = os.path.join(_STATIC_DIR, "dist")
-PASS = FAIL = 0
+MANIFEST = os.path.join(DIST, "manifest.json")
+
+pytestmark = pytest.mark.skipif(
+    not os.path.exists(MANIFEST),
+    reason="no dist/ in this checkout — nothing to check",
+)
 
 
-def chk(name, ok, detail=""):
-    global PASS, FAIL
-    if ok:
-        PASS += 1
-        print(f"  [PASS] {name}")
-    else:
-        FAIL += 1
-        print(f"  [FAIL] {name}" + (f" — {detail}" if detail else ""))
-
-
-def main():
-    if not os.path.exists(os.path.join(DIST, "manifest.json")):
-        print("  [SKIP] no dist/ in this checkout — nothing to check")
-        return 0
-
-    with open(os.path.join(DIST, "manifest.json"), encoding="utf-8") as fh:
+@pytest.fixture(scope="module")
+def dist():
+    """The built manifest, its entry file and the served entry URL."""
+    with open(MANIFEST, encoding="utf-8") as fh:
         manifest = json.load(fh)
     entry = manifest.get("src/main.ts") or {}
     entry_file = entry.get("file")
-    entry_base = os.path.basename(entry_file or "")   # manifest carries 'assets/' ; the dir listing does not
+    return {
+        "entry": entry,
+        "entry_file": entry_file,
+        # manifest carries 'assets/' ; the dir listing does not
+        "entry_base": os.path.basename(entry_file or ""),
+        "served": asset_dist("app"),
+    }
 
-    print("\n-- the served entry URL --")
-    served = asset_dist("app")
-    chk("entry URL is the bare manifest file",
-        served == "/static/dist/" + (entry_file or ""), f"got {served!r}")
-    chk("entry URL carries no query string (a query splits the module map)",
-        "?" not in served, served)
 
-    print("\n-- every chunk import resolves to that same URL --")
+@pytest.fixture(scope="module")
+def chunk_imports(dist):
+    """(chunk filename, specifier) for every chunk importing the entry."""
     specs = set()
     assets = os.path.join(DIST, "assets")
     for fn in sorted(os.listdir(assets)):
-        if not fn.endswith(".js") or fn == entry_base:
+        if not fn.endswith(".js") or fn == dist["entry_base"]:
             continue
         with open(os.path.join(assets, fn), encoding="utf-8") as fh:
             body = fh.read()
-        for m in re.finditer(r'from"\./(%s)"' % re.escape(entry_base), body):
+        for m in re.finditer(r'from"\./(%s)"' % re.escape(dist["entry_base"]), body):
             specs.add((fn, m.group(1)))
-    chk("at least one chunk imports the entry (the build shape is unchanged)",
-        bool(specs), "no chunk imports the entry")
-    mismatched = [(fn, s) for fn, s in specs
-                  if "/static/dist/assets/" + s != served]
-    chk("no chunk imports the entry under a DIFFERENT key than the page loads",
-        not mismatched,
-        f"{len(mismatched)} chunk(s) e.g. {mismatched[:2]} vs served {served!r}")
-
-    print("\n-- the stylesheet keeps its ?v= cache key --")
-    css = entry.get("css") or []
-    if css:
-        url = asset_dist("app.css")
-        chk("app.css is versioned", url.startswith("/static/dist/" + css[0] + "?v="), url)
-    else:
-        print("  [SKIP] entry declares no CSS")
-
-    print(f"\n{PASS}/{PASS + FAIL} passed")
-    return 0 if FAIL == 0 else 1
+    return specs
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def test_entry_url_is_the_bare_manifest_file(dist):
+    assert dist["served"] == "/static/dist/" + (dist["entry_file"] or ""), (
+        f"got {dist['served']!r}")
+
+
+def test_entry_url_carries_no_query_string(dist):
+    """A query splits the module map."""
+    assert "?" not in dist["served"], dist["served"]
+
+
+def test_at_least_one_chunk_imports_the_entry(chunk_imports):
+    """The build shape is unchanged."""
+    assert chunk_imports, "no chunk imports the entry"
+
+
+def test_no_chunk_imports_the_entry_under_a_different_key(dist, chunk_imports):
+    mismatched = [(fn, s) for fn, s in chunk_imports
+                  if "/static/dist/assets/" + s != dist["served"]]
+    assert not mismatched, (
+        f"{len(mismatched)} chunk(s) e.g. {mismatched[:2]} vs served {dist['served']!r}")
+
+
+def test_app_css_is_versioned(dist):
+    """The stylesheet keeps its ?v= cache key."""
+    css = dist["entry"].get("css") or []
+    if not css:
+        pytest.skip("entry declares no CSS")
+    url = asset_dist("app.css")
+    assert url.startswith("/static/dist/" + css[0] + "?v="), url

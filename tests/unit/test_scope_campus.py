@@ -14,33 +14,19 @@ Checks (mission contract):
     registration (rendered HTML carries no tab-campus panel, no navbar
     button, no dock entry); an alive-empty scope -> same hidden navbar.
 
-Self-contained: temp DATA_DIR, seeded inside the test, the eight captured
-scope_campus fixtures live in tests/fixtures/scope_campus/; no server, no
-network, no credentials (fabricated netid — repo is public, AGENTS.md).
-Run: .venv/bin/python tests/test_scope_campus.py
+The eight captured scope_campus fixtures live in tests/fixtures/scope_campus/.
+The app module is imported through the conftest `app` fixture, so the DB and
+secret live in the per-test isolated DATA_DIR; the fabricated netid is seeded
+per test.
 """
-import atexit
 import json
-import os
-import shutil
-import sys
-import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import pytest
 
-# test_audit_findings forbids test DBs in-tree; the dir must outlive this module's
-# import (checks run after it), so mkdtemp + atexit cleanup, not `with`.
-_td = tempfile.mkdtemp(prefix="osrm-campus-")
-atexit.register(shutil.rmtree, _td, True)
-os.environ["DATA_DIR"] = _td          # direct assignment: stale env must not win
-os.environ["OCR_PREWARM"] = "0"
-os.environ.pop("SCOPE_FEATURES", None)  # every gate check owns its env
-
-from app import app as A  # noqa: E402  (DATA_DIR first)
-from app.scope import ops as OPS  # noqa: E402
-from app.views.campus import campus_view, kv_rows, line_row, rows  # noqa: E402
+from app.scope import ops as OPS
+from app.views.campus import campus_view, kv_rows, line_row, rows
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "scope_campus"
 NETID = "zz9999"                               # fabricated — repo is public
@@ -74,34 +60,35 @@ def fx(name):
     return json.loads((FIXTURES / f"{name}.txt").read_text())
 
 
-def set_scope(scope):
-    c = A.db()
+@pytest.fixture
+def seeded(app):
+    """The isolated DB with the fabricated user; the token its browser holds."""
+    c = app.db()
+    c.execute("""INSERT OR REPLACE INTO users(netid, password, personal_details_json,
+                 last_fetch, scope_json, scope_fetched_at)
+                 VALUES(?,?,?,?,?,?)""",
+              (NETID, "x", json.dumps(PERSONAL), int(time.time()), "{}", 0))
+    c.commit()
+    c.close()
+    return app, app.make_session_token(NETID)
+
+
+def set_scope(app, scope):
+    c = app.db()
     c.execute("UPDATE users SET scope_json=? WHERE netid=?",
               (json.dumps(scope), NETID))
-    c.commit(); c.close()
+    c.commit()
+    c.close()
 
 
-def features(spec):
-    os.environ["SCOPE_FEATURES"] = spec
-
-
-def GET():
-    cl = A.app.test_client()
-    cl.set_cookie("srm_session", TOKEN)
+def GET(app, token):
+    cl = app.app.test_client()
+    cl.set_cookie("srm_session", token)
     return cl.get("/campus").get_data(as_text=True)
 
 
-c = A.db()
-c.execute("""INSERT OR REPLACE INTO users(netid, password, personal_details_json,
-             last_fetch, scope_json, scope_fetched_at)
-             VALUES(?,?,?,?,?,?)""",
-          (NETID, "x", json.dumps(PERSONAL), int(time.time()), "{}", 0))
-c.commit(); c.close()
-TOKEN = A.make_session_token(NETID)
-
-
 # ── envelope parser ────────────────────────────────────────────────────────
-def t_alive_empty_fixtures_parse_to_empty():
+def test_alive_empty_fixtures_parse_to_empty():
     for name in ("library", "hostel", "transport", "notifications",
                  "placement-jobs", "placement-required", "placement-reject-reasons",
                  "placement-resumes"):
@@ -109,7 +96,7 @@ def t_alive_empty_fixtures_parse_to_empty():
         assert got == [], f"{name} -> {got!r}"
 
 
-def t_real_envelope_shapes_parse():
+def test_real_envelope_shapes_parse():
     envelope = {"Status": "Success", "Message": "ok",
                 "Data": json.dumps([{"a": 1}, {"b": 2}])}
     assert [sorted(r) for r in rows(envelope)] == [["a"], ["b"]]
@@ -118,27 +105,29 @@ def t_real_envelope_shapes_parse():
     assert rows([{"a": 1}, "junk", None]) == [{"a": 1}]
 
 
-def t_garbage_never_raises():
+def test_garbage_never_raises():
     for junk in (None, 0, 3.5, True, "", "not json", '{"a":', {"Data": "oops"},
                  {"Status": "Error"}):
         assert rows(junk) == [], f"{junk!r} -> {rows(junk)!r}"
 
 
 # ── defensive row renderer ─────────────────────────────────────────────────
-def t_unknown_keys_keep_every_value():
+def test_unknown_keys_keep_every_value(seeded, monkeypatch):
+    app, token = seeded
     synthetic = [{"zebraCount": "1", "quokka": "2", "flux": "3", "note": "4"}]
     view = campus_view({"getStudentAllOfferedJobs": synthetic}, {"placement"})
     r = view["cards"][0]["rows"][0]
     kept = [r["title"]] + [v for _, v in r["extras"]]
     assert set(kept) == {"1", "2", "3", "4"}, r
     # and through the real template: every value still in the HTML
-    set_scope({"getStudentAllOfferedJobs": synthetic}); features("placement")
-    html = GET()
+    set_scope(app, {"getStudentAllOfferedJobs": synthetic})
+    monkeypatch.setenv("SCOPE_FEATURES", "placement")
+    html = GET(app, token)
     for v in ("1", "2", "3", "4"):
         assert f">{v}<" in html, f"value {v} missing from render"
 
 
-def t_placement_field_detection():
+def test_placement_field_detection():
     r = line_row(json.loads(SYNTHETIC["getStudentAllOfferedJobs"]["Data"])[0])
     assert r["title"] == "SDE Intern", r
     assert r["sub"] == "Acme Corp", r
@@ -147,7 +136,7 @@ def t_placement_field_detection():
     assert ("unknownField", "kept-in-details") in r["extras"], r
 
 
-def t_notification_field_detection_and_fallback():
+def test_notification_field_detection_and_fallback():
     rows_doc = [json.loads(SYNTHETIC["getViewNotificationListJson"]["Data"])[0]]
     r = line_row(rows_doc[0], meta_pred=lambda k: "date" in k or "time" in k)
     assert r["title"] == "Older notice", r
@@ -159,7 +148,7 @@ def t_notification_field_detection_and_fallback():
     assert {v for _, v in fb["extras"]} >= {"14-10-2026", "<x>"}, fb
 
 
-def t_kv_rows_humanise_labels():
+def test_kv_rows_humanise_labels():
     pairs = rows({"Status": "Success", "Data": json.dumps({"roomNo": "412",
                                                            "blockName": "C",
                                                            "emptyField": ""})})
@@ -168,23 +157,25 @@ def t_kv_rows_humanise_labels():
 
 
 # ── cards, ordering, newest-first ──────────────────────────────────────────
-def t_cards_in_contract_order():
+def test_cards_in_contract_order():
     view = campus_view(SYNTHETIC_AS_SYNC, {"placement", "library", "campus"})
     titles = [c["title"] for c in view["cards"]]
     assert titles == ["Placement", "Library", "Hostel & transport", "Notifications"], titles
     assert view["show"] is True
 
 
-def t_notifications_newest_first():
+def test_notifications_newest_first():
     view = campus_view(SYNTHETIC_AS_SYNC, {"campus"})
     card = next(c for c in view["cards"] if c["title"] == "Notifications")
     titles = [r["title"] for r in card["rows"]]
     assert titles == ["Newer notice", "Older notice"], titles
 
 
-def t_rendered_full_tab_carries_every_value():
-    set_scope(SYNTHETIC_AS_SYNC); features("all")
-    html = GET()
+def test_rendered_full_tab_carries_every_value(seeded, monkeypatch):
+    app, token = seeded
+    set_scope(app, SYNTHETIC_AS_SYNC)
+    monkeypatch.setenv("SCOPE_FEATURES", "all")
+    html = GET(app, token)
     assert 'id="tab-campus"' in html and 'id="tab-campus-tab"' in html
     assert 'data-tab="campus"' in html          # mobile dock entry too
     for title in ("Placement", "Library", "Hostel &amp; transport", "Notifications"):
@@ -197,35 +188,33 @@ def t_rendered_full_tab_carries_every_value():
 
 
 # ── default gate ───────────────────────────────────────────────────────────
-def t_campus_slugs_are_default_off():
+def test_campus_slugs_are_default_off(seeded, monkeypatch):
     """Untouched env -> the tab is dark for every user.
 
     navya 2026-10-19: keep the feature, ship it off. The three slugs stay
     implemented (FEATURES) but must not ride DEFAULT_FEATURES until the
     portal operation mapping is worked out - opt in via SCOPE_FEATURES.
     """
+    app, token = seeded
     default = set(OPS.DEFAULT_FEATURES.split(","))
     assert not ({"placement", "library", "campus"} & default), sorted(default)
     assert {"placement", "library", "campus"} <= set(OPS.FEATURES)  # still shipped
-    os.environ.pop("SCOPE_FEATURES", None)          # the real user default
+    monkeypatch.delenv("SCOPE_FEATURES", raising=False)   # the real user default
     assert campus_view(SYNTHETIC_AS_SYNC, OPS.enabled_features())["show"] is False
-    set_scope(SYNTHETIC_AS_SYNC)                    # seasonal payloads present
-    html = GET()                                    # and no env opt-in:
+    set_scope(app, SYNTHETIC_AS_SYNC)                    # seasonal payloads present
+    html = GET(app, token)                               # and no env opt-in:
     assert 'id="tab-campus"' not in html, "campus tab rendered under defaults"
     assert 'data-tab="campus"' not in html, "campus dock entry rendered"
-    set_scope({})
+    set_scope(app, {})
     # one explicit slug is enough to bring exactly its card back
-    os.environ["SCOPE_FEATURES"] = "library"
-    try:
-        titles = [c["title"] for c in campus_view(SYNTHETIC_AS_SYNC,
-                                                  OPS.enabled_features())["cards"]]
-        assert titles == ["Library"], titles
-    finally:
-        os.environ.pop("SCOPE_FEATURES", None)
+    monkeypatch.setenv("SCOPE_FEATURES", "library")
+    titles = [c["title"] for c in campus_view(SYNTHETIC_AS_SYNC,
+                                              OPS.enabled_features())["cards"]]
+    assert titles == ["Library"], titles
 
 
 # ── feature gates ──────────────────────────────────────────────────────────
-def t_each_slug_off_hides_only_its_card():
+def test_each_slug_off_hides_only_its_card():
     want = {"placement": "Placement", "library": "Library", "campus": "Hostel & transport"}
     for slug, title in want.items():
         feats = {"placement", "library", "campus"} - {slug}
@@ -236,23 +225,26 @@ def t_each_slug_off_hides_only_its_card():
         assert titles, f"{slug} off emptied the whole tab"
 
 
-def t_all_features_off_registers_no_tab():
+def test_all_features_off_registers_no_tab(seeded, monkeypatch):
+    app, token = seeded
     assert campus_view(SYNTHETIC_AS_SYNC, set())["show"] is False
-    set_scope(SYNTHETIC_AS_SYNC); features("off")
-    html = GET()
+    set_scope(app, SYNTHETIC_AS_SYNC)
+    monkeypatch.setenv("SCOPE_FEATURES", "off")
+    html = GET(app, token)
     assert 'id="tab-campus"' not in html, "tab registered with every slug off"
     assert 'data-tab="campus"' not in html, "dock entry registered with every slug off"
 
 
-def t_alive_empty_scope_hides_the_tab():
-    set_scope({op: {"data": fx(name), "ts": 1} for op, name in (
+def test_alive_empty_scope_hides_the_tab(seeded, monkeypatch):
+    app, token = seeded
+    set_scope(app, {op: {"data": fx(name), "ts": 1} for op, name in (
         ("getStudentAllOfferedJobs", "placement-jobs"),
         ("getLibraryTransaction", "library"),
         ("getHostelDetails", "hostel"),
         ("getTransportDetails", "transport"),
         ("getViewNotificationListJson", "notifications"))})
-    features("all")                       # every slug ON, payload alive-empty
-    html = GET()
+    monkeypatch.setenv("SCOPE_FEATURES", "all")   # every slug ON, payload alive-empty
+    html = GET(app, token)
     assert 'id="tab-campus"' not in html, "alive-empty scope must hide the tab"
     assert 'data-tab="campus"' not in html
     for leak in ("No data found", "No Library Transactions", "Error while fetching"):
@@ -260,7 +252,7 @@ def t_alive_empty_scope_hides_the_tab():
 
 
 # ── island props (P6.7) ────────────────────────────────────────────────────
-def t_island_mount_and_props_block():
+def test_island_mount_and_props_block(seeded, monkeypatch):
     """The mount rides #tab-campus itself (no wrapper) and its inert block
     validates as the payload contract.ts parses — for BOTH card shapes."""
     import re as _re
@@ -268,8 +260,10 @@ def t_island_mount_and_props_block():
     from app.views import campus_island
     from app.views.campus import campus_view as _cv
 
-    set_scope(SYNTHETIC_AS_SYNC); features("placement,library,campus")
-    html = GET()
+    app, token = seeded
+    set_scope(app, SYNTHETIC_AS_SYNC)
+    monkeypatch.setenv("SCOPE_FEATURES", "placement,library,campus")
+    html = GET(app, token)
     # JS-off: the server still paints every card, and the mount is the node itself
     assert 'id="tab-campus" role="tabpanel"' in html, "panel id gone"
     assert 'data-island="campus" data-props="#island-campus"' in html
@@ -293,38 +287,3 @@ def t_island_mount_and_props_block():
     assert campus_island.props({"show": False, "cards": []}) == {"cards": []}
     # '<' is escaped so a payload value can never unbalance the script block
     assert r"\u003c" in campus_island.block({"cards": [], "x": "<"})
-
-
-TESTS = [
-    ("alive-empty fixtures -> [] (never an error)", t_alive_empty_fixtures_parse_to_empty),
-    ("envelope Data as string/list/dict -> rows", t_real_envelope_shapes_parse),
-    ("garbage payloads -> [] (never raises)", t_garbage_never_raises),
-    ("4 unknown keys keep every value (unit + render)", t_unknown_keys_keep_every_value),
-    ("placement field detection (title/company/status/date/id)", t_placement_field_detection),
-    ("notification documented names + fallback", t_notification_field_detection_and_fallback),
-    ("hostel/transport kv humanised labels", t_kv_rows_humanise_labels),
-    ("cards in contract order", t_cards_in_contract_order),
-    ("notifications newest-first", t_notifications_newest_first),
-    ("full tab renders every value", t_rendered_full_tab_carries_every_value),
-    ("placement/library/campus default-off, single-slug opt-in", t_campus_slugs_are_default_off),
-    ("each slug off -> only its card(s) absent", t_each_slug_off_hides_only_its_card),
-    ("all slugs off -> no tab registration", t_all_features_off_registers_no_tab),
-    ("alive-empty scope -> hidden navbar", t_alive_empty_scope_hides_the_tab),
-    ("island mount + props block, both card shapes", t_island_mount_and_props_block),
-]
-
-if __name__ == "__main__":
-    failed = 0
-    t0 = time.monotonic()
-    for name, fn in TESTS:
-        try:
-            fn()
-            print(f"PASS {name}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL {name}: {e}")
-        except Exception as e:
-            failed += 1
-            print(f"ERROR {name}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed ({time.monotonic() - t0:.1f}s)")
-    sys.exit(1 if failed else 0)

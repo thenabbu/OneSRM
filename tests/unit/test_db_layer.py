@@ -1,46 +1,17 @@
-#!/usr/bin/env python3
-"""Unit: the app/db.py layer — one way to touch the database, no leaks.
+"""The app/db.py layer — request-scoped connections, atomic units, no leaks.
 
-Refactor contract (feat/refactor-db-layer):
-  1. db() is request-scoped: one connection per request, reused inside it,
-     closed by the teardown — including when the handler raises mid-way.
-     Outside a request (scripts, tests, background threads) it stays the
-     old caller-owned fresh connection.
-  2. transaction() is the atomic unit: a unit that fails mid-way rolls back
-     ALONE — on the shared request connection that means a SAVEPOINT, so a
-     failed unit can never ride into whatever commits next on that connection.
-  3. Semantics-equal proofs for the two contracts the refactor moved:
-     the users upsert (login rotates the stored password, refresh preserves
-     it, first fetch creates the row) and the attendance/marks preserve
-     merge (an empty/absent fetch key must never clobber stored data).
-
-Self-contained: fresh DATA_DIR, migrations run at import. No server, no
-network. The leak probe counts open file descriptors pointing at srm.db —
-a leaked connection is a leaked fd, visible without any hook.
+Contract:
+  1. db() is request-scoped: one connection per request, reused inside it and
+     closed by teardown, including when the handler raises. Outside a request
+     it stays a caller-owned fresh connection.
+  2. transaction() is the atomic unit: a failed unit rolls back alone, using a
+     SAVEPOINT on the shared request connection.
+  3. users upsert and attendance/marks preserve semantics stay unchanged.
 """
 import os
-import sys
-import tempfile
 import threading
-import time
 
-os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="dblayer-"))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
-import app.app as A          # noqa: E402  (import runs init_db)
-import app.db as D           # noqa: E402
-
-fails = []
-
-
-def check(name, cond, extra=""):
-    if cond:
-        print(f"  [PASS] {name}")
-    else:
-        print(f"  [FAIL] {name} {extra}")
-        fails.append(name)
-
-
-DB_FILE = os.path.join(os.environ["DATA_DIR"], "srm.db")
+import pytest
 
 
 def open_db_fds():
@@ -56,105 +27,183 @@ def open_db_fds():
     return n
 
 
-def usage_count(tag):
+def usage_count(D, tag):
     c = D.connect()
-    n = c.execute("SELECT COUNT(*) FROM usage_events WHERE event=?", (tag,)).fetchone()[0]
-    c.close()
-    return n
-
-
-# ── 1. db() outside a request: the scripts/tests contract ────────────
-c1 = D.db()
-c2 = D.db()
-check("db() outside a request is a fresh caller-owned connection", c1 is not c2)
-c1.close(); c2.close()
-check("caller closes it (fd released)", open_db_fds() == 0, f"fds={open_db_fds()}")
-
-# ── 2. request scope: one connection, reused, closed at teardown ────
-base = open_db_fds()
-with A.app.test_request_context("/"):
-    r1 = D.db()
-    r2 = D.db()
-    check("inside a request db() is one shared connection", r1 is r2)
-    during = open_db_fds()
-check("request connection closed by the teardown", open_db_fds() == base,
-      f"before={base} after={open_db_fds()}")
-check("it was actually open during the request", during == base + 1,
-      f"base={base} during={during}")
-
-# ── 3. exception mid-handler leaves zero open connections ───────────
-@A.app.route("/__db_layer_boom")
-def _db_layer_boom():
-    c = D.db()
-    c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
-              ("2026-10-16", "zz9999", "boom-pending"))
-    raise RuntimeError("mid-handler boom")
-
-client = A.app.test_client()
-before = open_db_fds()
-resp = client.get("/__db_layer_boom")
-check("mid-handler exception returns 500", resp.status_code == 500, str(resp.status_code))
-check("mid-handler exception leaks zero connections", open_db_fds() == before,
-      f"before={before} after={open_db_fds()}")
-check("the pending write was rolled back at teardown", usage_count("boom-pending") == 0,
-      str(usage_count("boom-pending")))
-
-# ── 4. transaction() outside a request: commit/rollback/close ────────
-try:
-    with D.transaction() as c:
-        c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
-                  ("2026-10-16", "zz9999", "tx-out-fail"))
-        raise RuntimeError("mid-unit")
-except RuntimeError:
-    pass
-check("failed unit (outside request) rolls back", usage_count("tx-out-fail") == 0)
-check("failed unit (outside request) closes its connection", open_db_fds() == base,
-      f"fds={open_db_fds()}")
-with D.transaction() as c:
-    c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
-              ("2026-10-16", "zz9999", "tx-out-ok"))
-check("successful unit (outside request) commits", usage_count("tx-out-ok") == 1)
-check("successful unit (outside request) closes its connection", open_db_fds() == base,
-      f"fds={open_db_fds()}")
-
-# ── 5. transaction() on the shared request connection: SAVEPOINT ────
-# the refactor's sharpest hazard: pre-refactor each call site had its own
-# connection, so a failed multi-statement write vanished at close(); on one
-# shared connection a failed unit MUST NOT ride into a later commit.
-with A.app.test_request_context("/"):
     try:
+        return c.execute("SELECT COUNT(*) FROM usage_events WHERE event=?", (tag,)).fetchone()[0]
+    finally:
+        c.close()
+
+
+def test_db_outside_request_is_fresh_caller_owned(app):
+    import app.db as D
+    c1 = D.db()
+    c2 = D.db()
+    try:
+        assert c1 is not c2
+    finally:
+        c1.close()
+        c2.close()
+
+
+def test_caller_closes_it_fd_released(app):
+    import app.db as D
+    c = D.db()
+    c.close()
+    assert open_db_fds() == 0, f"fds={open_db_fds()}"
+
+
+def test_inside_request_db_is_one_shared_connection(app):
+    import app.db as D
+    with app.app.test_request_context("/"):
+        assert D.db() is D.db()
+
+
+def test_request_connection_closed_by_teardown(app):
+    import app.db as D
+    base = open_db_fds()
+    with app.app.test_request_context("/"):
+        D.db()
+    assert open_db_fds() == base, f"before={base} after={open_db_fds()}"
+
+
+def test_connection_actually_open_during_request(app):
+    import app.db as D
+    base = open_db_fds()
+    with app.app.test_request_context("/"):
+        D.db()
+        during = open_db_fds()
+    assert during == base + 1, f"base={base} during={during}"
+
+
+@pytest.fixture
+def boom_app(tmp_path):
+    """A fresh factory app with a route that dies mid-write."""
+    import app.app as A
+    from app.config import AppConfig
+
+    data_dir = tmp_path / "boom"
+    app_obj = A.create_app(AppConfig(
+        data_dir=str(data_dir), db_path=str(data_dir / "srm.db"),
+        secret_path=str(data_dir / "secret"), prewarm_ocr=False))
+
+    @app_obj.route("/__db_layer_boom")
+    def _db_layer_boom():
+        from app.db import db
+        c = db()
+        c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
+                  ("2026-10-16", "zz9999", "boom-pending"))
+        raise RuntimeError("mid-handler boom")
+
+    return app_obj
+
+
+def test_mid_handler_exception_returns_500(boom_app):
+    resp = boom_app.test_client().get("/__db_layer_boom")
+    assert resp.status_code == 500, str(resp.status_code)
+
+
+def test_mid_handler_exception_leaks_zero_connections(boom_app):
+    before = open_db_fds()
+    boom_app.test_client().get("/__db_layer_boom")
+    assert open_db_fds() == before, f"before={before} after={open_db_fds()}"
+
+
+def test_pending_write_rolled_back_at_teardown(boom_app):
+    import app.db as D
+    boom_app.test_client().get("/__db_layer_boom")
+    with boom_app.app_context():
+        assert usage_count(D, "boom-pending") == 0
+
+
+def test_failed_unit_outside_request_rolls_back(app):
+    import app.db as D
+    with pytest.raises(RuntimeError, match="mid-unit"):
         with D.transaction() as c:
             c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
-                      ("2026-10-16", "zz9999", "tx-sp-fail"))
+                      ("2026-10-16", "zz9999", "tx-out-fail"))
             raise RuntimeError("mid-unit")
-    except RuntimeError:
-        pass
+    assert usage_count(D, "tx-out-fail") == 0
+
+
+def test_failed_unit_outside_request_closes_connection(app):
+    import app.db as D
+    base = open_db_fds()
+    with pytest.raises(RuntimeError, match="mid-unit"):
+        with D.transaction():
+            raise RuntimeError("mid-unit")
+    assert open_db_fds() == base, f"fds={open_db_fds()}"
+
+
+def test_successful_unit_outside_request_commits(app):
+    import app.db as D
     with D.transaction() as c:
         c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
-                  ("2026-10-16", "zz9999", "tx-sp-ok"))
-check("failed savepoint unit rolls back alone (no bleed into next commit)",
-      usage_count("tx-sp-fail") == 0, str(usage_count("tx-sp-fail")))
-check("later unit on the same request connection commits fine",
-      usage_count("tx-sp-ok") == 1, str(usage_count("tx-sp-ok")))
-check("request teardown still closes the connection", open_db_fds() == base,
-      f"fds={open_db_fds()}")
+                  ("2026-10-16", "zz9999", "tx-out-ok"))
+    assert usage_count(D, "tx-out-ok") == 1
 
-# ── 6. background threads never share the request's connection ───────
-with A.app.test_request_context("/"):
-    req_conn = D.db()
-    seen = {}
 
-    def _worker():
-        c = D.db()
-        seen["same"] = c is req_conn
-        c.close()  # threads open/close their own connection explicitly
+def test_successful_unit_outside_request_closes_connection(app):
+    import app.db as D
+    base = open_db_fds()
+    with D.transaction():
+        pass
+    assert open_db_fds() == base, f"fds={open_db_fds()}"
 
-    t = threading.Thread(target=_worker)
-    t.start()
-    t.join()
-check("a thread inside a request gets its own connection", seen.get("same") is False)
 
-# ── 7. upsert semantics: login rotates, refresh preserves ────────────
+def test_failed_savepoint_unit_rolls_back_alone(app):
+    import app.db as D
+    with app.app.test_request_context("/"):
+        with pytest.raises(RuntimeError, match="mid-unit"):
+            with D.transaction() as c:
+                c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
+                          ("2026-10-16", "zz9999", "tx-sp-fail"))
+                raise RuntimeError("mid-unit")
+        with D.transaction() as c:
+            c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
+                      ("2026-10-16", "zz9999", "tx-sp-ok"))
+    assert usage_count(D, "tx-sp-fail") == 0
+
+
+def test_later_unit_on_same_request_connection_commits(app):
+    import app.db as D
+    with app.app.test_request_context("/"):
+        with pytest.raises(RuntimeError, match="mid-unit"):
+            with D.transaction() as c:
+                c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
+                          ("2026-10-16", "zz9999", "tx-sp-fail"))
+                raise RuntimeError("mid-unit")
+        with D.transaction() as c:
+            c.execute("INSERT INTO usage_events(day, user, event) VALUES(?,?,?)",
+                      ("2026-10-16", "zz9999", "tx-sp-ok"))
+    assert usage_count(D, "tx-sp-ok") == 1
+
+
+def test_request_teardown_still_closes_connection(app):
+    import app.db as D
+    base = open_db_fds()
+    with app.app.test_request_context("/"):
+        D.db()
+    assert open_db_fds() == base, f"fds={open_db_fds()}"
+
+
+def test_thread_inside_request_gets_own_connection(app):
+    import app.db as D
+    with app.app.test_request_context("/"):
+        req_conn = D.db()
+        seen = {}
+
+        def _worker():
+            c = D.db()
+            seen["same"] = c is req_conn
+            c.close()
+
+        thread = threading.Thread(target=_worker)
+        thread.start()
+        thread.join()
+    assert seen.get("same") is False
+
+
 NETID = "zz9999"
 ATT1 = {"courses": [{"code": "21CSE1", "description": "Old Course",
                      "attended": 10, "total": 12}],
@@ -165,46 +214,79 @@ ATT2 = {"courses": [{"code": "21CSE2", "description": "New Course",
 
 
 def _res(fetched, **kw):
-    r = {"fetched": fetched, "data": dict(ATT1)}
-    r.update(kw)
-    return r
+    result = {"fetched": fetched, "data": dict(ATT1)}
+    result.update(kw)
+    return result
 
 
-A.persist_sync(NETID, _res(1000), password="login-pw-1")
-row = D.user_password(NETID)
-check("first login creates the users row (INSERT arm)", row is not None)
-check("stored password is decryptable Fernet (not plaintext)",
-      A.decrypt_pw(row["password"]) == "login-pw-1")
-dash = D.user_dashboard(NETID)
-check("first login writes the fetched attendance", "21CSE1" in (dash["attendance_json"] or ""))
+@pytest.fixture
+def synced(app):
+    app.persist_sync(NETID, _res(1000), password="login-pw-1")
+    return app
 
-# refresh: password=None -> UPDATE arm, stored password untouched
-A.persist_sync(NETID, _res(2000, data={"courses": [], "monthly": [],
-                                       "period": None, "daily_absent": {}},
-                           marks=[], subjects={}), password=None)
-check("refresh (password=None) preserves the stored password",
-      A.decrypt_pw(D.user_password(NETID)["password"]) == "login-pw-1")
 
-# a later login rotates the stored password (ON CONFLICT arm)
-A.persist_sync(NETID, _res(3000, data=ATT2), password="login-pw-2")
-check("later login rotates the stored password (ON CONFLICT arm)",
-      A.decrypt_pw(D.user_password(NETID)["password"]) == "login-pw-2")
-check("later login replaces attendance with the fresh parse",
-      "21CSE2" in D.user_dashboard(NETID)["attendance_json"])
+def test_first_login_creates_users_row(synced):
+    import app.db as D
+    assert D.user_password(NETID) is not None
 
-# ── 8. preserve contract: empty/absent fetch keys keep stored data ────
+
+def test_stored_password_is_encrypted_not_plaintext(synced):
+    import app.db as D
+    row = D.user_password(NETID)
+    assert synced.decrypt_pw(row["password"]) == "login-pw-1"
+
+
+def test_first_login_writes_fetched_attendance(synced):
+    import app.db as D
+    dash = D.user_dashboard(NETID)
+    assert "21CSE1" in (dash["attendance_json"] or "")
+
+
+def test_refresh_preserves_stored_password(synced):
+    import app.db as D
+    synced.persist_sync(NETID, _res(2000, data={"courses": [], "monthly": [],
+                                               "period": None, "daily_absent": {}},
+                                   marks=[], subjects={}), password=None)
+    assert synced.decrypt_pw(D.user_password(NETID)["password"]) == "login-pw-1"
+
+
+def test_later_login_rotates_stored_password(synced):
+    import app.db as D
+    synced.persist_sync(NETID, _res(3000, data=ATT2), password="login-pw-2")
+    assert synced.decrypt_pw(D.user_password(NETID)["password"]) == "login-pw-2"
+
+
+def test_later_login_replaces_attendance(synced):
+    import app.db as D
+    synced.persist_sync(NETID, _res(3000, data=ATT2), password="login-pw-2")
+    assert "21CSE2" in D.user_dashboard(NETID)["attendance_json"]
+
+
 MANY_MARKS = [{"code": "21CSE2", "components": [{"name": "IE-1", "max": 30}]}]
-A.persist_sync(NETID, _res(4000, data=ATT2, marks=MANY_MARKS), password="login-pw-2")
-check("real marks payload stores", '"IE-1"' in D.user_marks(NETID)["marks_json"])
-# partial fetch: marks key present-but-empty, attendance empty -> preserve both
-A.persist_sync(NETID, _res(5000, data={"courses": [], "monthly": [],
-                                       "period": None, "daily_absent": {}},
-                           marks=[]), password=None)
-check("empty fresh attendance preserves the stored attendance",
-      "21CSE2" in D.user_dashboard(NETID)["attendance_json"])
-check("empty fresh marks preserve the stored marks (B6)",
-      '"IE-1"' in D.user_marks(NETID)["marks_json"])
 
-passed = 24 - len(fails)
-print(f"db layer: {passed}/24" if not fails else f"db layer: FAILED: {fails}")
-sys.exit(1 if fails else 0)
+
+@pytest.fixture
+def marked(synced):
+    synced.persist_sync(NETID, _res(4000, data=ATT2, marks=MANY_MARKS), password="login-pw-2")
+    return synced
+
+
+def test_real_marks_payload_stores(marked):
+    import app.db as D
+    assert '"IE-1"' in D.user_marks(NETID)["marks_json"]
+
+
+def test_empty_fresh_attendance_preserves_stored(marked):
+    import app.db as D
+    marked.persist_sync(NETID, _res(5000, data={"courses": [], "monthly": [],
+                                               "period": None, "daily_absent": {}},
+                                   marks=[]), password=None)
+    assert "21CSE2" in D.user_dashboard(NETID)["attendance_json"]
+
+
+def test_empty_fresh_marks_preserves_stored(marked):
+    import app.db as D
+    marked.persist_sync(NETID, _res(5000, data={"courses": [], "monthly": [],
+                                               "period": None, "daily_absent": {}},
+                                   marks=[]), password=None)
+    assert '"IE-1"' in D.user_marks(NETID)["marks_json"]

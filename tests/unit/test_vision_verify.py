@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A provider outage must never be reported as a UI regression (W8.6a).
 
 Drives the REAL `scripts/vision_verify.py` against a stub provider through
@@ -17,33 +16,24 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO, "scripts", "vision_verify.py")
 ROUTES = ["dashboard", "attendance"]
 VIEWPORTS = ["390x844", "1440x900"]
-
-PASS = FAIL = 0
-
-
-def check(name, cond, detail=""):
-    global PASS, FAIL
-    if cond:
-        PASS += 1
-        print("  ok   %s" % name)
-    else:
-        FAIL += 1
-        print("  FAIL %s %s" % (name, detail))
+TOTAL = len(ROUTES) * len(VIEWPORTS)
 
 
 class Stub(BaseHTTPRequestHandler):
-    """mode: ok | broken | onebroken | all503 | one503 (one pair = the 3-model ladder).
+    """mode: ok | broken | onebroken | all503 | one503 | corroborate503.
 
-    "onebroken" is the state that decides whether this is a gate: ONE route's
-    FIRST model answers "broken". Nothing else changes across the 18 pairs.
+    One pair = the 3-model ladder. "onebroken" is the state that decides whether
+    this is a gate: ONE route's FIRST model answers "broken". Nothing else
+    changes across the 18 pairs.
     """
 
     mode = "ok"
@@ -62,12 +52,14 @@ class Stub(BaseHTTPRequestHandler):
         if Stub.mode == "all503" or (Stub.mode == "one503" and Stub.seen <= 3):
             # Google's error body is pretty-printed, so the caller has to
             # flatten it: the headline must stay one physical line.
-            self._send(503, {"error": {"code": 503, "message": "high demand"}}, indent=2)
+            self._send(503, {"error": {"code": 503, "message": "high demand"}},
+                       indent=2)
             return
         if Stub.mode == "corroborate503" and 1 < Stub.seen <= 3:
             # The first model answered "broken", then the provider went down for
             # BOTH corroborators. Nothing here says the page broke.
-            self._send(503, {"error": {"code": 503, "message": "high demand"}}, indent=2)
+            self._send(503, {"error": {"code": 503, "message": "high demand"}},
+                       indent=2)
             return
         # onebroken: every model agrees the FIRST pair is broken (3 ladder
         # requests), and every other pair is fine. That is "corrupt one expected
@@ -80,126 +72,213 @@ class Stub(BaseHTTPRequestHandler):
                    "broken_class": "b" if broken else None,
                    "defects": ["content clipped at the card edge"] if broken else [],
                    "confidence": "high"}
-        self._send(200, {"candidates": [{"content": {"parts": [{"text": json.dumps(verdict)}]}}]})
+        self._send(200, {"candidates": [
+            {"content": {"parts": [{"text": json.dumps(verdict)}]}}]})
 
     def log_message(self, *a):
         pass
 
 
-def run(mode):
-    from PIL import Image
-
-    Stub.mode, Stub.seen = mode, 0
-    tmp = tempfile.mkdtemp(prefix="vision-%s-" % mode)
-    cap = os.path.join(tmp, "cap")
-    os.makedirs(os.path.join(cap, "screens"))
-    gold = os.path.join(tmp, "golden")
-    os.makedirs(gold)
-    with open(os.path.join(gold, "routes.json"), "w", encoding="utf-8") as fh:
-        json.dump({"tab_ids": ROUTES}, fh)
-    for route in ROUTES:
-        for vp in VIEWPORTS:
-            Image.new("RGB", (8, 8), "white").save(
-                os.path.join(cap, "screens", "%s-%s.png" % (route, vp)))
-
+@pytest.fixture(scope="module")
+def stub_server():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    env = dict(os.environ,
-               GEMINI_API_KEY="stub",
-               VISION_API_BASE="http://127.0.0.1:%d/v1beta/models/" % srv.server_address[1],
-               GITHUB_STEP_SUMMARY=os.path.join(tmp, "summary.md"))
-    env.pop("GOOGLE_API_KEY", None)          # the key in /opt/data/.env must not leak in
-    out = os.path.join(tmp, "vision")
-    try:
+    yield srv
+    srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def run(stub_server, tmp_path_factory):
+    """Run the real script against the stub provider; return (proc, index, summary)."""
+    from PIL import Image
+
+    def _run(mode):
+        Stub.mode, Stub.seen = mode, 0
+        tmp = tmp_path_factory.mktemp("vision-%s" % mode)
+        cap = tmp / "cap"
+        (cap / "screens").mkdir(parents=True)
+        gold = tmp / "golden"
+        gold.mkdir()
+        (gold / "routes.json").write_text(
+            json.dumps({"tab_ids": ROUTES}), encoding="utf-8")
+        for route in ROUTES:
+            for vp in VIEWPORTS:
+                Image.new("RGB", (8, 8), "white").save(
+                    cap / "screens" / ("%s-%s.png" % (route, vp)))
+
+        env = dict(
+            os.environ,
+            GEMINI_API_KEY="stub",
+            VISION_API_BASE="http://127.0.0.1:%d/v1beta/models/"
+                            % stub_server.server_address[1],
+            GITHUB_STEP_SUMMARY=str(tmp / "summary.md"),
+        )
+        env.pop("GOOGLE_API_KEY", None)  # the key in /opt/data/.env must not leak in
+        out = tmp / "vision"
         proc = subprocess.run(
-            [sys.executable, SCRIPT, "--capture-dir", cap, "--golden", gold, "--out", out],
+            [sys.executable, SCRIPT, "--capture-dir", str(cap),
+             "--golden", str(gold), "--out", str(out)],
             capture_output=True, text=True, env=env, timeout=180)
-    finally:
-        srv.shutdown()
-    with open(os.path.join(out, "index.json"), encoding="utf-8") as fh:
-        index = json.load(fh)
-    # The job-summary line is the reporting half of the fix; an old tree without
-    # it leaves no summary file and the checks below say so.
-    summary = ""
-    if os.path.exists(env["GITHUB_STEP_SUMMARY"]):
-        with open(env["GITHUB_STEP_SUMMARY"], encoding="utf-8") as fh:
-            summary = fh.read()
-    return proc, index, summary
+        index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+        # The job-summary line is the reporting half of the fix; an old tree
+        # without it leaves no summary file and the checks below say so.
+        summary = ""
+        if os.path.exists(env["GITHUB_STEP_SUMMARY"]):
+            summary = open(env["GITHUB_STEP_SUMMARY"], encoding="utf-8").read()
+        return proc, index, summary
+
+    return _run
 
 
-def main():
-    total = len(ROUTES) * len(VIEWPORTS)
-
-    proc, index, summary = run("all503")
-    print("all503: rc=%s" % proc.returncode)
-    check("outage: exit 3 (nothing was verified)", proc.returncode == 3, proc.returncode)
-    check("outage: every pair UNREACHABLE, none failed",
-          (index.get("unreachable"), index.get("failed")) == (total, 0),
-          (index.get("unreachable"), index.get("failed")))
-    check("outage: no DIFF/FAIL row",
-          not [p for p in index.get("pairs_detail", []) if p["verdict"] in ("DIFF", "FAIL")])
-    check("outage: summary line says UNREACHABLE", "UNREACHABLE" in summary, summary[:160])
-    check("outage: names the provider error", "HTTP 503" in summary, summary[:160])
-    # heading + one backticked line, and nothing else: a pretty-printed provider
-    # body inside the headline would spill it over several lines here.
-    check("outage: the headline is one physical line",
-          len([l for l in summary.splitlines() if l.strip()]) == 2, summary[:300])
-    check("outage: never claimed as a regression", "REAL UI REGRESSION" not in proc.stdout,
-          proc.stdout[-200:])
-
-    proc, index, summary = run("one503")
-    print("one503: rc=%s" % proc.returncode)
-    check("one pair down: exit 0 (the rest were judged)", proc.returncode == 0, proc.returncode)
-    check("one pair down: 1 UNREACHABLE + rest MATCH",
-          (index.get("unreachable"), index.get("matched")) == (1, total - 1),
-          (index.get("unreachable"), index.get("matched")))
-    check("one pair down: summary states both counts",
-          "UNREACHABLE" in summary and "MATCH" in summary, summary[:200])
-
-    proc, index, summary = run("broken")
-    print("broken: rc=%s" % proc.returncode)
-    check("broken page: exit 1 (a real gate)", proc.returncode == 1, proc.returncode)
-    check("broken page: every pair failed, none unreachable",
-          (index.get("failed"), index.get("unreachable")) == (total, 0),
-          (index.get("failed"), index.get("unreachable")))
-    check("broken page: summary says REAL UI REGRESSION", "REAL UI REGRESSION" in summary,
-          summary[:160])
-    check("broken page: not reported as an outage", "UNREACHABLE" not in summary,
-          summary[:160])
-
-    # ONE route's first model says broken; 17 pairs are pure MATCH. This is the
-    # shape the card names ("a real mismatch still fails the job ... for a single
-    # route") and it guards the exit rule itself: `return 1 if bad` must fire on
-    # bad == 1, not only when every pair failed.
-    proc, index, summary = run("corroborate503")
-    print("corroborate503: rc=%s" % proc.returncode)
-    check("corroboration outage: exit 0 (an outage is not a finding)",
-          proc.returncode == 0, str(proc.returncode))
-    check("corroboration outage: nothing counted as failed",
-          index.get("failed") == 0, str(index.get("failed")))
-    check("corroboration outage: that pair is UNREACHABLE, not DISPUTED",
-          [p["verdict"] for p in index["pairs_detail"]].count("UNREACHABLE") == 1,
-          str([p["verdict"] for p in index["pairs_detail"]]))
-    check("corroboration outage: headline says outage, never REGRESSION",
-          "REAL UI REGRESSION" not in summary and "UNREACHABLE" in summary,
-          summary[:200])
-
-    proc, index, summary = run("onebroken")
-    print("onebroken: rc=%s" % proc.returncode)
-    check("one route broken: exit 1 (a real gate)", proc.returncode == 1, str(proc.returncode))
-    check("one route broken: exactly 1 failed, 0 unreachable",
-          (index.get("failed"), index.get("unreachable")) == (1, 0),
-          str((index.get("failed"), index.get("unreachable"))))
-    check("one route broken: the other %d pairs still MATCH" % (total - 1),
-          index.get("matched") == total - 1, str(index.get("matched")))
-    check("one route broken: summary says REAL UI REGRESSION",
-          "REAL UI REGRESSION" in summary, summary[:160])
-    check("one route broken: not reported as an outage", "UNREACHABLE" not in summary,
-          summary[:160])
-
-    print("\ntest_vision_verify: %d passed, %d failed" % (PASS, FAIL))
-    return 0 if FAIL == 0 else 1
+@pytest.fixture(scope="module")
+def all503(run):
+    return run("all503")
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+@pytest.fixture(scope="module")
+def one503(run):
+    return run("one503")
+
+
+@pytest.fixture(scope="module")
+def broken(run):
+    return run("broken")
+
+
+@pytest.fixture(scope="module")
+def corroborate503(run):
+    return run("corroborate503")
+
+
+@pytest.fixture(scope="module")
+def onebroken(run):
+    return run("onebroken")
+
+
+def test_outage_exit_3_nothing_was_verified(all503):
+    proc, _index, _summary = all503
+    assert proc.returncode == 3, proc.returncode
+
+
+def test_outage_every_pair_unreachable_none_failed(all503):
+    _proc, index, _summary = all503
+    assert (index.get("unreachable"), index.get("failed")) == (TOTAL, 0), (
+        index.get("unreachable"), index.get("failed"))
+
+
+def test_outage_no_diff_or_fail_row(all503):
+    _proc, index, _summary = all503
+    assert not [p for p in index.get("pairs_detail", [])
+                if p["verdict"] in ("DIFF", "FAIL")]
+
+
+def test_outage_summary_line_says_unreachable(all503):
+    _proc, _index, summary = all503
+    assert "UNREACHABLE" in summary, summary[:160]
+
+
+def test_outage_names_the_provider_error(all503):
+    _proc, _index, summary = all503
+    assert "HTTP 503" in summary, summary[:160]
+
+
+def test_outage_headline_is_one_physical_line(all503):
+    """Heading + one backticked line, and nothing else: a pretty-printed provider
+    body inside the headline would spill it over several lines here."""
+    _proc, _index, summary = all503
+    assert len([line for line in summary.splitlines() if line.strip()]) == 2, (
+        summary[:300])
+
+
+def test_outage_never_claimed_as_a_regression(all503):
+    proc, _index, _summary = all503
+    assert "REAL UI REGRESSION" not in proc.stdout, proc.stdout[-200:]
+
+
+def test_one_pair_down_exit_0_the_rest_were_judged(one503):
+    proc, _index, _summary = one503
+    assert proc.returncode == 0, proc.returncode
+
+
+def test_one_pair_down_one_unreachable_rest_match(one503):
+    _proc, index, _summary = one503
+    assert (index.get("unreachable"), index.get("matched")) == (1, TOTAL - 1), (
+        index.get("unreachable"), index.get("matched"))
+
+
+def test_one_pair_down_summary_states_both_counts(one503):
+    _proc, _index, summary = one503
+    assert "UNREACHABLE" in summary and "MATCH" in summary, summary[:200]
+
+
+def test_broken_page_exit_1_a_real_gate(broken):
+    proc, _index, _summary = broken
+    assert proc.returncode == 1, proc.returncode
+
+
+def test_broken_page_every_pair_failed_none_unreachable(broken):
+    _proc, index, _summary = broken
+    assert (index.get("failed"), index.get("unreachable")) == (TOTAL, 0), (
+        index.get("failed"), index.get("unreachable"))
+
+
+def test_broken_page_summary_says_real_ui_regression(broken):
+    _proc, _index, summary = broken
+    assert "REAL UI REGRESSION" in summary, summary[:160]
+
+
+def test_broken_page_not_reported_as_an_outage(broken):
+    _proc, _index, summary = broken
+    assert "UNREACHABLE" not in summary, summary[:160]
+
+
+# ONE route's first model says broken; 17 pairs are pure MATCH. This is the
+# shape the card names ("a real mismatch still fails the job ... for a single
+# route") and it guards the exit rule itself: `return 1 if bad` must fire on
+# bad == 1, not only when every pair failed.
+def test_corroboration_outage_exit_0_an_outage_is_not_a_finding(corroborate503):
+    proc, _index, _summary = corroborate503
+    assert proc.returncode == 0, str(proc.returncode)
+
+
+def test_corroboration_outage_nothing_counted_as_failed(corroborate503):
+    _proc, index, _summary = corroborate503
+    assert index.get("failed") == 0, str(index.get("failed"))
+
+
+def test_corroboration_outage_pair_is_unreachable_not_disputed(corroborate503):
+    _proc, index, _summary = corroborate503
+    assert [p["verdict"] for p in index["pairs_detail"]].count(
+        "UNREACHABLE") == 1, str([p["verdict"] for p in index["pairs_detail"]])
+
+
+def test_corroboration_outage_headline_says_outage_never_regression(corroborate503):
+    _proc, _index, summary = corroborate503
+    assert "REAL UI REGRESSION" not in summary and "UNREACHABLE" in summary, (
+        summary[:200])
+
+
+def test_one_route_broken_exit_1_a_real_gate(onebroken):
+    proc, _index, _summary = onebroken
+    assert proc.returncode == 1, str(proc.returncode)
+
+
+def test_one_route_broken_exactly_one_failed_zero_unreachable(onebroken):
+    _proc, index, _summary = onebroken
+    assert (index.get("failed"), index.get("unreachable")) == (1, 0), (
+        str((index.get("failed"), index.get("unreachable"))))
+
+
+def test_one_route_broken_other_pairs_still_match(onebroken):
+    _proc, index, _summary = onebroken
+    assert index.get("matched") == TOTAL - 1, str(index.get("matched"))
+
+
+def test_one_route_broken_summary_says_real_ui_regression(onebroken):
+    _proc, _index, summary = onebroken
+    assert "REAL UI REGRESSION" in summary, summary[:160]
+
+
+def test_one_route_broken_not_reported_as_an_outage(onebroken):
+    _proc, _index, summary = onebroken
+    assert "UNREACHABLE" not in summary, summary[:160]

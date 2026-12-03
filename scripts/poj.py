@@ -66,7 +66,7 @@ CRITERIA = {
     "E9": "Bundle budget enforced in CI; CSS gz ≤ 36,864 B; `app.py` ≤ its line budget.",
     "E10": "Rollback proven in both directions per amendment A2.",
     "E11": "`docs/ARCHITECTURE.md` written, `architecture.html` updated, DESIGN / CONTRIBUTING / README / ROLLBACK updated.",
-    "E12": "`FINAL_REPORT.md` with an evidence handle for every unit; `decisions.md` complete.",
+    "E12": "`docs/history/FINAL_REPORT.md` with an evidence handle for every unit; `decisions.md` complete.",
     "E13": "`main` untouched; main's drift merged **into** the branch; version trio `3.0.0`.",
     "E14": "`STATUS.md` truthful; board matches reality (no ghost, duplicate or deadlocked cards).",
 }
@@ -232,12 +232,11 @@ def j_e5(wt, ctx):
 
 def j_e6(wt, ctx):
     """Offline executed IN CI against the built shell, 9 routes."""
-    rc, out = run("grep -c 'test_offline_routes\\|offline_proof' .github/workflows/tests.yml",
-                  wt, timeout=60)
+    rc, out = run("grep -c 'just e2e' .github/workflows/tests.yml", wt, timeout=60)
     n = out.strip()
     if n in ("0", ""):
         return "FAIL", [f"CI references to offline suites: {n}"], "offline never runs in CI"
-    rc2, out2 = run(f"{PY} tests/unit/test_offline_shell.py", wt, timeout=300)
+    rc2, out2 = run(f"{PY} -m pytest tests/unit/test_offline_shell.py -q", wt, timeout=300)
     tail = [l for l in out2.strip().splitlines() if l.strip()][-3:]
     tail.append(f"CI references to offline suites: {n}")
     if rc2 != 0:
@@ -272,12 +271,10 @@ def j_e8(wt, ctx):
     # workflow, scripts/a11y_stress.sh runs it and CI runs the script. Checking
     # only for the literal filename reports a phantom FAIL on a green pipeline.
     # So an indirect suite counts only when BOTH links hold.
-    indirect = {
-        "tests/e2e/a11y.py": "scripts/a11y_stress.sh",
-        "tests/e2e/stress.py": "scripts/a11y_stress.sh",
-    }
+    indirect = {}
     direct = {"pip-audit": "pip-audit", "pnpm audit": "pnpm audit",
-              "trivy": "trivy", "gitleaks": "gitleaks", "dut_suite": "DUT suite"}
+              "trivy": "trivy", "gitleaks": "gitleaks",
+              "just e2e": "browser e2e (a11y/stress/offline included)"}
     wf = pathlib.Path(wt) / ".github/workflows"
     blob, per_file, run_lines = "", {}, ""
     for f in sorted(wf.glob("*.yml")):
@@ -366,7 +363,7 @@ def j_e11(wt, ctx):
 
 def j_e12(wt, ctx):
     """LLM-tier: FINAL_REPORT.md exists with an evidence handle per unit."""
-    p = pathlib.Path(wt) / "FINAL_REPORT.md"
+    p = pathlib.Path(wt) / "docs/history/FINAL_REPORT.md"
     if not p.exists():
         return "FAIL", ["FINAL_REPORT.md MISSING"], "no final report (plan says W10.4 writes it)"
     return "PASS", [f"FINAL_REPORT.md present, {len(p.read_text().splitlines())} lines"], ""

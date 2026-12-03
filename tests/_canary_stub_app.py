@@ -12,7 +12,7 @@ import time
 # worktree root first: this file is imported by gunicorn from the repo cwd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import app as A          # noqa: E402  (migrations run at import)
+from app import app as A  # noqa: E402  (migrations run at import)
 from app import http_scraper as H  # noqa: E402
 
 _EMPTY = {"courses": [], "monthly": [], "period": None, "daily_absent": {}}

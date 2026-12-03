@@ -6,41 +6,16 @@ Offline: the portal pipeline is stubbed everywhere (never the network), no
 server, no browser. Barrier-driven: threads line up before racing for
 slots, and one barrier lives INSIDE the pipeline so 'exactly C at once'
 proves itself — a pool that under-admits breaks the barrier and fails
-loudly instead of passing quietly. Runner style: check(name, fn) +
-summary (test_metrics).
+loudly instead of passing quietly.
 """
 import asyncio
-import atexit
-import os
-import shutil
-import sys
-import tempfile
 import threading
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, REPO)
+import pytest
 
-TMP = tempfile.mkdtemp(prefix="osrm-syncqueue-")   # test_audit_findings: no test DBs in-tree
-os.environ["DATA_DIR"] = TMP
-atexit.register(shutil.rmtree, TMP, ignore_errors=True)
-
-from app import app as A  # noqa: E402
-from app import http_scraper as H  # noqa: E402
-from app import metrics as M  # noqa: E402
-
-FAILS = []
-TOTAL = [0]
-
-
-def check(name, fn):
-    TOTAL[0] += 1
-    try:
-        fn()
-        print(f"  ok  {name}")
-    except AssertionError as e:
-        FAILS.append(name)
-        print(f"FAIL  {name}: {e}")
+from app import http_scraper as H
+from app import metrics as M
 
 
 def _wait_for(cond, timeout=5, what="condition"):
@@ -52,14 +27,14 @@ def _wait_for(cond, timeout=5, what="condition"):
     raise AssertionError(f"timed out waiting for {what}")
 
 
-def _permit_free():
+def _permit_free(A):
     got = A._scrape_lock.acquire(blocking=False)
     if got:
         A._scrape_lock.release()
     return got
 
 
-def _reset():
+def _reset(A, monkeypatch):
     """Clear every gate that could refuse a sync, drain the queue, and
     verify no permit leaked from the previous test (a leaked permit would
     make the next test's assertions lie)."""
@@ -72,10 +47,10 @@ def _reset():
     A._preflight_ip.clear()
     A._login_progress.clear()
     A._portal_ok()
-    os.environ.pop("SYNC_QUEUE_WAIT_S", None)
+    monkeypatch.delenv("SYNC_QUEUE_WAIT_S", raising=False)
     with A._queue_cond:
         A._sync_queue.clear()
-    assert _permit_free(), "permit leaked by a previous test"
+    assert _permit_free(A), "permit leaked by a previous test"
 
 
 def _state():
@@ -125,16 +100,20 @@ def _run(n, fn, timeout=20):
     return out
 
 
+@pytest.fixture(autouse=True)
+def _clean_queue(app, monkeypatch):
+    """Every test starts with the queue/gates in their default state."""
+    _reset(app, monkeypatch)
+    yield
+    _reset(app, monkeypatch)
+
+
 # ── 1. exactly C run at once, C = default 1 ────────────────────────────────
-def t_serial_at_default_concurrency():
-    _reset()
+def test_serial_at_default_concurrency(app, monkeypatch):
+    A = app
     st = _state()
-    orig = H.fetch
-    H.fetch = _pipe(st, delay=0.05)
-    try:
-        res = _run(6, lambda i: A.fetch_attendance(f"zzq100{i}", "pw"))
-    finally:
-        H.fetch = orig
+    monkeypatch.setattr(H, "fetch", _pipe(st, delay=0.05))
+    res = _run(6, lambda i: A.fetch_attendance(f"zzq100{i}", "pw"))
     assert st["max"] == 1, \
         f"SYNC_MAX_CONCURRENCY=1 must run exactly one pipeline at a time, saw {st['max']}"
     assert len(st["order"]) == 6, \
@@ -144,17 +123,13 @@ def t_serial_at_default_concurrency():
 
 
 # ── 2. exactly C run at once, C = 2 (the pool size is real) ────────────────
-def t_pool_of_two_overlaps_two():
-    _reset()
+def test_pool_of_two_overlaps_two(app, monkeypatch):
+    A = app
     st = _state()
     barrier = threading.Barrier(2, timeout=10)   # inside the pipeline
-    orig_fetch, orig_lock = H.fetch, A._scrape_lock
-    H.fetch = _pipe(st, delay=0.05, block=barrier)
-    A._scrape_lock = threading.BoundedSemaphore(2)
-    try:
-        res = _run(4, lambda i: A.fetch_attendance(f"zzq200{i}", "pw"))
-    finally:
-        H.fetch, A._scrape_lock = orig_fetch, orig_lock
+    monkeypatch.setattr(H, "fetch", _pipe(st, delay=0.05, block=barrier))
+    monkeypatch.setattr(A, "_scrape_lock", threading.BoundedSemaphore(2))
+    res = _run(4, lambda i: A.fetch_attendance(f"zzq200{i}", "pw"))
     assert not st["broken"], \
         "pool=2 must admit two pipelines concurrently (barrier never tripped)"
     assert st["max"] == 2, f"a pool of 2 must peak at exactly 2, saw {st['max']}"
@@ -162,11 +137,10 @@ def t_pool_of_two_overlaps_two():
 
 
 # ── 3. ordering + priority: login before refresh ───────────────────────────
-def t_login_parks_ahead_of_refresh():
-    _reset()
+def test_login_parks_ahead_of_refresh(app, monkeypatch):
+    A = app
     st = _state()
-    orig = H.fetch
-    H.fetch = _pipe(st, delay=0.02)
+    monkeypatch.setattr(H, "fetch", _pipe(st, delay=0.02))
     assert A._scrape_lock.acquire(blocking=False), "slot must start free"
     held = True
     results = {}
@@ -194,7 +168,6 @@ def t_login_parks_ahead_of_refresh():
     finally:
         if held:
             A._scrape_release()
-        H.fetch = orig
     order = st["order"]
     assert order == ["zzq311", "zzq310"], \
         f"login must be admitted before the refresh queued ahead of it, ran={order}"
@@ -202,12 +175,11 @@ def t_login_parks_ahead_of_refresh():
 
 
 # ── 4. waiters publish their position to the progress tracker ──────────────
-def t_waiters_publish_position():
-    _reset()
+def test_waiters_publish_position(app, monkeypatch):
+    A = app
     st = _state()
-    orig = H.fetch
-    H.fetch = _pipe(st, delay=0.05)
-    os.environ["SYNC_QUEUE_WAIT_S"] = "30"
+    monkeypatch.setattr(H, "fetch", _pipe(st, delay=0.05))
+    monkeypatch.setenv("SYNC_QUEUE_WAIT_S", "30")
     assert A._scrape_lock.acquire(blocking=False), "slot must start free"
     held = True
     try:
@@ -232,8 +204,6 @@ def t_waiters_publish_position():
     finally:
         if held:
             A._scrape_release()
-        H.fetch = orig
-        os.environ.pop("SYNC_QUEUE_WAIT_S", None)
     # on admission the HTTP path takes over the same progress key
     assert (A._login_progress.get("tokq1", {}).get("step") or "") \
         .startswith("Connecting to SRM portal"), \
@@ -241,11 +211,11 @@ def t_waiters_publish_position():
 
 
 # ── 5. the timeout path: busy kind, 503, metric, quota untouched ───────────
-def t_timeout_returns_busy():
-    _reset()
+def test_timeout_returns_busy(app, monkeypatch):
+    A = app
     M.reset()
     A._login_attempts.pop("zzq510", None)
-    os.environ["SYNC_QUEUE_WAIT_S"] = "1"
+    monkeypatch.setenv("SYNC_QUEUE_WAIT_S", "1")
     assert A._scrape_lock.acquire(blocking=False), "slot must start free"
     try:
         t0 = time.monotonic()
@@ -253,7 +223,6 @@ def t_timeout_returns_busy():
         waited = time.monotonic() - t0
     finally:
         A._scrape_release()
-        os.environ.pop("SYNC_QUEUE_WAIT_S", None)
     assert res.get("kind") == "busy" and A.sync_status(res) == 503, res
     assert "Sync in progress" in res["error"], res
     assert 0.8 <= waited <= 6, \
@@ -265,8 +234,8 @@ def t_timeout_returns_busy():
 
 
 # ── 6. bucket accounting: three buckets, totals at today's numbers ─────────
-def t_budget_buckets():
-    _reset()
+def test_budget_buckets(app):
+    A = app
     # per-IP share still binds inside the preflight bucket
     for _ in range(A._PORTAL_IP_CAP):
         assert A._check_portal_budget("7.7.7.1", bucket="preflight") is True
@@ -293,45 +262,37 @@ def t_budget_buckets():
         m += 1
     assert m == A._PORTAL_CAP - (A._PORTAL_CAP - A._PORTAL_AUTH_FLOOR), \
         f"refresh must reach the aggregate 30 minus unauth spent, got {m}"
-    _reset()
 
 
 # ── 7. preflight refusal = queue depth > 0 (not a held lock) ───────────────
-def t_preflight_refused_by_queue_depth():
-    _reset()
+def test_preflight_refused_by_queue_depth(app, monkeypatch):
+    A = app
     cl = A.app.test_client()
-    orig_pf = H.preflight
     spawned = []
-    H.preflight = lambda netid: spawned.append(netid)
+    monkeypatch.setattr(H, "preflight", lambda netid: spawned.append(netid))
+    # depth > 0 -> 503, no spawn, no recorded preflight, no token
+    A._sync_queue.append(A._QueueWaiter(1))
     try:
-        # depth > 0 -> 503, no spawn, no recorded preflight, no token
-        A._sync_queue.append(A._QueueWaiter(1))
-        try:
-            r = cl.post("/api/login/preflight", json={"netid": "zzq710"})
-        finally:
-            A._sync_queue.pop()
-        assert r.status_code == 503, r.data
-        assert spawned == [], "a refused preflight must not spawn work"
-        assert "zzq710" not in A._preflight_last, "a refused preflight must not be recorded"
-        assert A._portal_attempts_pf == [], "503 must spend no budget token"
-        # depth 0 -> admitted
-        r = cl.post("/api/login/preflight", json={"netid": "zzq711"})
-        assert r.status_code == 200, r.data
-        _wait_for(lambda: spawned == ["zzq711"], what="preflight thread to run")
-        _wait_for(_permit_free, what="the preflight thread to release its slot")
+        r = cl.post("/api/login/preflight", json={"netid": "zzq710"})
     finally:
-        H.preflight = orig_pf
-        A._preflight_last.clear()
-        A._preflight_ip.clear()
+        A._sync_queue.pop()
+    assert r.status_code == 503, r.data
+    assert spawned == [], "a refused preflight must not spawn work"
+    assert "zzq710" not in A._preflight_last, "a refused preflight must not be recorded"
+    assert A._portal_attempts_pf == [], "503 must spend no budget token"
+    # depth 0 -> admitted
+    r = cl.post("/api/login/preflight", json={"netid": "zzq711"})
+    assert r.status_code == 200, r.data
+    _wait_for(lambda: spawned == ["zzq711"], what="preflight thread to run")
+    _wait_for(lambda: _permit_free(A), what="the preflight thread to release its slot")
 
 
 # ── 8. Playwright stays serialized whatever the pool size ──────────────────
-def t_playwright_serialized_at_pool_two():
-    _reset()
+def test_playwright_serialized_at_pool_two(app, monkeypatch):
+    A = app
     st = _state()
     pyst = {"active": 0, "max": 0}
     barrier = threading.Barrier(2, timeout=10)
-    orig_fetch, orig_pwfn, orig_lock = H.fetch, A._fetch_rich_optimized, A._scrape_lock
 
     def raise_to_fallback(netid, password, helpers, cold=True, prepared=None, deadline=None):
         with st["lock"]:
@@ -355,18 +316,14 @@ def t_playwright_serialized_at_pool_two():
         pyst["active"] -= 1
         return {"ok": False, "error": "captcha OCR failed — try again"}
 
-    H.fetch = raise_to_fallback
-    A._fetch_rich_optimized = fake_pw
-    A._scrape_lock = threading.BoundedSemaphore(2)
+    monkeypatch.setattr(H, "fetch", raise_to_fallback)
+    monkeypatch.setattr(A, "_fetch_rich_optimized", fake_pw)
+    monkeypatch.setattr(A, "_scrape_lock", threading.BoundedSemaphore(2))
     # the fallback is archived off by default — this test opts it in
-    os.environ["PLAYWRIGHT_FALLBACK"] = "enabled"
+    monkeypatch.setenv("PLAYWRIGHT_FALLBACK", "enabled")
     A._portal_ok()
-    try:
-        res = _run(2, lambda i: A.fetch_attendance(f"zzq810{i}", "pw"))
-    finally:
-        os.environ.pop("PLAYWRIGHT_FALLBACK", None)
-        H.fetch, A._fetch_rich_optimized, A._scrape_lock = orig_fetch, orig_pwfn, orig_lock
-        A._portal_ok()
+    res = _run(2, lambda i: A.fetch_attendance(f"zzq810{i}", "pw"))
+    A._portal_ok()
     assert not st["broken"], \
         "pool=2 must overlap two syncs past admission (barrier never tripped)"
     assert pyst["max"] == 1, \
@@ -376,13 +333,12 @@ def t_playwright_serialized_at_pool_two():
 
 
 # ── 9. The fallback is archived off by default ────────────────────────────
-def t_fallback_archived_by_default():
+def test_fallback_archived_by_default(app, monkeypatch):
     """PLAYWRIGHT_FALLBACK unset (the shipped default): an HTTP pipeline
     failure must never reach the browser — typed portal_down result counted
     as pipeline=http, and the playwright path stays untouched."""
-    _reset()
+    A = app
     st = _state()
-    orig_fetch, orig_pw = H.fetch, A._fetch_rich_optimized
 
     def raise_transport(netid, password, helpers, cold=True, prepared=None, deadline=None):
         raise H.HttpScraperError("transport boom")
@@ -391,16 +347,13 @@ def t_fallback_archived_by_default():
         st["ran"] = True
         raise AssertionError("playwright fallback ran although PLAYWRIGHT_FALLBACK is unset")
 
-    H.fetch = raise_transport
-    A._fetch_rich_optimized = must_not_run
+    monkeypatch.setattr(H, "fetch", raise_transport)
+    monkeypatch.setattr(A, "_fetch_rich_optimized", must_not_run)
     M.reset()
-    os.environ.pop("PLAYWRIGHT_FALLBACK", None)
+    monkeypatch.delenv("PLAYWRIGHT_FALLBACK", raising=False)
     A._portal_ok()
-    try:
-        res = A.fetch_attendance("zzq9990", "pw")
-    finally:
-        H.fetch, A._fetch_rich_optimized = orig_fetch, orig_pw
-        A._portal_ok()
+    res = A.fetch_attendance("zzq9990", "pw")
+    A._portal_ok()
     assert not st.get("ran"), "the archived playwright path must not run when the knob is unset"
     assert not res.get("ok"), res
     assert res.get("kind") == "portal_down", \
@@ -409,23 +362,3 @@ def t_fallback_archived_by_default():
     assert got == 1, f"must count as pipeline=http error=portal_down, got {got}"
     assert M.get("opensrm_sync_total", pipeline="playwright", result="error", error="internal") == 0, \
         "no playwright-pipeline metric may be recorded while archived"
-
-
-for name, fn in [
-    ("exactly C run at once (default C=1, 6 racing threads)", t_serial_at_default_concurrency),
-    ("exactly C run at once (pool=2, barrier inside the pipeline)", t_pool_of_two_overlaps_two),
-    ("login parks ahead of an earlier refresh, runs first", t_login_parks_ahead_of_refresh),
-    ("waiters publish 'Waiting for N ahead…' to the progress tracker", t_waiters_publish_position),
-    ("queue timeout -> busy kind, 503, metric, quota untouched", t_timeout_returns_busy),
-    ("budget buckets: preflight cap, shared unauth pool, aggregate 30", t_budget_buckets),
-    ("preflight refused by queue depth > 0, admitted at 0", t_preflight_refused_by_queue_depth),
-    ("Playwright fallback stays serialized at pool=2", t_playwright_serialized_at_pool_two),
-    ("fallback archived by default: portal_down, no browser, pipeline=http", t_fallback_archived_by_default),
-]:
-    check(name, fn)
-
-print(f"\n{TOTAL[0] - len(FAILS)}/{TOTAL[0]} passed")
-if FAILS:
-    print("FAILED:", ", ".join(FAILS))
-    sys.exit(1)
-print("ok  sync queue suite")

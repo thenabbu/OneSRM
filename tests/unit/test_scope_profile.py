@@ -20,35 +20,21 @@ Checks (mission contract):
     remaining inputs are the ones it renders).
 
 Self-contained: pure functions, no server, no network, no DB, no credentials
-(the repo is public, AGENTS.md). Run: .venv/bin/python tests/unit/test_scope_profile.py
+(the repo is public, AGENTS.md).
 """
-import os
 import re
-import sys
-import time
 from pathlib import Path
 
+from app.views.profile import FIELDS, merge_personal, scope_profile
+
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
-
-from app.views.profile import (  # noqa: E402
-    FIELDS,
-    merge_personal,
-    scope_profile,
-)
-
-_ORIG = os.environ.get("SCOPE_FEATURES")
 
 
-def _features(v):
+def _features(monkeypatch, v):
     if v is None:
-        os.environ.pop("SCOPE_FEATURES", None)
+        monkeypatch.delenv("SCOPE_FEATURES", raising=False)
     else:
-        os.environ["SCOPE_FEATURES"] = v
-
-
-def _restore():
-    _features(_ORIG)
+        monkeypatch.setenv("SCOPE_FEATURES", v)
 
 
 # what the sync actually stores: users.scope_json["getPersonalDetails"] = {"data": ..., "ts": ...}
@@ -65,7 +51,7 @@ SCOPE_STORE = {"getPersonalDetails": {"data": {
 }, "ts": 1760000000}}
 
 
-def t_parser_accepts_bare_dict_and_status_wrapper():
+def test_parser_accepts_bare_dict_and_status_wrapper():
     # bare top-level dict (the live fixture's shape)
     bare = {"getPersonalDetails": dict(SCOPE_STORE["getPersonalDetails"]["data"])}
     assert scope_profile(bare, enabled=True)["father"] == "Uma Shanker Gupta"
@@ -85,17 +71,14 @@ def t_parser_accepts_bare_dict_and_status_wrapper():
     assert scope_profile(SCOPE_STORE, enabled=True) != {}
 
 
-def t_parser_feature_gate_off_returns_empty():
-    try:
-        _features("campus")          # profile slug absent -> gate off
-        assert scope_profile(SCOPE_STORE) == {}
-        _features("all")
-        assert scope_profile(SCOPE_STORE)["father"] == "Uma Shanker Gupta"
-    finally:
-        _restore()
+def test_parser_feature_gate_off_returns_empty(monkeypatch):
+    _features(monkeypatch, "campus")          # profile slug absent -> gate off
+    assert scope_profile(SCOPE_STORE) == {}
+    _features(monkeypatch, "all")
+    assert scope_profile(SCOPE_STORE)["father"] == "Uma Shanker Gupta"
 
 
-def t_family_academic_group_rows_and_empty_advisor_absent():
+def test_family_academic_group_rows_and_empty_advisor_absent():
     fields = SCOPE_STORE["getPersonalDetails"]["data"]
     personal = merge_personal({}, fields)
     for label in ("Father Name", "Mother Name", "Date of Birth", "Admitted On",
@@ -123,7 +106,7 @@ def t_family_academic_group_rows_and_empty_advisor_absent():
     assert merge_personal(portal, {}) == portal
 
 
-def t_every_scope_label_lands_in_a_settings_group():
+def test_every_scope_label_lands_in_a_settings_group():
     """A scope label the template does not list is a silent no-op — pin the
     contract: every FIELDS value appears in settings.html's groups list."""
     html = (REPO / "app/templates/settings.html").read_text()
@@ -133,7 +116,7 @@ def t_every_scope_label_lands_in_a_settings_group():
         assert f'"{label}"' in block.group(1), f"Settings group missing scope label: {label}"
 
 
-def t_settings_copy_leaves_portal_keys_intact():
+def test_settings_copy_leaves_portal_keys_intact():
     fields = SCOPE_STORE["getPersonalDetails"]["data"]
     portal = {"Student Name": "Aarav Mehta", "Program": "CSE [B.Tech]",
               "Semester": "III SEMESTER", "Section": "A",
@@ -145,18 +128,15 @@ def t_settings_copy_leaves_portal_keys_intact():
     assert merged["Section"] == "A" and "Batch" in merged
 
 
-def t_feature_gate_off_settings_input_identical_to_today():
+def test_feature_gate_off_settings_input_identical_to_today(monkeypatch):
     portal = {"Student Name": "Aarav Mehta", "Program": "CSE [B.Tech]",
               "Batch": "2025", "Semester": "III SEMESTER", "Section": "A",
               "Register No.": "RA2511028039999"}
-    try:
-        _features("hourwise,academics")     # profile slug off
-        assert merge_personal(portal, scope_profile(SCOPE_STORE)) == portal
-    finally:
-        _restore()
+    _features(monkeypatch, "hourwise,academics")     # profile slug off
+    assert merge_personal(portal, scope_profile(SCOPE_STORE)) == portal
 
 
-def t_widget_renders_blobatar_name_email_regno_only():
+def test_widget_renders_blobatar_name_email_regno_only():
     """The profile widget is the generated blobatar + name + email + register
     number. No photo <img>, no course/semester/section line.
 
@@ -181,7 +161,7 @@ def t_widget_renders_blobatar_name_email_regno_only():
 
 
 # ── island props (P6.8) ────────────────────────────────────────────────────
-def t_settings_island_props_match_the_template_groups():
+def test_settings_island_props_match_the_template_groups():
     """The island payload carries exactly the rows the template would paint —
     same group order, same wide/mono flags — and the badge count the template
     counted. settings.html is the source of truth; this pins the copy."""
@@ -222,7 +202,7 @@ def t_settings_island_props_match_the_template_groups():
     assert r"\u003c" in si.block({"personal": None, "count": 0, "x": "<"})
 
 
-def t_settings_page_mounts_the_island_over_its_own_markup():
+def test_settings_page_mounts_the_island_over_its_own_markup():
     """JS off: the server paints the whole collapse AND the mount rides the
     same node; the props block parses back to the same rows."""
     import json as _json
@@ -241,35 +221,3 @@ def t_settings_page_mounts_the_island_over_its_own_markup():
     blk = si.block(payload)
     raw = re.search(r'id="island-settings">(.*?)</script>', blk).group(1)
     assert _json.loads(raw) == payload
-
-
-TESTS = [
-    ("parser: bare dict + data/ts + Status wrapper", t_parser_accepts_bare_dict_and_status_wrapper),
-    ("parser: feature gate off -> {}", t_parser_feature_gate_off_returns_empty),
-    ("groups: family/academic rows, empty advisor absent, portal wins", t_family_academic_group_rows_and_empty_advisor_absent),
-    ("settings: every scope label lands in a group", t_every_scope_label_lands_in_a_settings_group),
-    ("settings: portal keys intact, section/batch gap-fill", t_settings_copy_leaves_portal_keys_intact),
-    ("feature gate off -> settings input identical to today", t_feature_gate_off_settings_input_identical_to_today),
-    ("island props mirror the template groups + flags",
-     t_settings_island_props_match_the_template_groups),
-    ("settings page mounts the island over its own markup",
-     t_settings_page_mounts_the_island_over_its_own_markup),
-    ("widget: blobatar + name + email + reg no, no photo, no course line", t_widget_renders_blobatar_name_email_regno_only),
-]
-
-if __name__ == "__main__":
-    failed = 0
-    t0 = time.monotonic()
-    for name, fn in TESTS:
-        try:
-            fn()
-            print(f"PASS {name}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL {name}: {e}")
-        except Exception as e:
-            failed += 1
-            print(f"ERROR {name}: {type(e).__name__}: {e}")
-    _restore()
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed ({time.monotonic() - t0:.1f}s)")
-    sys.exit(1 if failed else 0)

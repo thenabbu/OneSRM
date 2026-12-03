@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """W7.5-1 — no HTML is precached, plus the worker's two source invariants.
 
 W7.5-1: the workbox precache manifest must hold no page markup. The rule is
@@ -14,13 +13,12 @@ neither shows up as a red browser run:
     unconditional skipWaiting swaps JS under a live page. This is also the
     source-level half of W7.5-3: it is what makes the browser leg measure the
     cache rather than the swap's own forced reload.
-
-Run: python tests/unit/test_sw_precache_no_html.py
 """
 import json
 import re
-import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SW = REPO / "app" / "static" / "sw.js"
@@ -41,7 +39,7 @@ def manifest(src):
     """
     start = src.find('[{"revision"')
     if start < 0:
-        raise SystemExit("[FAIL] no injected precache manifest found in sw.js")
+        raise AssertionError("no injected precache manifest found in sw.js")
     depth = 0
     for i in range(start, len(src)):
         if src[i] == "[":
@@ -50,40 +48,39 @@ def manifest(src):
             depth -= 1
             if depth == 0:
                 return json.loads(src[start:i + 1])
-    raise SystemExit("[FAIL] the precache manifest array is unbalanced")
+    raise AssertionError("the precache manifest array is unbalanced")
 
 
-def main() -> int:
+@pytest.fixture(scope="module")
+def sw_source():
     if not SW.exists():
-        print(f"[FAIL] {SW} missing — run `node workbox-config.js`")
-        return 1
-    src = SW.read_text(encoding="utf-8")
-    urls = [e["url"] for e in manifest(src)]
-    if not urls:
-        print("[FAIL] precache manifest is empty")
-        return 1
-
-    markup = [u for u in urls if Path(u).suffix in ("", ".html", ".htm")]
-    if markup:
-        print(f"[FAIL] page markup is precached: {markup}")
-        return 1
-
-    entry = [u for u in urls if re.match(r"/static/dist/assets/app-[\w-]+\.js$", u)]
-    if not entry:
-        print("[FAIL] positive control missing: no app-*.js in the precache")
-        return 1
-
-    if 'addEventListener("push"' not in src:
-        print("[FAIL] the worker has lost its push handler (W7.5-5)")
-        return 1
-    if UNGUARDED.search(src) or not GUARD.search(src):
-        print("[FAIL] skipWaiting() is not guarded to a first install (W7.3c)")
-        return 1
-
-    print(f"[PASS] {len(urls)} precache entries, 0 page markup, entry {entry[0]}; "
-          "push handler present; skipWaiting guarded")
-    return 0
+        pytest.fail(f"{SW} missing — run `node workbox-config.js`")
+    return SW.read_text(encoding="utf-8")
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+@pytest.fixture(scope="module")
+def precache_urls(sw_source):
+    urls = [e["url"] for e in manifest(sw_source)]
+    assert urls, "precache manifest is empty"
+    return urls
+
+
+def test_no_page_markup_is_precached(precache_urls):
+    markup = [u for u in precache_urls if Path(u).suffix in ("", ".html", ".htm")]
+    assert not markup, f"page markup is precached: {markup}"
+
+
+def test_positive_control_app_entry_is_precached(precache_urls):
+    entry = [u for u in precache_urls
+             if re.match(r"/static/dist/assets/app-[\w-]+\.js$", u)]
+    assert entry, "positive control missing: no app-*.js in the precache"
+
+
+def test_worker_keeps_its_push_handler(sw_source):
+    assert 'addEventListener("push"' in sw_source, (
+        "the worker has lost its push handler (W7.5-5)")
+
+
+def test_skip_waiting_is_guarded_to_a_first_install(sw_source):
+    assert not UNGUARDED.search(sw_source) and GUARD.search(sw_source), (
+        "skipWaiting() is not guarded to a first install (W7.3c)")

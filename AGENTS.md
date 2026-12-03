@@ -5,23 +5,20 @@ attendance / marks / timetable dashboards. Jinja templates + a **pre-compiled**
 Tailwind 4 + daisyUI 5 stylesheet (no runtime CDN). Design rules live in
 `DESIGN.md`; the workflow skill lives outside this repo.
 
-**The one gate that matters:**
+**The commands that matter:**
 
 ```bash
-bash scripts/gates.sh          # lint + static gates + unit + e2e, nothing else needed
-bash scripts/gates.sh --fast   # lint + static gates only (~15 s)
-bash scripts/gates.sh --list   # what it would run, derived from tests.yml
+just setup                 # locked Python + Node deps; fails on a stale lockfile
+just check                 # ruff + static gates + pytest unit/integration + web
+just e2e                   # local-only Playwright tests
+just build                 # rebuild web assets and verify committed output
 ```
 
-It exits **3** with `GATES GREEN (PARTIAL: <what>)` when it skipped anything —
-a partial run is not a push bar. Exit 0 (`GATES GREEN`) means nothing was skipped. It reads the suite list out of
-`.github/workflows/tests.yml`, so a suite added to CI is picked up
-automatically — **never hand-maintain a second list of suites in this file.**
-
-`--fast` is for iteration only. Anything that touches templates, CSS or JS needs
-the full `bash scripts/gates.sh` before you push: `--fast` skips the golden-drift
-step (`capture_golden.sh --check`, ~2.5 min), and a stale golden is the single
-most common red on this branch (6 of 27 merged PRs).
+`bash scripts/gates.sh` remains as a compatibility wrapper around `just
+check` + `just e2e`; it has no suite list of its own. `just --list` shows the
+full command interface. Do not add per-file test steps to CI or docs: pytest
+discovers `tests/unit` and `tests/e2e`, and a test in the right directory runs
+without a workflow edit.
 
 ## Where things run
 
@@ -67,8 +64,9 @@ app/http_scraper.py   # pure-HTTP portal pipeline (archived Playwright fallback)
 app/migrations.py     # versioned schema; runs inside create_app()
                       # Count them: grep -c '@migration(version=' app/migrations.py
 app/templates|static/ # daisyUI v5, pre-compiled dist CSS (app/static/dist/), theme tokens in partials/theme.html
-tests/unit/           # no-server suites
-tests/e2e/            # Playwright DUTs
+tests/unit/           # pytest unit/integration tests; no browser
+tests/e2e/            # pytest Playwright tests; fixtures own local servers
+tests/conftest.py     # isolated DATA_DIR/env/app fixture + marker registration
 egress/               # CF Worker egress proxy + PoCs — NOT in the image (.dockerignore)
 edge/maintenance/     # CF Worker: branded maintenance page, survives a total lab outage
 ops/observability/    # OPTIONAL metrics stack beside the app (never in the image)
@@ -79,22 +77,26 @@ scripts/              # gates.sh · check_docs.py · check_architecture.py ·
                       # scans.yml (blocking); SHA-pinned actions; `uv lock --check`
 ```
 
-Suites: run `bash scripts/gates.sh --list`. Counts are deliberately absent —
-they went stale three times. If you need a number, derive it.
+Suites: `just check` runs `tests/unit`, `just e2e` runs `tests/e2e`. Counts
+are deliberately absent — they went stale three times. Derive them with
+`python -m pytest tests/unit --collect-only -q` or the e2e equivalent.
 
 ## Dev loop
 
 ```bash
 cd /opt/data/opensrm-repo
-uvx --quiet ruff check app/     # scope ruff to the files you edited; never `ruff --fix`
-# bash scripts/build-web.sh     # after template/JSX edits that add utility
-#                               # classes; the dist CSS is committed and CI
-#                               # fails if it is stale
-bash scripts/gates.sh           # the bar
+just setup                  # once, or after a lockfile change
+uv run ruff check app/      # scope ruff to the files you edited; never `ruff --fix`
+# just build                # after template/JSX edits that add utility classes;
+#                           # the dist CSS is committed and CI fails if stale
+just check                  # the bar: pytest unit/integration + web + static gates
+just e2e                    # local-only browser tests
 ```
 
-Fresh DB per boot: `DATA_DIR=$(mktemp -d)`. Pick a free port first —
-8084/8085 get squatted. Migrations run inside `create_app()`.
+Fresh DB per test: `tests/conftest.py` gives every test a temporary `DATA_DIR`.
+Do not set a developer `DATA_DIR` for ordinary test runs. Pick a free port for
+manual server boots — 8084/8085 get squatted. Migrations run inside
+`create_app()`.
 
 ## CI / merge / release
 

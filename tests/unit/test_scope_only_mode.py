@@ -16,57 +16,48 @@ Two invariants, each of which fails silently if broken:
 
 Offline: no network, no portal, own temp DB.
 """
-import os
-import sys
-import tempfile
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
-_td = tempfile.TemporaryDirectory()          # test_audit_findings forbids in-tree DBs
-os.environ["DATA_DIR"] = _td.name
-os.environ["SCOPE_FEATURES"] = "off"         # no SCOPE network either
-
-from app import app as A  # noqa: E402  (init_db lives here)
-from app import db as D  # noqa: E402
-from app import scraper as S  # noqa: E402
+import pytest
 
 
-def _portal_touched():
-    """True if the portal pipeline ran. Any portal attempt imports/uses
-    http_scraper.fetch, so patch it to record and fail the test."""
-    called = []
+@pytest.fixture(autouse=True)
+def _scope_features_off(monkeypatch):
+    monkeypatch.setenv("SCOPE_FEATURES", "off")
+
+
+@pytest.fixture
+def scraper():
+    from app import scraper
+    return scraper
+
+
+@pytest.fixture
+def db():
+    from app import db
+    return db
+
+
+def test_knob_parsing(scraper, monkeypatch):
+    monkeypatch.delenv("PORTAL_LOGIN", raising=False)
+    assert scraper.portal_login_enabled() is True, "unset must mean portal ON"
+    for off in ("off", "OFF", "0", "false", "disabled", "no", " off "):
+        monkeypatch.setenv("PORTAL_LOGIN", off)
+        assert scraper.portal_login_enabled() is False, off
+    for on in ("on", "1", "true", "enabled", "", "yes"):
+        monkeypatch.setenv("PORTAL_LOGIN", on)
+        assert scraper.portal_login_enabled() is True, repr(on)
+
+
+def test_fetch_attendance_makes_no_portal_call(scraper, monkeypatch):
+    monkeypatch.setenv("PORTAL_LOGIN", "off")
     from app import http_scraper as H
-    orig = H.fetch
+    called = []
 
     def _boom(*a, **k):
         called.append(1)
         raise AssertionError("portal was called in SCOPE-only mode")
 
-    H.fetch = _boom
-    return called, lambda: setattr(H, "fetch", orig)
-
-
-def test_knob_parsing():
-    os.environ.pop("PORTAL_LOGIN", None)
-    assert S.portal_login_enabled() is True, "unset must mean portal ON"
-    for off in ("off", "OFF", "0", "false", "disabled", "no", " off "):
-        os.environ["PORTAL_LOGIN"] = off
-        assert S.portal_login_enabled() is False, off
-    for on in ("on", "1", "true", "enabled", "", "yes"):
-        os.environ["PORTAL_LOGIN"] = on
-        assert S.portal_login_enabled() is True, repr(on)
-    os.environ.pop("PORTAL_LOGIN", None)
-
-
-def test_fetch_attendance_makes_no_portal_call():
-    os.environ["PORTAL_LOGIN"] = "off"
-    called, restore = _portal_touched()
-    try:
-        res = S.fetch_attendance("zz9999", "pw", authorized=True)
-    finally:
-        restore()
-    os.environ.pop("PORTAL_LOGIN", None)
+    monkeypatch.setattr(H, "fetch", _boom)
+    res = scraper.fetch_attendance("zz9999", "pw", authorized=True)
     assert called == [], "SCOPE-only must not reach the portal"
     assert res["ok"] is True, res
     assert res["portal_disabled"] is True, res
@@ -77,76 +68,59 @@ def test_fetch_attendance_makes_no_portal_call():
         assert not res.get(key), f"{key} must be empty so stored data is kept"
 
 
-def test_ensure_user_row_creates_then_preserves():
-    A.init_db()
+def test_ensure_user_row_creates_then_preserves(app, db):
+    app.init_db()
     # row absent -> created; other columns at defaults
-    assert D.user_password("ab1234") is None
-    D.ensure_user_row("ab1234", "blob-1")
-    assert D.user_password("ab1234")["password"] == "blob-1"
+    assert db.user_password("ab1234") is None
+    db.ensure_user_row("ab1234", "blob-1")
+    assert db.user_password("ab1234")["password"] == "blob-1"
 
     # a second call rotates the password and must NOT wipe sync columns
-    D.write_user_sync("ab1234", None, '{"pct": 90}', 123, '{"name": "x"}',
-                      "[]", "[]", "[]", "{}", 0)
-    D.ensure_user_row("ab1234", "blob-2")
-    assert D.user_password("ab1234")["password"] == "blob-2"
-    assert D.user_sync_state("ab1234")["attendance_json"] == '{"pct": 90}'
-    assert D.user_sync_state("ab1234")["personal_details_json"] == '{"name": "x"}'
+    db.write_user_sync("ab1234", None, '{"pct": 90}', 123, '{"name": "x"}',
+                       "[]", "[]", "[]", "{}", 0)
+    db.ensure_user_row("ab1234", "blob-2")
+    assert db.user_password("ab1234")["password"] == "blob-2"
+    assert db.user_sync_state("ab1234")["attendance_json"] == '{"pct": 90}'
+    assert db.user_sync_state("ab1234")["personal_details_json"] == '{"name": "x"}'
 
 
-def test_scope_write_lands_on_a_created_row():
+def test_scope_write_lands_on_a_created_row(app, db):
     """The bug this mode would have shipped: UPDATE-only SCOPE write on a
     row that does not exist is a silent no-op."""
-    assert D.user_scope_data("cd5678") is None
-    D.ensure_user_row("cd5678", "blob")
-    D.write_scope_data("cd5678", '{"getSubjects": {"data": []}}', 999)
-    row = D.user_scope_data("cd5678")
+    app.init_db()
+    assert db.user_scope_data("cd5678") is None
+    db.ensure_user_row("cd5678", "blob")
+    db.write_scope_data("cd5678", '{"getSubjects": {"data": []}}', 999)
+    row = db.user_scope_data("cd5678")
     assert row is not None, "SCOPE write vanished — ensure_user_row did not run"
     assert row["scope_fetched_at"] == 999
 
 
-def test_scope_only_rejects_wrong_password():
+def test_scope_only_rejects_wrong_password(app, monkeypatch):
     """SCOPE-mode login must verify the password itself. The SCOPE backend
     authenticates on NetID alone, and the portal (the only real check) is
     off, so without this every password works for every NetID."""
-    A.init_db()
     from app.crypto import encrypt_pw
-    D.ensure_user_row("ef9012", encrypt_pw("the-real-pw"))
+    from app.db import ensure_user_row
 
-    os.environ["PORTAL_LOGIN"] = "off"
-    c = A.app.test_client()
-    try:
-        r = c.post("/api/login", json={"netid": "ef9012", "password": "wrong-pw"})
-        assert r.status_code == 401, f"wrong password accepted: {r.status_code}"
-        assert "invalid credentials" in r.get_json()["error"], r.get_json()
+    monkeypatch.setenv("PORTAL_LOGIN", "off")
+    app.init_db()
+    ensure_user_row("ef9012", encrypt_pw("the-real-pw"))
+    c = app.app.test_client()
+    r = c.post("/api/login", json={"netid": "ef9012", "password": "wrong-pw"})
+    assert r.status_code == 401, f"wrong password accepted: {r.status_code}"
+    assert "invalid credentials" in r.get_json()["error"], r.get_json()
 
-        r = c.post("/api/login", json={"netid": "ef9012", "password": "the-real-pw"})
-        assert r.status_code == 200, f"correct password rejected: {r.status_code} {r.get_json()}"
-    finally:
-        os.environ.pop("PORTAL_LOGIN", None)
+    r = c.post("/api/login", json={"netid": "ef9012", "password": "the-real-pw"})
+    assert r.status_code == 200, f"correct password rejected: {r.status_code} {r.get_json()}"
 
 
-def test_scope_only_rejects_unknown_account():
+def test_scope_only_rejects_unknown_account(app, monkeypatch):
     """An account with no stored credential cannot be verified without the
     portal, so it must be refused rather than handed a session."""
-    from app.crypto import encrypt_pw  # noqa: F401  (documents the intent)
-    A.init_db()
-    os.environ["PORTAL_LOGIN"] = "off"
-    c = A.app.test_client()
-    try:
-        r = c.post("/api/login", json={"netid": "zz0000", "password": "anything"})
-        assert r.status_code == 401, f"unknown account got in: {r.status_code}"
-        assert "paused" in r.get_json()["error"].lower(), r.get_json()
-    finally:
-        os.environ.pop("PORTAL_LOGIN", None)
-
-
-if __name__ == "__main__":
-    test_knob_parsing()
-    test_fetch_attendance_makes_no_portal_call()
-    test_ensure_user_row_creates_then_preserves()
-    test_scope_write_lands_on_a_created_row()
-    test_scope_only_rejects_wrong_password()
-    test_scope_only_rejects_unknown_account()
-    _td.cleanup()
-    print("OK — SCOPE-only mode: knob, no portal traffic, row created, SCOPE writes land, "
-          "wrong/unknown credentials refused")
+    monkeypatch.setenv("PORTAL_LOGIN", "off")
+    app.init_db()
+    c = app.app.test_client()
+    r = c.post("/api/login", json={"netid": "zz0000", "password": "anything"})
+    assert r.status_code == 401, f"unknown account got in: {r.status_code}"
+    assert "paused" in r.get_json()["error"].lower(), r.get_json()

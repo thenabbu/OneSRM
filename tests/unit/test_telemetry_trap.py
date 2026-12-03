@@ -25,18 +25,11 @@ Offline: no network, no credentials.
 """
 import base64
 import json
-import os
 import re
-import sys
-import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
-with tempfile.TemporaryDirectory() as td:
-    os.environ.setdefault("DATA_DIR", td)
-    from app import http_scraper as H
+from app import http_scraper as H
 
 
 def test_login_page_parses_secure_token():
@@ -86,10 +79,3 @@ def test_telemetry_payload_is_the_judged_blob():
     assert H._telemetry_interactions() == H._TEL_CLICKS + H._TEL_KEYS == 26, (
         f"cptoken interaction total must be CLICKS+KEYS=26 (judged), got "
         f"{H._telemetry_interactions()}")
-
-
-if __name__ == "__main__":
-    test_login_page_parses_secure_token()
-    test_post_login_forwards_secure_token()
-    test_telemetry_payload_is_the_judged_blob()
-    print("login secureToken contract checks OK")

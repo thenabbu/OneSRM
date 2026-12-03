@@ -1,0 +1,414 @@
+FFF.F                                                                    [100%]
+=================================== FAILURES ===================================
+E   AssertionError: {'error': 'internal server error', 'ok': False}
+    assert 500 == 200
+     +  where 500 = <WrapperTestResponse streamed [500 INTERNAL SERVER ERROR]>.status_code
+---------------------------- Captured stderr setup -----------------------------
+2026-12-03T11:02:19 INFO opensrm logging.level=INFO initialized
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=0 — 19 migration(s) pending
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=1 desc='base users/cookies tables'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=1 desc='base users/cookies tables' duration_ms=7
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=3 desc='add timetable tables'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=3 desc='add timetable tables' duration_ms=10
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=5
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=2
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=2
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=15
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=14
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=11
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=13
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — all migrations complete
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — no pending migrations
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — no pending migrations
+----------------------------- Captured stderr call -----------------------------
+2026-12-03T11:02:19 ERROR opensrm unhandled error path=/api/login method=POST error=TypeError('comparing strings with non-ASCII characters is not supported')
+Traceback (most recent call last):
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 485, in api_login
+    bad = _scope_only_credential_check(netid, password)
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 433, in _scope_only_credential_check
+    if not hmac.compare_digest(stored, password):
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+TypeError: comparing strings with non-ASCII characters is not supported
+2026-12-03T11:02:19 ERROR opensrm.http request method=POST path=/api/login status=500 duration_ms=6 error=internal server error
+------------------------------ Captured log call -------------------------------
+ERROR    opensrm:app.py:607 unhandled error path=/api/login method=POST error=TypeError('comparing strings with non-ASCII characters is not supported')
+Traceback (most recent call last):
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 485, in api_login
+    bad = _scope_only_credential_check(netid, password)
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 433, in _scope_only_credential_check
+    if not hmac.compare_digest(stored, password):
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+TypeError: comparing strings with non-ASCII characters is not supported
+ERROR    opensrm.http:(setup):0 request
+/opt/data/cache/scratch/phase0/redproof/tests/unit/test_scope_only_credentials.py:23: AssertionError: {'error': 'internal server error', 'ok': False}
+E   AssertionError: {'error': 'internal server error', 'ok': False}
+    assert 500 == 401
+     +  where 500 = <WrapperTestResponse streamed [500 INTERNAL SERVER ERROR]>.status_code
+---------------------------- Captured stderr setup -----------------------------
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=0 — 19 migration(s) pending
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=1 desc='base users/cookies tables'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=1 desc='base users/cookies tables' duration_ms=7
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=7
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=3 desc='add timetable tables'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=3 desc='add timetable tables' duration_ms=9
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=2
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=5
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=16
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=5
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=9
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=13
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — all migrations complete
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — no pending migrations
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — no pending migrations
+------------------------------ Captured log setup ------------------------------
+INFO     opensrm.migrations:migrations.py:74 db.schema version=0 — 19 migration(s) pending
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=1 desc='base users/cookies tables'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=1 desc='base users/cookies tables' duration_ms=7
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=7
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=3 desc='add timetable tables'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=3 desc='add timetable tables' duration_ms=9
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=2
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=5
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=16
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=5
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=9
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=13
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:93 db.schema version=20 — all migrations complete
+INFO     opensrm.migrations:migrations.py:71 db.schema version=20 — no pending migrations
+INFO     opensrm.migrations:migrations.py:71 db.schema version=20 — no pending migrations
+----------------------------- Captured stderr call -----------------------------
+2026-12-03T11:02:19 ERROR opensrm unhandled error path=/api/login method=POST error=TypeError('comparing strings with non-ASCII characters is not supported')
+Traceback (most recent call last):
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 485, in api_login
+    bad = _scope_only_credential_check(netid, password)
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 433, in _scope_only_credential_check
+    if not hmac.compare_digest(stored, password):
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+TypeError: comparing strings with non-ASCII characters is not supported
+2026-12-03T11:02:19 ERROR opensrm.http request method=POST path=/api/login status=500 duration_ms=4 error=internal server error
+------------------------------ Captured log call -------------------------------
+ERROR    opensrm:app.py:607 unhandled error path=/api/login method=POST error=TypeError('comparing strings with non-ASCII characters is not supported')
+Traceback (most recent call last):
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 485, in api_login
+    bad = _scope_only_credential_check(netid, password)
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 433, in _scope_only_credential_check
+    if not hmac.compare_digest(stored, password):
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+TypeError: comparing strings with non-ASCII characters is not supported
+ERROR    opensrm.http:(setup):0 request
+/opt/data/cache/scratch/phase0/redproof/tests/unit/test_scope_only_credentials.py:28: AssertionError: {'error': 'internal server error', 'ok': False}
+E   AssertionError: {'error': 'internal server error', 'ok': False}
+    assert 500 == 401
+     +  where 500 = <WrapperTestResponse streamed [500 INTERNAL SERVER ERROR]>.status_code
+---------------------------- Captured stderr setup -----------------------------
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=0 — 19 migration(s) pending
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=1 desc='base users/cookies tables'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=1 desc='base users/cookies tables' duration_ms=6
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=8
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=3 desc='add timetable tables'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=3 desc='add timetable tables' duration_ms=9
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=11
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=4
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=7
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=15
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=7
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=7
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=8
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=17
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+2026-12-03T11:02:19 INFO opensrm.migrations db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=3
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — all migrations complete
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — no pending migrations
+2026-12-03T11:02:19 INFO opensrm.migrations db.schema version=20 — no pending migrations
+------------------------------ Captured log setup ------------------------------
+INFO     opensrm.migrations:migrations.py:74 db.schema version=0 — 19 migration(s) pending
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=1 desc='base users/cookies tables'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=1 desc='base users/cookies tables' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=8
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=3 desc='add timetable tables'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=3 desc='add timetable tables' duration_ms=9
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=11
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=7
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=15
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=7
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=7
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=8
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=17
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:93 db.schema version=20 — all migrations complete
+INFO     opensrm.migrations:migrations.py:71 db.schema version=20 — no pending migrations
+INFO     opensrm.migrations:migrations.py:71 db.schema version=20 — no pending migrations
+----------------------------- Captured stderr call -----------------------------
+2026-12-03T11:02:19 ERROR opensrm unhandled error path=/api/login method=POST error=TypeError('comparing strings with non-ASCII characters is not supported')
+Traceback (most recent call last):
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 485, in api_login
+    bad = _scope_only_credential_check(netid, password)
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 433, in _scope_only_credential_check
+    if not hmac.compare_digest(stored, password):
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+TypeError: comparing strings with non-ASCII characters is not supported
+2026-12-03T11:02:19 ERROR opensrm.http request method=POST path=/api/login status=500 duration_ms=4 error=internal server error
+------------------------------ Captured log call -------------------------------
+ERROR    opensrm:app.py:607 unhandled error path=/api/login method=POST error=TypeError('comparing strings with non-ASCII characters is not supported')
+Traceback (most recent call last):
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/opt/data/cache/scratch/phase0/redproof/.venv/lib/python3.14/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 485, in api_login
+    bad = _scope_only_credential_check(netid, password)
+  File "/opt/data/cache/scratch/phase0/redproof/app/routes_sync.py", line 433, in _scope_only_credential_check
+    if not hmac.compare_digest(stored, password):
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+TypeError: comparing strings with non-ASCII characters is not supported
+ERROR    opensrm.http:(setup):0 request
+/opt/data/cache/scratch/phase0/redproof/tests/unit/test_scope_only_credentials.py:35: AssertionError: {'error': 'internal server error', 'ok': False}
+E   AssertionError: assert '128571614+dev@example.com' == 'mailto:12857...v@example.com'
+      
+      - mailto:128571614+dev@example.com
+      ? -------
+      + 128571614+dev@example.com
+---------------------------- Captured stderr setup -----------------------------
+2026-12-03T11:02:20 INFO opensrm.migrations db.schema version=0 — 19 migration(s) pending
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=1 desc='base users/cookies tables'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=1 desc='base users/cookies tables' duration_ms=11
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=19
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=3 desc='add timetable tables'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=3 desc='add timetable tables' duration_ms=25
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=6
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=4
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=3
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=3
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=6
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=4
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=20
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=6
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=6
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=12
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=11
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=2
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=15
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=4
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+2026-12-03T11:02:20 INFO opensrm.migrations db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=4
+2026-12-03T11:02:20 INFO opensrm.migrations db.schema version=20 — all migrations complete
+------------------------------ Captured log setup ------------------------------
+INFO     opensrm.migrations:migrations.py:74 db.schema version=0 — 19 migration(s) pending
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=1 desc='base users/cookies tables'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=1 desc='base users/cookies tables' duration_ms=11
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=2 desc='add personal_details_json, photo_b64 to users'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=2 desc='add personal_details_json, photo_b64 to users' duration_ms=19
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=3 desc='add timetable tables'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=3 desc='add timetable tables' duration_ms=25
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=4 desc='add marks_json, subjects_json to users'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=4 desc='add marks_json, subjects_json to users' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=6 desc='portal_sessions table (scraper session cache, separate from web-auth cookies)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=7 desc='cold_fetch timestamp on users (hot/cold split)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=7 desc='cold_fetch timestamp on users (hot/cold split)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=8 desc='exam_schedule_json on users (leaked end-sem schedule probe)' duration_ms=3
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=9 desc='timetable_edit_log (who edited the shared timetable, when, what changed)' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=10 desc='component_tags (IE-1/IE-2 confirmations, class-scoped)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=11 desc='web push: subscriptions, sent log, rate/receipt events'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=11 desc='web push: subscriptions, sent log, rate/receipt events' duration_ms=20
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=12 desc='usage_events (in-app telemetry: event counts per day, no PII)' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=13 desc='faculty_map_json (subject->teacher map, harvested from MidSemFeedback)' duration_ms=6
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=14 desc='push: per-type notification prefs (notify_reminders, notify_exams)' duration_ms=12
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=15 desc='official timetable: source on timetable_slots, official_times/tt_fetched_at on timetable_groups' duration_ms=11
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=16 desc='fb_open on users (mid-sem feedback window availability, learned per cold sync)' duration_ms=2
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=17 desc='cookies.token stored as sha256 hex digest (existing raw rows hashed in place)' duration_ms=0
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=18 desc='SCOPE session + cold data on users (scope_sid bearer, scope_studentid, scope_json, scope_fetched_at)' duration_ms=15
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=19 desc='captcha_seen (sha256 of every CAPTCHA image the solver got right — pacing + accuracy, no image, no netid)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:80 db.migrate apply version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)'
+INFO     opensrm.migrations:migrations.py:87 db.migrate done version=20 desc='portal_fees_json (the portal's own fee page, formId 72 — replaces the SCOPE op the backend stopped publishing)' duration_ms=4
+INFO     opensrm.migrations:migrations.py:93 db.schema version=20 — all migrations complete
+/opt/data/cache/scratch/phase0/redproof/tests/unit/test_push_send.py:123: AssertionError: assert '128571614+dev@example.com' == 'mailto:12857...v@example.com'
+=========================== short test summary info ============================
+FAILED tests/unit/test_scope_only_credentials.py::test_correct_non_ascii_password_is_accepted
+FAILED tests/unit/test_scope_only_credentials.py::test_wrong_non_ascii_password_is_401
+FAILED tests/unit/test_scope_only_credentials.py::test_non_ascii_input_against_ascii_stored_password_is_401
+FAILED tests/unit/test_push_send.py::test_subject_bare_email_is_prefixed - As...
+4 failed, 1 passed in 5.12s

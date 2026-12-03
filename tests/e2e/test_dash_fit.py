@@ -1,3 +1,10 @@
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
 """DUT: the dashboard must FIT the desktop viewport (no page scrollbar) while
 mobile keeps normal page flow, plus the feedback-CTA archive toggle (fb_open).
 
@@ -19,54 +26,65 @@ seed, gunicorn on a free port, require_own_server guard. Run:
   PLAYWRIGHT_BROWSERS_PATH=/opt/data/cache/scratch/pw-browsers \
   .venv/bin/python tests/e2e/test_dash_fit.py
 """
-import json
-import os
-import shutil
-import socket
-import subprocess
-import sys
-import time
-from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO))
-DATA = "/tmp/osrm-dashfit-dut"
-os.environ["DATA_DIR"] = DATA
-shutil.rmtree(DATA, ignore_errors=True)
 
-import tests._seed as seed_mod  # noqa: E402
 
-seed_mod.seed_rich()  # group + base user + rich payload FIRST (seed's INSERT OR REPLACE nulls other cols)
-token = seed_mod.mint_token()
+_RESULTS = []
 
-# gunicorn from the SAME venv as the python running this suite (CI has no
-# /opt/data checkout); GUNICORN env var overrides for exotic setups.
-GUNICORN = os.environ.get("GUNICORN") or os.path.join(os.path.dirname(sys.executable), "gunicorn")
-if not os.path.isfile(GUNICORN):
-    raise SystemExit(f"FAIL[guard]: missing {GUNICORN} (run this suite with the repo .venv's python)")
-_s = socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.close()
-srv = subprocess.Popen(
-    [GUNICORN, "-w", "1", "--threads", "4", "-b", f"127.0.0.1:{port}",
-     "app.app:app"], cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO)},
-    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-try:
-    for _ in range(60):
-        try:
-            socket.create_connection(("127.0.0.1", port), 0.5).close(); break
-        except OSError:
-            time.sleep(0.5)
-    else:
-        raise SystemExit("FAIL[guard]: own server never came up")
-    seed_mod.require_own_server(f"http://127.0.0.1:{port}")
+# One entry per runtime check in the old script (31). The two squeeze-viewport
+# checks share one call site in the loop, so this is the runtime count, not the
+# static call count.
+EXPECTED_CHECKS = [
+    "auth (netid in title)",
+    "no page scrollbar on desktop (scrollHeight <= clientHeight)",
+    "grid height == innerH - padTop - padBottom (79px: fixed nav + edges)",
+    "grid bottom leaves exactly the main bottom padding",
+    "grid starts below the fixed navbar (= padTop)",
+    "day column card fills the grid (bottom == grid bottom)",
+    "bottom-row card fills the grid (uniform row bottom)",
+    "zero card-body residue scroll at standard desktop data",
+    "no notices widget in the day column",
+    "desktop: card column 15px on BOTH sides, gap 15, navbar aligned",
+    "desktop: navbar reaches both viewport edges (no reserved strip)",
+    "desktop: scrollbar is an overlay (no gutter, no reserved width)",
+    "desktop: navbar stays fixed over the scrolling page, bar shows on use",
+    "desktop: scroll indicator retracts when idle",
+    "zero card-body residue at 1920x944 (widgets absorb the cell)",
+    "zero card-body residue at 1366x768 (widgets absorb the cell)",
+    "sync keeps the card frame (no doubled edge)",
+    "sync keeps the open tab",
+    "frame survives a tab round-trip after a sync",
+    "fb_open=1: Auto-fill CTA rendered",
+    "fb_open=1: explainer modal rendered",
+    "fb_open=0: CTA archived (absent)",
+    "fb_open=0: modal archived (absent)",
+    "fb_open=0: Teachers list itself stays (historical data)",
+    "fb_open=0: no page-level fit regression",
+    "auto-unarchive: next render brings CTA + modal back",
+    "mobile keeps page flow (scrollHeight > clientHeight)",
+    "mobile: content clears the fixed navbar (no overlap)",
+    "mobile grid not viewport-locked (natural stacked height)",
+    "mobile no horizontal overflow",
+    "mobile still renders the CTA",
+]
 
-    from playwright.sync_api import sync_playwright
 
-    BASE = f"http://127.0.0.1:{port}"
+def _run_dash_fit(own_server):
+    import tests._seed as seed_mod  # noqa: E402
+
+    seed_mod.seed_rich()  # group + base user + rich payload FIRST
+    token = seed_mod.mint_token()
+    DATA = own_server.data_dir
+    BASE = own_server.base
     fails = []
     total = [0]
 
+    from playwright.sync_api import sync_playwright
 
     def check(name, ok, detail=""):
+        _RESULTS.append((name, bool(ok), detail))
         total[0] += 1
         print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""))
         if not ok:
@@ -350,12 +368,23 @@ try:
         check("mobile still renders the CTA", pg2.locator("#fb-cta").count() == 1)
         ctx2.close()
         b.close()
-finally:
-    srv.terminate()
-    try:
-        srv.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        srv.kill()
 
-print(f"\n{total[0] - len(fails)}/{total[0]} passed" if not fails else f"\nFAILED ({len(fails)}/{total[0]}): {fails}")
-sys.exit(1 if fails else 0)
+    print(f"\n{total[0] - len(fails)}/{total[0]} passed" if not fails else f"\nFAILED ({len(fails)}/{total[0]}): {fails}")
+
+
+@pytest.fixture(scope="module")
+def flow(own_server):
+    _RESULTS.clear()
+    _run_dash_fit(own_server)
+    results = list(_RESULTS)
+    assert len(results) == len(EXPECTED_CHECKS), (
+        f"recorded {len(results)} checks, expected {len(EXPECTED_CHECKS)}")
+    return results
+
+
+@pytest.mark.parametrize("idx", range(len(EXPECTED_CHECKS)))
+def test_checks(flow, idx):
+    name, ok, detail = flow[idx]
+    assert name == EXPECTED_CHECKS[idx], (
+        f"check #{idx} is {name!r}, expected {EXPECTED_CHECKS[idx]!r}")
+    assert ok, f"{name}" + (f" — {detail}" if detail else "")

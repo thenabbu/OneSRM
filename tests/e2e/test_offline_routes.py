@@ -1,102 +1,42 @@
-#!/usr/bin/env python3
-"""W6.3 + W7.5 — the network-cut suite: all eight routes offline, two-student
-isolation, four SEPARATE logout-time wipe assertions, and W7's five exit
-assertions (no HTML precached is asserted by tests/unit/test_sw_precache_no_html.py;
-D, E and F below are the browser half).
+"""W6.3 + W7.5 — the network-cut suite, migrated to pytest (Phase 0).
 
-Self-booting (test_dash_fit pattern): fresh DATA_DIR, rich seed + the SCOPE
-fixture blob, gunicorn on a free port, require_own_server guard. Served bytes are
-app/static/dist — the committed build — never a vite dev server, and the seed is
-the scope-enabled one: without SCOPE_FEATURES + scope_json /campus /academics
-/fees 404 and the legs below would pass against three blank pages.
-
-The seed env is DERIVED, not copied: SCOPE_FEATURES comes from
-app.scope.ops.FEATURES, which is the registry the server itself gates on. CI
-already exports the same list; this file only needs to agree with the app, so it
-reads the app.
-
-Legs
-  A. eight routes: online load (island + rows, the positive control), cut the
-     network, reload -> the WARMED SNAPSHOT is served (not the browser's error
-     page and not the "no saved copy" 503), zero page exceptions, the student's
-     own rendered data present (owner decision 2026-11-27: the cached document is
-     the real page), another student's data absent, and:
-       * the six Dexie-backed panels paint exactly the rows they painted online
-         (`/` included, from its own cache path),
-       * /settings carries its own snapshot now, so it is asserted the same
-         way (offline rows == online rows).
-  B. two students on ONE device: A's rows cache, cookie swaps to B, B's page must
-     paint B's rows and never A's — online AND with the network cut, which is the
-     case a cache key without netid would fail. Plus the raw IndexedDB proof that
-     each student's rows live under their own netid.
-  C. logout: IndexedDB, Cache API, push subscription, Web Storage — four named
-     assertions, each with its own positive control, so a partial wipe names
-     itself instead of reading as "logout is broken".
-  D. W7.5-3 on its OWN profile (Leg C's logout wiped the caches this leg needs):
-     a deploy — renamed entry chunk in the precache manifest, bumped cache
-     version — invalidates the pre-deploy caches on activate, and the first
-     load's re-warm overwrites a shell that was deliberately poisoned BEFORE the
-     deploy, so an offline navigation after it is the new shell. The poisoned
-     shell is the positive control: without it "not stale" proves nothing.
-  E. W7.5-4: a cold start with the network cut BEFORE the first navigation paints
-     the shell — no reload, no update, nothing that the skipWaiting swap could
-     have force-reloaded — plus the negative control that the same cold start
-     with the shell cache emptied lands on the 503 page.
-  F. W7.5-5: a push delivered through Chrome's own push plumbing still shows a
-     notification after every leg above has run.
-
-Run:
-  PLAYWRIGHT_BROWSERS_PATH=/path/to/ms-playwright .venv/bin/python \
-      tests/e2e/test_offline_routes.py
+The checks and their setup are the originals from tests/e2e/test_offline_routes.py
+(commit 3a1c47c): eight routes offline, two-student isolation, four logout-time
+wipes, and the W7 deploy/cold-start/push legs. The server comes from the
+module-scoped ``offline_server`` fixture; nothing here starts a server or seeds
+at import time.
 """
 import atexit
 import json
 import os
 import re
 import shutil
-import socket
-import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO))
-DATA = "/tmp/osrm-offroutes-dut"
-os.environ["DATA_DIR"] = DATA
-shutil.rmtree(DATA, ignore_errors=True)
-
-# Path to the built service worker (served no-cache, so a rewrite is picked up on reload)
-SW_PATH = REPO / "app" / "static" / "sw.js"
+sys.path.insert(0, str(REPO / "tests"))
 
 import tests._seed as seed_mod  # noqa: E402
 
-seed_mod.seed_rich()  # base user + rich payloads + group/slot
+SW_PATH = REPO / "app" / "static" / "sw.js"
 
-# DERIVED, not hand-copied: the same registry the server gates on decides what
-# the seed has to enable. An explicit SCOPE_FEATURES wins (CI exports one), and
-# when it is absent the suite still enables exactly the feature set the app
-# ships, so a new slug cannot make four routes 404 out from under this file.
-from app.scope.ops import FEATURES  # noqa: E402
-
-os.environ.setdefault("SCOPE_FEATURES", ",".join(FEATURES))
-import tests._scope_fixture as scope_fixture  # noqa: E402
-
-assert scope_fixture.inject(DATA) > 0, "scope fixture injected nothing"
-TOKEN_A = seed_mod.mint_token()
-
-# ── student B: a second account on the same device, with its own rows ────────
 B_NETID = "zz8888"
 B_NAME = "Student B"
 B_COURSE = "B ONLY SUBJECT"
 A_COURSE = "DATA STRUCTURES AND ALGORITHMS"
-# What the DOM and the cached payloads are matched on: the course CODE. The
-# description only renders inside the failure/expanded state on some viewports;
-# the code is in every row in every view.
 A_MARK = "21CSC201J"
 B_MARK = "21ZZB001J"
 
+DATA = None
+BASE = None
+TOKEN_A = None
+TOKEN_B = None
 
 def seed_student_b():
     from app import app as A
@@ -119,21 +59,7 @@ def seed_student_b():
     assert row and row[0] and B_COURSE in row[0], "student B seed did not land"
 
 
-seed_student_b()
-from app.app import make_session_token  # noqa: E402
 
-TOKEN_B = make_session_token(B_NETID)
-
-# ── the server ──────────────────────────────────────────────────────────────
-GUNICORN = os.environ.get("GUNICORN") or os.path.join(os.path.dirname(sys.executable), "gunicorn")
-if not os.path.isfile(GUNICORN):
-    raise SystemExit(f"FAIL[guard]: missing {GUNICORN} (run with the repo .venv's python)")
-_s = socket.socket(); _s.bind(("127.0.0.1", 0)); PORT = _s.getsockname()[1]; _s.close()
-srv = subprocess.Popen(
-    [GUNICORN, "-w", "1", "--threads", "4", "-b", f"127.0.0.1:{PORT}", "app.app:app"],
-    cwd=str(REPO), env={**os.environ, "PYTHONPATH": str(REPO)},
-    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-BASE = f"http://127.0.0.1:{PORT}"
 
 # ── expected offline content, per route ─────────────────────────────────────
 # row selector = the island's ROW, same as tests/e2e/route_paint.py.
@@ -156,11 +82,12 @@ ROUTES = {
     "/settings":   ("settings",   "[data-island=settings] [data-copy]",           "cache"),
 }
 
-results = []
+_RESULTS = []
+results = _RESULTS
 
 
 def check(name, ok, detail=""):
-    results.append((name, ok, detail))
+    _RESULTS.append((sys._getframe(1).f_lineno, name, bool(ok), detail))
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f" — {detail}" if detail else ""), flush=True)
 
 
@@ -972,21 +899,36 @@ def run(ctx, pw):
             check("F3: synthetic push delivered and notification shown",
                   False, "no SW registration ID found via CDP")
 
-if __name__ == "__main__":
-    try:
-        for _ in range(60):
-            try:
-                socket.create_connection(("127.0.0.1", PORT), 0.5).close()
-                break
-            except OSError:
-                time.sleep(0.5)
-        else:
-            raise SystemExit("FAIL[guard]: own server never came up")
-        seed_mod.require_own_server(BASE)
-        sys.exit(main())
-    finally:
-        srv.terminate()
-        try:
-            srv.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            srv.kill()
+
+
+def _prepare(srv):
+    global DATA, BASE, TOKEN_A, TOKEN_B
+    DATA, BASE = srv.data_dir, srv.base
+    os.environ["DATA_DIR"] = DATA
+    from app.scope.ops import FEATURES
+    os.environ["SCOPE_FEATURES"] = ",".join(FEATURES)
+    os.environ["OCR_PREWARM"] = "0"
+
+    import tests._seed as seed_mod
+    seed_mod.seed_rich()
+    import tests._scope_fixture as scope_fixture
+    assert scope_fixture.inject(DATA) > 0, "scope fixture injected nothing"
+    TOKEN_A = seed_mod.mint_token()
+    seed_student_b()
+    from app.app import make_session_token
+    TOKEN_B = make_session_token(B_NETID)
+
+
+@pytest.fixture(scope="module")
+def flow(offline_server):
+    _RESULTS.clear()
+    _prepare(offline_server)
+    rc = main()
+    assert rc == 0, f"{len([r for r in _RESULTS if not r[2]])}/{len(_RESULTS)} checks failed"
+    return list(_RESULTS)
+
+
+def test_recorded_checks(flow):
+    failed = [r for r in flow if not r[2]]
+    assert not failed, f"{len(failed)}/{len(flow)} checks failed: " + \
+        "; ".join(f"{r[1]}: {r[3]}" for r in failed)

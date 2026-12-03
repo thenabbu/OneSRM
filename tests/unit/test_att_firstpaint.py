@@ -22,27 +22,14 @@ Contract pinned here:
 Self-contained: temp DATA_DIR, seeded row + minted cookie, no server, no
 network, fabricated netid (repo is public).
 """
-import atexit
 import json
-import os
 import re
-import shutil
-import sys
-import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
-_td = tempfile.mkdtemp(prefix="osrm-attfp-")
-atexit.register(shutil.rmtree, _td, True)
-os.environ["DATA_DIR"] = _td          # direct assignment: stale env must not win
-os.environ["OCR_PREWARM"] = "0"
-
-from app import app as A  # noqa: E402
+import pytest
 
 NETID = "zz9999"                      # fabricated — repo is public
-DB = os.path.join(_td, "srm.db")
 
 ATT = {
     "courses": [{"code": "21CSC201J", "description": "DATA STRUCTURES AND ALGORITHMS",
@@ -60,43 +47,40 @@ HOURWISE = {"data": [{"attendancedate": "02-Nov-2026", "h1": "P", "h2": "P", "h3
             "ts": 1760000000}
 
 
-def _seed(scope_json, fetched_at):
+@pytest.fixture
+def client(app, isolated_data_dir):
     import sqlite3
-    c = sqlite3.connect(DB)
-    c.execute("""INSERT OR REPLACE INTO users(netid, password, personal_details_json,
-                 attendance_json, last_fetch, scope_json, scope_fetched_at)
-                 VALUES(?,?,?,?,?,?,?)""",
-              (NETID, "pw", json.dumps(PERSONAL), json.dumps(ATT),
-               int(time.time()), json.dumps(scope_json), fetched_at))
-    # the hourwise join needs the group's timetable or it self-hides
-    gk = A._group_key(PERSONAL)
-    c.execute("""INSERT OR IGNORE INTO timetable_groups(group_key, program, batch, semester, section)
-                 VALUES(?, 'CSE Cloud Computing', 2025, 3, 'A')""", (gk,))
-    gid = c.execute("SELECT id FROM timetable_groups WHERE group_key=?", (gk,)).fetchone()[0]
-    c.execute("DELETE FROM timetable_slots WHERE group_id=?", (gid,))
-    for day in ("Monday", "Saturday"):
-        for p in range(1, 4):
-            c.execute("""INSERT INTO timetable_slots(group_id, day, period, subject_code, subject_name)
-                         VALUES(?,?,?,?,?)""", (gid, day, p, "21CSC201J", "DATA STRUCTURES"))
-    c.commit()
-    c.close()
 
+    def seed(scope_json, fetched_at):
+        c = sqlite3.connect(app.DB_PATH)
+        c.execute("""INSERT OR REPLACE INTO users(netid, password, personal_details_json,
+                     attendance_json, last_fetch, scope_json, scope_fetched_at)
+                     VALUES(?,?,?,?,?,?,?)""",
+                  (NETID, "pw", json.dumps(PERSONAL), json.dumps(ATT),
+                   int(time.time()), json.dumps(scope_json), fetched_at))
+        # the hourwise join needs the group's timetable or it self-hides
+        gk = app._group_key(PERSONAL)
+        c.execute("""INSERT OR IGNORE INTO timetable_groups(group_key, program, batch, semester, section)
+                     VALUES(?, 'CSE Cloud Computing', 2025, 3, 'A')""", (gk,))
+        gid = c.execute("SELECT id FROM timetable_groups WHERE group_key=?", (gk,)).fetchone()[0]
+        c.execute("DELETE FROM timetable_slots WHERE group_id=?", (gid,))
+        for day in ("Monday", "Saturday"):
+            for p in range(1, 4):
+                c.execute("""INSERT INTO timetable_slots(group_id, day, period, subject_code, subject_name)
+                             VALUES(?,?,?,?,?)""", (gid, day, p, "21CSC201J", "DATA STRUCTURES"))
+        c.commit()
+        c.close()
 
-def _html(features=None):
-    old = os.environ.get("SCOPE_FEATURES")
-    if features is None:
-        os.environ.pop("SCOPE_FEATURES", None)
-    else:
-        os.environ["SCOPE_FEATURES"] = features
-    try:
-        cl = A.app.test_client()
-        cl.set_cookie("srm_session", A.make_session_token(NETID))
-        return cl.get("/attendance").get_data(as_text=True)
-    finally:
-        if old is None:
-            os.environ.pop("SCOPE_FEATURES", None)
+    def html(features=None, monkeypatch=None):
+        if features is None:
+            monkeypatch.delenv("SCOPE_FEATURES", raising=False)
         else:
-            os.environ["SCOPE_FEATURES"] = old
+            monkeypatch.setenv("SCOPE_FEATURES", features)
+        cl = app.app.test_client()
+        cl.set_cookie("srm_session", app.make_session_token(NETID))
+        return cl.get("/attendance").get_data(as_text=True)
+
+    return seed, html
 
 
 def _wrapper_class(html):
@@ -105,36 +89,39 @@ def _wrapper_class(html):
     return None if m is None else m.group(1)
 
 
-def t_stale_hides_old_absences_card():
+def test_stale_hides_old_absences_card(client, monkeypatch):
     # a fresh login: blob empty -> state 'stale', hourwise absent -> the server
     # WOULD render the Absences card; it must be marked hidden instead.
-    _seed({}, 0)
-    html = _html()
-    assert 'data-scope-sync="stale"' in html, "expected a stale body marker"
-    assert "<div class=\"att-h\">Absences</div>" in html, "card missing from markup"
-    cls = _wrapper_class(html)
+    seed, html = client
+    seed({}, 0)
+    body = html(monkeypatch=monkeypatch)
+    assert 'data-scope-sync="stale"' in body, "expected a stale body marker"
+    assert "<div class=\"att-h\">Absences</div>" in body, "card missing from markup"
+    cls = _wrapper_class(body)
     assert cls is not None, "Absences wrapper [data-scope-pending] not emitted"
     assert "hidden" in cls.split(), f"old card NOT hidden while stale (class={cls!r})"
 
 
-def t_complete_renders_detailed_and_drops_old_card():
-    _seed({"getHourwiseAttendance": HOURWISE}, int(time.time()))
-    html = _html()
-    assert 'id="hourwise-months"' in html, "Detailed attendance grid missing"
-    assert _wrapper_class(html) is None, "Absences card rendered alongside hourwise"
+def test_complete_renders_detailed_and_drops_old_card(client, monkeypatch):
+    seed, html = client
+    seed({"getHourwiseAttendance": HOURWISE}, int(time.time()))
+    body = html(monkeypatch=monkeypatch)
+    assert 'id="hourwise-months"' in body, "Detailed attendance grid missing"
+    assert _wrapper_class(body) is None, "Absences card rendered alongside hourwise"
 
 
-def t_scope_off_leaves_todays_card_untouched():
-    _seed({}, 0)
-    html = _html("off")
-    assert 'data-scope-sync="off"' in html, "expected an off body marker"
-    cls = _wrapper_class(html)
+def test_scope_off_leaves_todays_card_untouched(client, monkeypatch):
+    seed, html = client
+    seed({}, 0)
+    body = html("off", monkeypatch)
+    assert 'data-scope-sync="off"' in body, "expected an off body marker"
+    cls = _wrapper_class(body)
     assert cls is not None, "wrapper missing with SCOPE off"
     assert "hidden" not in cls.split(), \
         f"SCOPE off must render today's card (class={cls!r})"
 
 
-def t_poll_budget_covers_a_real_cold_sync():
+def test_poll_budget_covers_a_real_cold_sync():
     # W5.4: this read app/static/dash.js. The poll moved to web/src/data/
     # userActions.ts (startScopePoll) and its budget is exported there, so the
     # numbers are read from the module that ships them — and the file that used
@@ -152,27 +139,3 @@ def t_poll_budget_covers_a_real_cold_sync():
     # 27-31s cold sync by a wide margin (a 45-try cap was ~4 min and lost).
     worst_s = (10 * fast) + ((tries - 10) * slow)
     assert worst_s >= 900, f"poll gives up after {worst_s}s — too short for a cold sync"
-
-
-TESTS = [
-    ("stale state hides the old Absences card", t_stale_hides_old_absences_card),
-    ("complete state renders Detailed, no old card", t_complete_renders_detailed_and_drops_old_card),
-    ("SCOPE off leaves today's card untouched", t_scope_off_leaves_todays_card_untouched),
-    ("poll budget covers a real cold sync", t_poll_budget_covers_a_real_cold_sync),
-]
-
-if __name__ == "__main__":
-    failed = 0
-    t0 = time.monotonic()
-    for name, fn in TESTS:
-        try:
-            fn()
-            print(f"PASS {name}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL {name}: {e}")
-        except Exception as e:
-            failed += 1
-            print(f"ERROR {name}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed ({time.monotonic() - t0:.1f}s)")
-    sys.exit(1 if failed else 0)

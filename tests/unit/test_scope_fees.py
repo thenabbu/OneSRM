@@ -21,19 +21,14 @@ Checks:
 Self-contained: fixture rows are literals copied from the mission's live
 fixtures (fees.txt / finance.txt) — no server, no network, no DB, no DATA_DIR.
 """
-import os
-import sys
+from datetime import date
 from pathlib import Path
 
+from app.http_scraper import parse_fee_dues
+from app.scope.ops import enabled_features
+from app.views.fees import _cycle, _date, _due_of, _exam_dues, _fees_view, _first_clause, _fmt, _head_of, _level, _money, _parse_fee_rows, _title, _worst
+
 REPO = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(REPO))
-
-from datetime import date  # noqa: E402
-
-from app.views.fees import (_date, _due_of, _exam_dues, _fees_view, _first_clause,  # noqa: E402
-                            _cycle, _fmt, _head_of, _level, _money, _parse_fee_rows, _title,
-                            _worst)
-from app.scope.ops import enabled_features  # noqa: E402
 
 # verbatim from fixtures/fees.txt + fixtures/finance.txt (mission scope-integration)
 FEE_ROWS = [
@@ -53,7 +48,6 @@ FIN_ROWS = [
      "voucherdate": "2026-07-02", "vouchernumber": "8162"},
 ]
 
-
 # verbatim from the live getStudentExamFeesDetails call (2026-11-04, netid ng2776):
 # the student OWES 3150 on the exam fee while the getFeeDetails row above shows
 # Exam Fees as 3150/3150 paid and trailing 0 — this fixture is the regression.
@@ -64,7 +58,6 @@ EXAM_ROWS = [
      "amountwithoutpenalty": 3150, "penaltydate": "24-11-2026", "ischeckvisible": "t",
      "appln_category_id": "1"},
 ]
-
 
 # the FULL live shape as of 2026-11-26 (netid ds4647 family): feetype, the
 # cheap-payment deadline, the penalty date and the total WITH the late fee.
@@ -88,7 +81,7 @@ def _scope(fee_rows=None, fin_rows=None, exam_rows=None):
             "getStudentExamFeesDetails": {"data": EXAM_ROWS if exam_rows is None else exam_rows, "ts": 1}}
 
 
-def t_parser_fixture_row_fields():
+def test_parser_fixture_row_fields():
     rows = _parse_fee_rows(FEE_ROWS)
     assert len(rows) == 3, rows
     r = rows[1]
@@ -103,19 +96,19 @@ def t_parser_fixture_row_fields():
         {"head": "OnlyHead", "paid": "", "total": "", "date": "", "year": "", "trailing": ""}]
 
 
-def t_dues_zero_when_paid_equals_total():
+def test_dues_zero_when_paid_equals_total():
     rows = _parse_fee_rows(FEE_ROWS)                       # all 3 real rows: paid==total, trailing 0
     assert [_due_of(r) for r in rows] == [0.0, 0.0, 0.0]
     v = _fees_view(_scope(exam_rows=[]), {"fees"})          # legacy path: no exam op yet
     assert v["due"] == 0.0 and v["due_disp"] == "" and v["level"] == "", v
 
 
-def t_dues_partial_amount_is_total_minus_paid():
+def test_dues_partial_amount_is_total_minus_paid():
     row = _parse_fee_rows([{"feedetails": "Tuition##100.00##150.00##01-Jan-2026##2025-2026##0"}])[0]
     assert _due_of(row) == 50.0, row
 
 
-def t_dues_trailing_field_wins():
+def test_dues_trailing_field_wins():
     row = _parse_fee_rows([{"feedetails": "Tuition##150.00##150.00##01-Jan-2026##2025-2026##50"}])[0]
     assert _due_of(row) == 50.0, row
     v = _fees_view(_scope(fee_rows=[{"feedetails": "Tuition##100.00##150.00##01-Jan-2026##2025-2026##0"},
@@ -132,7 +125,7 @@ def t_dues_trailing_field_wins():
     assert v["due_sum"] == "75", v["due_sum"]
 
 
-def t_narration_first_clause_never_raises():
+def test_narration_first_clause_never_raises():
     # unicode + control garbage straight off the real row + synthetic junk
     for text in ("being recd. fee\tyr\r\nnext\u0000\u200bdetails", "\t\t\r\n", "", None, 123,
                  "№ unpaid — ₹1,00,000 ✓ …", ".", "no terminator at all"):
@@ -143,7 +136,7 @@ def t_narration_first_clause_never_raises():
     assert _first_clause(FIN_ROWS[1]["narration"]).startswith("Being Fee received")
 
 
-def t_receipt_head_is_one_line():
+def test_receipt_head_is_one_line():
     """Receipt head = the one line the collapsed row shows: no channel tail,
     no duplicated amount, no abbreviation cut, and junk never raises."""
     assert _head_of(FIN_ROWS[0]["narration"]) == "recd. fee for the yr.2025-26"
@@ -166,28 +159,21 @@ def t_receipt_head_is_one_line():
     assert "\t" not in _head_of("a\tb") and "\n" not in _head_of("a\nb")
 
 
-def t_ledger_sorted_newest_first():
+def test_ledger_sorted_newest_first():
     v = _fees_view(_scope(exam_rows=[]), {"fees"})
     dates = [e["date"] for e in v["ledger"]]
     assert dates == ["2 Jul 2026", "26 Nov 2025", "21 Nov 2025"], dates
     assert v["ledger"][0]["amt"] == "2,00,000" and v["ledger"][0]["vno"] == "8162", v["ledger"][0]
 
 
-def t_feature_gate_off_no_tab():
+def test_feature_gate_off_no_tab(monkeypatch):
     # view side: feature off (or no data at all) -> None -> template shows nothing
     assert _fees_view(_scope(exam_rows=[]), set()) is None
     assert _fees_view(_scope(exam_rows=[]), {"hourwise", "academics"}) is None
     assert _fees_view({}, {"fees"}) is None                  # feature on, but no data
     # env side: SCOPE_FEATURES without 'fees' disables the slug
-    old = os.environ.get("SCOPE_FEATURES")
-    os.environ["SCOPE_FEATURES"] = "hourwise"
-    try:
-        assert "fees" not in enabled_features()
-    finally:
-        if old is None:
-            os.environ.pop("SCOPE_FEATURES", None)
-        else:
-            os.environ["SCOPE_FEATURES"] = old
+    monkeypatch.setenv("SCOPE_FEATURES", "hourwise")
+    assert "fees" not in enabled_features()
     # Template side, asserted where it is written. The navbar item gates its
     # OWN href on the feature ({% if fees %}href=...{% else %}data-gated+hidden),
     # so /api/nav can arm it after a first sign-in without a reload (PR #286)
@@ -204,7 +190,7 @@ def t_feature_gate_off_no_tab():
     assert "{% if fees %}" in tpl, "the fees panel must stay behind {% if fees %}"
 
 
-def t_exam_dues_beat_the_paid_row():
+def test_exam_dues_beat_the_paid_row():
     """THE regression: real data has Exam Fees 3150/3150 paid + trailing 0 in
     getFeeDetails, while getStudentExamFeesDetails says 3150 is still owed and
     due 25-11-2026. The hero must show 3150, not 0."""
@@ -222,7 +208,7 @@ def t_exam_dues_beat_the_paid_row():
     assert v["due_sum"] == "", v["due_sum"]   # one charge: no dup total line
 
 
-def t_exam_dues_partial_and_penalty():
+def test_exam_dues_partial_and_penalty():
     """amounttopay - paidamount is the money owed (minamount is only the
     part-payment floor), and penaltystatus latches the warning."""
     data = [{"amounttopay": 5000, "paidamount": 2000, "minamount": 1000,
@@ -234,7 +220,7 @@ def t_exam_dues_partial_and_penalty():
     assert _exam_dues([{**data[0], "paidamount": 5000}], today=TODAY)[0] == 0.0
 
 
-def t_exam_dues_envelope_means_nothing_owed():
+def test_exam_dues_envelope_means_nothing_owed():
     """The 'No Details found' envelope is an ALIVE-EMPTY, not a due — and junk
     never raises (getStudentTuitionFeesDetails returns exactly this shape)."""
     for data in ({"Status": "Success", "Message": "No Details found", "Data": ""},
@@ -246,7 +232,7 @@ def t_exam_dues_envelope_means_nothing_owed():
     assert v["due"] == 0.0 and v["due_disp"] == "" and v["dues"] == [], v
 
 
-def t_exam_dues_alone_still_shows_the_tab():
+def test_exam_dues_alone_still_shows_the_tab():
     """An exam-fee due with no getFeeDetails/getFinanceDetails rows must not
     self-hide: the tab is keyed on having ANY fee source with data."""
     v = _fees_view({"getStudentExamFeesDetails": {"data": EXAM_ROWS, "ts": 1}}, {"fees"}, today=TODAY)
@@ -255,9 +241,7 @@ def t_exam_dues_alone_still_shows_the_tab():
     assert v["years"] == [] and v["paid_total"] == "", v
 
 
-
-
-def t_deadline_pair_and_late_fee_delta():
+def test_deadline_pair_and_late_fee_delta():
     """The redesign's core: the page must answer "by when, and what does it
     cost me if I miss it" from fields the old view threw away."""
     total, rows = _exam_dues(LIVE_EXAM, today=TODAY)
@@ -275,7 +259,7 @@ def t_deadline_pair_and_late_fee_delta():
     assert _exam_dues(no_total, today=TODAY)[1][0]["late_extra"] == "1,000", no_total
 
 
-def t_level_follows_the_deadline_not_the_amount():
+def test_level_follows_the_deadline_not_the_amount():
     """Colour is TIME, not size: a big bill with weeks left is not an error."""
     assert _level(30) == ""                  # 2,00,000 due in a month: no hue
     assert _level(8) == ""
@@ -289,14 +273,14 @@ def t_level_follows_the_deadline_not_the_amount():
     assert _worst([]) == ""
 
 
-def t_overdue_and_last_day_wording():
+def test_overdue_and_last_day_wording():
     past = _exam_dues(LIVE_EXAM, today=date(2026, 11, 26))[1][0]
     assert past["days_left"] == -3 and past["overdue"] is True, past
     last = _exam_dues(LIVE_EXAM, today=date(2026, 11, 23))[1][0]
     assert last["days_left"] == 0 and last["overdue"] is False, last
 
 
-def t_part_payment_floor_only_when_offered():
+def test_part_payment_floor_only_when_offered():
     """minamount is a floor only when the backend says part payment is on."""
     on = [{"amounttopay": 5000, "paidamount": 0, "minamount": 1000,
            "partpaymentapplicable": 1, "feetype": "Exam Fees"}]
@@ -305,7 +289,7 @@ def t_part_payment_floor_only_when_offered():
     assert _exam_dues(off, today=TODAY)[1][0]["min"] == "", off
 
 
-def t_charges_sorted_soonest_first_dateless_last():
+def test_charges_sorted_soonest_first_dateless_last():
     data = [{"amounttopay": 100, "feetype": "Late One", "pewnaltydate": "", "penaltydate": "30-12-2026"},
             {"amounttopay": 200, "feetype": "Soon", "penaltydate": "22-11-2026"},
             {"amounttopay": 300, "feetype": "No Date"}]
@@ -313,7 +297,7 @@ def t_charges_sorted_soonest_first_dateless_last():
     assert [r["head"] for r in rows] == ["Soon", "Late One", "No Date"], rows
 
 
-def t_money_indian_grouping():
+def test_money_indian_grouping():
     assert _money(3150.0) == "3,150"
     assert _money(200000.0) == "2,00,000"
     assert _money(1250000.0) == "12,50,000"
@@ -323,7 +307,7 @@ def t_money_indian_grouping():
     assert _money("junk") == "junk"            # never raises, never reformats junk
 
 
-def t_dates_parse_day_first_and_render_one_way():
+def test_dates_parse_day_first_and_render_one_way():
     """Three shapes ship on one page; numeric triplets are dd-mm (SRM's own
     format) — a month-first read would silently move every deadline."""
     assert _date("31-Jul-2025") == date(2025, 7, 31)
@@ -341,7 +325,7 @@ def t_dates_parse_day_first_and_render_one_way():
     assert _title("Tuition Fees") == "Tuition Fees"
 
 
-def t_year_header_never_duplicates_the_total():
+def test_year_header_never_duplicates_the_total():
     """One year: the year moves onto the heading. Two: each keeps its header."""
     one_year = [{"feedetails": "Tuition Fees##200000.00##200000.00##13-Aug-2025##2025-2026##0"}]
     one = _fees_view(_scope(fee_rows=one_year, exam_rows=[]), {"fees"}, today=TODAY)
@@ -355,7 +339,7 @@ def t_year_header_never_duplicates_the_total():
     assert v["paid_total"] == "2,13,150", v   # 10,000 + 2,00,000 + 3,150
 
 
-def t_garbage_amounts_never_crash_or_print_none():
+def test_garbage_amounts_never_crash_or_print_none():
     v = _fees_view(_scope(fee_rows=[{"feedetails": "Fees##abc##xyz##01-Jan-2026##2025-2026##0"}],
                           fin_rows=[{"amount": "n/a", "voucherdate": "x", "vouchernumber": "",
                                      "narration": None}],
@@ -366,14 +350,13 @@ def t_garbage_amounts_never_crash_or_print_none():
     assert "None" not in str(v)
 
 
-def t_portal_fee_page_parses_by_header():
+def test_portal_fee_page_parses_by_header():
     """StudentFeePayment.jsp -> the SCOPE dues shape, mapped by header LABEL.
 
     The header row is the live one (verified 2026-11-30). The data row is
     synthetic: both available accounts render "No fee Due Raised", so this
     pins the column mapping, not real money.
     """
-    from app.http_scraper import parse_fee_dues
     html = (
         "<table><thead><tr>"
         "<th></th><th>Fee Type</th><th>Year / Month</th>"
@@ -402,15 +385,14 @@ def t_portal_fee_page_parses_by_header():
     assert r["feewithlatefee"] == 4150.0, r      # "Fee + Late Fee(", not the penalty column
 
 
-def t_portal_fee_page_empty_is_zero_dues():
+def test_portal_fee_page_empty_is_zero_dues():
     """The live empty answer ("No fee Due Raised") is [] — not an error."""
-    from app.http_scraper import parse_fee_dues
     html = ("<table><tr><th>Fee Type</th><th>Amount To Pay (&#8377;)</th></tr>"
             "<tr><td colspan=6>No fee Due Raised</td></tr></table>")
     assert parse_fee_dues(html) == []
 
 
-def t_portal_fees_are_the_dues_authority_when_scope_op_is_gone():
+def test_portal_fees_are_the_dues_authority_when_scope_op_is_gone():
     """With the SCOPE op unpublished, the portal rows carry the dues."""
     portal = [{"feetype": "Exam Fees", "academicyear": "NOVEMBER-2026",
                "amounttopay": 3150.0, "paidamount": 0.0,
@@ -423,47 +405,3 @@ def t_portal_fees_are_the_dues_authority_when_scope_op_is_gone():
     # no portal rows -> unchanged: nothing owed, nothing rendered
     assert _fees_view({"getStudentExamFeesDetails": {"data": [], "ts": 1}},
                       {"fees"}, portal_fees=[]) is None
-
-
-TESTS = [
-    ("##-split parser: fixture row -> fields (+ junk rows)", t_parser_fixture_row_fields),
-    ("dues: paid==total + trailing 0 -> 0", t_dues_zero_when_paid_equals_total),
-    ("dues: paid=100 total=150 trailing=0 -> 50", t_dues_partial_amount_is_total_minus_paid),
-    ("dues: trailing wins + view sum/level", t_dues_trailing_field_wins),
-    ("narration first-clause split on unicode/garbage", t_narration_first_clause_never_raises),
-    ("receipt head is one clean line", t_receipt_head_is_one_line),
-    ("ledger sorted newest voucherdate first", t_ledger_sorted_newest_first),
-    ("feature gate off -> no tab (view + env + template guard)", t_feature_gate_off_no_tab),
-    ("exam dues beat the 'paid' row (real regression)", t_exam_dues_beat_the_paid_row),
-    ("exam dues: amounttopay-paidamount + penalty flag", t_exam_dues_partial_and_penalty),
-    ("exam dues: 'No Details found' envelope = nothing owed", t_exam_dues_envelope_means_nothing_owed),
-    ("exam dues alone still render the tab", t_exam_dues_alone_still_shows_the_tab),
-    ("deadline pair + late fee delta (the redesign's core)", t_deadline_pair_and_late_fee_delta),
-    ("colour follows the deadline, not the amount", t_level_follows_the_deadline_not_the_amount),
-    ("overdue / last-day wording from an injected clock", t_overdue_and_last_day_wording),
-    ("part-payment floor only when the backend offers it", t_part_payment_floor_only_when_offered),
-    ("charges sorted soonest first, dateless last", t_charges_sorted_soonest_first_dateless_last),
-    ("money is Indian-grouped, no bare .00", t_money_indian_grouping),
-    ("dates parse day-first, render one way", t_dates_parse_day_first_and_render_one_way),
-    ("year header never duplicates the total", t_year_header_never_duplicates_the_total),
-    ("garbage amounts never crash or print None", t_garbage_amounts_never_crash_or_print_none),
-    ("portal fee page parses by header label", t_portal_fee_page_parses_by_header),
-    ("portal fee page empty = zero dues", t_portal_fee_page_empty_is_zero_dues),
-    ("portal fees are the dues authority when the SCOPE op is gone",
-     t_portal_fees_are_the_dues_authority_when_scope_op_is_gone),
-]
-
-if __name__ == "__main__":
-    failed = 0
-    for name, fn in TESTS:
-        try:
-            fn()
-            print(f"PASS {name}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL {name}: {e}")
-        except Exception as e:
-            failed += 1
-            print(f"ERROR {name}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
-    sys.exit(1 if failed else 0)

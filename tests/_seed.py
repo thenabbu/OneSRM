@@ -3,7 +3,10 @@
 DATA_DIR decides which DB; same DATA_DIR must be given to the gunicorn
 under test so seed + server share one file.
 """
-import json, os, sys, time
+import json
+import os
+import sys
+import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)

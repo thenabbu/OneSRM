@@ -202,6 +202,7 @@ A._preflight_last.clear(); A._preflight_ip.clear()
 
 # ── 6. captcha data-src confined to the portal host (audit run-1 #9) ─────
 from app import http_scraper as H  # noqa: E402
+
 BASE0 = f"https://{H.PORTAL_HOST}"
 assert H._captcha_url("/captcha.jpg", BASE0) == f"https://{H.PORTAL_HOST}/captcha.jpg"
 assert H._captcha_url(f"https://{H.PORTAL_HOST}/captcha.jpg", BASE0) == f"https://{H.PORTAL_HOST}/captcha.jpg"
@@ -342,7 +343,7 @@ for rel in ("app/app.py", "app/http_scraper.py", "app/scraper.py"):
     funcs = [n for n in ast.walk(tree)
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
 
-    def enclosing(node):
+    def enclosing(node, funcs=funcs):
         best = None
         for f in funcs:
             if f.lineno <= node.lineno <= (f.end_lineno or f.lineno):

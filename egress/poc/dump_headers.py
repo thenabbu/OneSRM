@@ -4,8 +4,8 @@ import base64
 import http.cookiejar
 import os
 import re
-import urllib.request
 import urllib.error
+import urllib.request
 
 # Audit 2026-09-27: token was hardcoded here (leaked in public repo + GHCR image).
 # Read from env like test-login-ab.py already did; rotate after every exposure.

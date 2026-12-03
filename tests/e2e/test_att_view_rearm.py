@@ -1,52 +1,22 @@
+import sys
+
+import pytest
+
 """The attendance view toggle must survive a SOFT NAVIGATION, not just a load.
 
-`web/src/data/attView.ts` used to bind once at boot. The buttons live INSIDE the
-route (`#att-view-graph` / `#att-view-table` in attendance.html), and
-`nav/softNav.ts` replaces everything between the `route:start` / `route:end`
-comment markers — so after a tab tap those buttons are new nodes with no
-listener, while the restore that would have re-armed them had already run (and
-returned early, because the attendance markup was not on the page yet).
-
-Reported symptoms, all one cause: the switch randomly stops working, the choice
-does not persist, and the page feels stuck. It only reproduces when the user
-ARRIVES by tapping a tab, which is the one path a `page.goto()`-based DUT never
-walks — so the DUT stayed green while the product was broken.
-
-Asserts, on a seeded server in Chromium:
-  * tapping the Attendance tab is a SWAP, not a reload (a window marker survives);
-  * after the swap the toggle responds: graph -> table flips both nodes;
-  * the click PERSISTS the choice (localStorage.attView);
-  * tapping away and back re-applies the saved view to the new nodes;
-  * one click writes ONCE — a re-arm that stacked a second listener would write
-    twice (the guard is per element, and this is the case it exists for).
-
-Run: DATA_DIR=/tmp/x DUT_BASE=http://127.0.0.1:P \
-       python tests/e2e/test_att_view_rearm.py
-Needs a LIVE seeded gunicorn on DUT_BASE sharing DATA_DIR (scripts/dut_server.sh).
+Tapping the Attendance tab is a SWAP, not a reload: the swapped-in toggle must
+respond, persist the choice, re-apply it after leaving and returning, and write
+once per click (no stacked listener).
 """
 import json
-import os
-import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-BASE = os.environ.get("DUT_BASE", "http://127.0.0.1:18187")
-from tests._seed import require_own_server
+from playwright.sync_api import sync_playwright
 
-require_own_server(BASE)
-
-FAILS = []
-PASSES = []
+_RESULTS = []
 
 
-def check(name, cond, detail=""):
-    (PASSES if cond else FAILS).append(name)
-    print(("PASS " if cond else "FAIL ") + name + (f"  <- {detail}" if not cond and detail else ""))
-
-
-def main():
-    from playwright.sync_api import sync_playwright
-
+def _run_attendance_toggle_rearms_after_soft_nav(shared):
     from tests._seed import mint_token, seed
 
     seed()
@@ -62,6 +32,13 @@ def main():
     c.commit()
     c.close()
     tok = mint_token()
+    base = shared.base
+
+    fails, passes = [], []
+
+    def check(name, cond, detail=""):
+        _RESULTS.append((sys._getframe(1).f_lineno, name, bool(cond), detail))
+        (passes if cond else fails).append(name)
 
     state = """() => ({
       graphHidden: document.getElementById('att-graph')?.hidden,
@@ -75,15 +52,15 @@ def main():
     with sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
-        ctx.add_cookies([{"name": "srm_session", "value": tok, "url": BASE}])
+        ctx.add_cookies([{"name": "srm_session", "value": tok, "url": base}])
         page = ctx.new_page()
 
         # Start clean: no saved view, so the server default is what the swap brings.
-        page.goto(BASE + "/attendance", wait_until="networkidle")
+        page.goto(base + "/attendance", wait_until="networkidle")
         page.evaluate("() => localStorage.removeItem('attView')")
 
         # ── 1. arrive at the dashboard, then TAP the Attendance tab ──────────
-        page.goto(BASE + "/", wait_until="networkidle")
+        page.goto(base + "/", wait_until="networkidle")
         page.evaluate("() => { window.__survivesSwap = 'yes'; }")
         page.click("#tab-attendance-tab")
         page.wait_for_selector("#att-view-graph", timeout=15000)
@@ -93,8 +70,7 @@ def main():
               "the document reloaded — the swap path was not exercised, so this run proves nothing")
         if not survived:
             b.close()
-            print(f"ATT VIEW REARM: {len(PASSES)} passed, {len(FAILS)} failed (ABORTED: no swap)")
-            return 1
+            raise AssertionError(f"ATT VIEW REARM: aborted, no swap; {len(passes)} passed")
 
         s = page.evaluate(state)
         check("swapped-in markup starts on the server default (graph)",
@@ -112,7 +88,7 @@ def main():
               str(s))
 
         # ── 3. leave and come back: the saved view must be re-applied ─────────
-        page.goto(BASE + "/", wait_until="networkidle")   # reset to a known route
+        page.goto(base + "/", wait_until="networkidle")
         page.evaluate("() => { window.__survivesSwap = 'yes'; }")
         page.click("a[href='/marks']")
         page.wait_for_timeout(400)
@@ -141,12 +117,20 @@ def main():
         check("ONE CLICK WRITES ONCE (no stacked listener from the re-arm)",
               writes == ["graph"], str(writes))
 
-        page.screenshot(path="/tmp/att-view-rearm.png", full_page=False)
         b.close()
 
-    print(f"\nATT VIEW REARM: {len(PASSES)} passed, {len(FAILS)} failed")
-    return 1 if FAILS else 0
+
+@pytest.fixture(scope="module")
+def flow(shared):
+    _RESULTS.clear()
+    _run_attendance_toggle_rearms_after_soft_nav(shared)
+    return list(_RESULTS)
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+@pytest.mark.parametrize("check_site", [69, 76, 83, 85, 86, 98, 100, 115, 117], ids=lambda n: f"line-{n}")
+def test_recorded_check(flow, check_site):
+    rows = [r for r in flow if r[0] == check_site]
+    assert rows, f"no runtime check recorded for source line {check_site}"
+    failed = [r for r in rows if not r[2]]
+    assert not failed, f"{len(rows)-len(failed)}/{len(rows)} checks passed at line {check_site}: " + \
+        "; ".join(f"{r[1]}: {r[3]}" for r in failed)

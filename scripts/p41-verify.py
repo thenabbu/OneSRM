@@ -29,7 +29,8 @@ sys.path.insert(0, WT)
 os.environ["DATA_DIR"] = DATA
 os.environ["SCOPE_FEATURES"] = "all"
 
-from tests._seed import seed_rich, mint_token          # noqa: E402
+from tests._seed import mint_token, seed_rich  # noqa: E402
+
 seed_rich()
 tok = mint_token()
 spec = importlib.util.spec_from_file_location(
@@ -41,7 +42,8 @@ cap.inject_scope(DATA)
 
 # the seed's last_fetch is "now", which is legitimately "" (fresh = no caption);
 # backdate it so the server MUST paint an age
-from app.db import db as _db                            # noqa: E402
+from app.db import db as _db  # noqa: E402
+
 with _db() as c:
     c.execute("UPDATE users SET last_fetch = last_fetch - 5400 WHERE netid = 'zz9999'")
 

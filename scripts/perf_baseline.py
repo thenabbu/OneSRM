@@ -19,7 +19,6 @@ Honesty rules baked in:
   - every number in the generated markdown is measured in that run.
 """
 import argparse
-import json
 import os
 import shutil
 import socket

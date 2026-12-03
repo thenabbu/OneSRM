@@ -48,28 +48,21 @@ else:
     _d1_ok, _d1_ev = False, "AGENTS.md neither quotes the cache name nor says to derive it"
 chk("D1", "AGENTS.md does not quote a stale SW cache name", _d1_ok, _d1_ev)
 
-# D2 — every unit suite CI runs is listed in AGENTS.md's matrix as [unit],
-# and every [unit] row in AGENTS.md is a suite CI runs. Set equality both ways.
-_yml = rd(".github/workflows/tests.yml")
-_unit_block = _yml.split("\n  docker:")[0]
-_ci = set(re.findall(r"tests/unit/(test_\w+)\.py", _unit_block))
+# D2 — no hand-maintained suite list in AGENTS.md. pytest discovers tests;
+# CI runs the directories through `just check-unit` / `just e2e`.
+_just = rd("justfile")
 _doc = set(re.findall(r"tests/unit/(test_\w+)\.py[^\n]*#\s*\[unit\]", _ag))
-# An empty doc set means the doc stopped keeping a second hand-maintained list
-# and points at `gates.sh --list` instead — that is the goal, not a failure.
-if _doc:
-    chk("D2", "AGENTS.md [unit] rows == suites CI runs (set equality)",
-        _ci == _doc,
-        f"only-CI={sorted(_ci - _doc)} only-doc={sorted(_doc - _ci)}")
-else:
-    chk("D2", "AGENTS.md keeps no duplicate suite list (points at gates.sh)",
-        "gates.sh" in _ag, "no [unit] rows; points at gates.sh" if "gates.sh" in _ag else "no rows AND no gates.sh pointer")
+chk("D2", "AGENTS.md keeps no hand-maintained test list",
+    not _doc and "just check" in _ag and "just e2e" in _ag,
+    "no [unit] rows; points at just" if not _doc else f"stale rows={sorted(_doc)}")
 
-# D3 — no unit suite sits on disk unrun by CI. A suite nobody runs is a
-# gate that was never armed, which reads as coverage and is not.
+# D3 — pytest must collect every test file from both directories. This keeps
+# a renamed/broken file from silently leaving the suite.
 _disk = {p.stem for p in (R / "tests/unit").glob("test_*.py")}
-chk("D3", "every tests/unit/test_*.py is run by tests.yml",
-    _disk <= _ci,
-    f"unrun={sorted(_disk - _ci)}")
+_edisk = {p.stem for p in (R / "tests/e2e").glob("test_*.py")}
+chk("D3", "tests/unit and tests/e2e contain discoverable test files",
+    bool(_disk) and bool(_edisk),
+    f"unit={len(_disk)} e2e={len(_edisk)}")
 
 # D4 — no suite is listed in AGENTS.md twice under [unit] (the matrix was
 # 45 rows for 42 suites; duplicates hide a missing entry).
@@ -143,17 +136,18 @@ else:
         "migrations.py" in _ag,
         f"registry={len(_versions)} maxv={max(_versions)}, not quoted")
 
-# D8 — every CI `run:` command is executed by gates.sh or named in its CI_ONLY
-# table. Adding a CI step without teaching gates.sh about it is exactly how the
-# local bar silently fell behind CI.
+# D8 — every CI `run:` command is executed by the justfile or named in the
+# CI_ONLY table. Adding a CI step without teaching the local bar about it is
+# exactly how local green and CI green drift apart.
 _wf = rd(".github/workflows/tests.yml")
 _gates = rd("scripts/gates.sh")
+_just = rd("justfile")
 _ci_only = (_gates.split("<<'CIEOF'")[1].split("CIEOF")[0] if "<<'CIEOF'" in _gates else "").lower()
-_LOCAL_ONLY = (_gates.split("LOCAL_ONLY=")[1].split("step()")[0] if "LOCAL_ONLY=" in _gates else "")
+_LOCAL_ONLY = ""
 
 # Runner setup and scaffolding, not project gates.
 _SETUP = ("uv sync", "playwright install", "actions/", "git config", "pip install",
-          "::set-output", "echo ", "set -e",
+          "sudo apt-get", "corepack", "::set-output", "echo ", "set -e",
           # shell scaffolding inside CI's docker job (that whole job is CI_ONLY)
           "trap ", "NAME=osrm", "sleep ", "docker rm", "docker cp", "docker run",
           "docker exec", "if ! ", "fi", "then", "for ", "done")
@@ -203,52 +197,31 @@ for _cmd in _runs:
     # the derivation even though the filename never appears in the script.
     _derived = ("tests/unit/" in _key and "unit_suites" in _gates) or \
                ("tests/e2e/" in _key and ("e2e_suites" in _gates or "run_push_duts" in _gates))
-    _any = any(t in _gates for t in re.findall(r"[a-z_0-9]+\.(?:sh|py)", _cmd))
-    if (_any or _key in _gates or _bare in _gates or _derived
-            or _bare.lower() in _ci_only or _key.lower() in _ci_only):
+    _any = any(t in _gates or t in _just for t in re.findall(r"[a-z_0-9]+\.(?:sh|py)", _cmd))
+    if (_any or _key in _gates or _key in _just or _bare in _gates or _bare in _just
+            or _derived or _bare.lower() in _ci_only or _key.lower() in _ci_only):
         continue
     _uncovered.append(_cmd[:70])
-chk("D8", "every CI run: command is in gates.sh or CI_ONLY",
+chk("D8", "every CI run: command is in justfile or CI_ONLY",
     not _uncovered, f"uncovered={_uncovered[:4]}")
 
-# D9 — every tests/e2e/test_*.py is run by CI or named in LOCAL_ONLY with a reason.
+# D9 — e2e test files are pytest-discovered by `just e2e`. The live-portal
+# suite must stay marked and excluded from ordinary CI.
 _e2e_disk = {p.stem for p in (R / "tests/e2e").glob("test_*.py")}
-# CI arms the shared-server e2e suites as ARGUMENTS to ci_e2e_http.sh, which
-# `_ci` (unit paths only) never sees -- parse those args, the self-booting steps,
-# and run_push_duts' own list.
-_e2e_armed = set()
-_eb = re.search(r"ci_e2e_http\.sh((?:\s*\\?\s*\n?\s*test_[a-z_0-9]+)+)", _yml)
-if _eb:
-    _e2e_armed |= set(re.findall(r"test_[a-z_0-9]+", _eb.group(1)))
-_e2e_armed |= set(re.findall(r"tests/e2e/(test_[a-z_0-9]+)\.py", _wf))
-_rpd = R / "tests/e2e/run_push_duts.sh"
-if _rpd.exists():
-    _e2e_armed |= set(re.findall(r"test_[a-z_0-9]+", _rpd.read_text()))
-_e2e_unarmed = sorted(_e2e_disk - _e2e_armed - set(re.findall(r"(test_[a-z_0-9]+)\|", _LOCAL_ONLY)))
-chk("D9", "every tests/e2e suite runs in CI or is LOCAL_ONLY",
-    not _e2e_unarmed, f"unarmed={_e2e_unarmed}")
+_live = rd("tests/e2e/test_login_guide_server.py")
+chk("D9", "pytest discovers e2e; the live portal suite is explicitly marked",
+    bool(_e2e_disk) and "pytest.mark.live_portal" in _live and "pytest tests/e2e" in _just,
+    f"e2e={len(_e2e_disk)} live_marked={'pytest.mark.live_portal' in _live}")
 
-# D10 — D9 above globs `test_*.py`, so a DRIVER (a11y.py, stress.py of the
-# a11y/stress gate, route_paint.py and offline_paint.py of the offline proof)
-# is invisible to it. That is exactly how the a11y+stress suite ended up wired
-# into gates.sh but absent from CI: locally green, never executed on a runner.
-# Resolve the single hop that matters — driver -> a .sh that CI names.
-_DRIVERS_MANUAL = {
-    # Not a gate: prints console/SW diagnostics for a failing offline run, has
-    # no PASS/FAIL and no exit code. Run by hand while triaging.
-    "probe_sw.py",
-}
-_scripts = list((R / "scripts").glob("*.sh")) + list((R / "tests/e2e").glob("*.sh"))
-_ci_scripts = [s for s in _scripts if s.name in _wf]
-_drivers_idle = []
-for _d in sorted(p.name for p in (R / "tests/e2e").glob("*.py")
-                 if not p.name.startswith(("_", "test_"))):
-    if _d in _DRIVERS_MANUAL or _d in _wf:
-        continue
-    if not any(_d in s.read_text(errors="replace") for s in _ci_scripts):
-        _drivers_idle.append(_d)
-chk("D10", "every tests/e2e driver script reaches CI through a CI-run .sh",
-    not _drivers_idle, f"unreachable={_drivers_idle}")
+# D10 — tests/e2e must be pytest modules only. A standalone driver is invisible
+# to collection and is exactly how the old a11y/stress suites stayed out of CI.
+# `probe_sw.py` is a manual diagnostic (no PASS/FAIL, no exit code), not a suite.
+_DRIVERS_MANUAL = {"probe_sw.py"}
+_drivers_left = sorted(
+    p.name for p in (R / "tests/e2e").glob("*.py")
+    if not p.name.startswith(("_", "test_", "conftest")) and p.name not in _DRIVERS_MANUAL)
+chk("D10", "tests/e2e holds only pytest modules (no driver scripts)",
+    not _drivers_left, f"drivers={_drivers_left}")
 
 # D11 — a suite's check count quoted in prose equals the count the suite RUNS.
 #

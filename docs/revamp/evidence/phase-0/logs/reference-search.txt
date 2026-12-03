@@ -1,0 +1,19 @@
+$ grep -rn "golden/v2" --include=*.py --include=*.sh --include=*.yml --include=*.json --include=*.toml .
+./tests/unit/test_legacy_gone.py:11:    `tests/golden/v2` capture of the OLD build was removed in the Phase 0
+
+$ ls tests/golden
+v3
+
+$ grep -R "sys.exit" tests --include=*.py
+tests/e2e/test_a11y.py:``sys.exit``, no server of its own).
+tests/e2e/test_offline_proof.py:the script calling ``sys.exit``.
+tests/e2e/_stress_flow.py:Converted from ``tests/e2e/stress.py``. No argv, no ``sys.exit``, no server: the
+tests/e2e/_offline_flow.py:``sys.exit``.
+tests/e2e/test_stress.py:``sys.exit``, no server of its own).
+tests/e2e/_a11y_flow.py:Converted from ``tests/e2e/a11y.py``. No argv, no ``sys.exit``, no server: the
+tests/e2e/_w54c_delete_confirm_probe.py:sys.exit(1 if fails else 0)
+tests/unit/test_supply_chain.py:        and "sys.exit" in web_deps_block, (
+tests/_seed.py:            sys.exit(f"FAIL[guard]: no port in {base!r} — pass e.g. "
+tests/_seed.py:            sys.exit(f"FAIL[guard]: nothing listening on port {port} ({base}) — "
+tests/_seed.py:            sys.exit(f"FAIL[guard]: {base} is served by pid {pid} cwd={cwd} — NOT this "
+tests/_seed.py:                sys.exit(f"FAIL[guard]: {base} server DATA_DIR={theirs!r} != this run's "

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """CSS comment balance across the stylesheet sources and inline template blocks.
 
 A scripted edit that deletes a block comment's opener (or its closer) does not
@@ -9,12 +8,11 @@ existing prose one: after any scripted CSS/JS edit, `grep -c "/*"` must equal
 
 Scoped to `.css` sources and `/* */` inside templates. String literals are
 stripped first so a `/*` inside a quoted URL cannot create a false failure.
-
-Run: .venv/bin/python tests/unit/test_comment_balance.py
 """
 import pathlib
 import re
-import sys
+
+import pytest
 
 R = pathlib.Path(__file__).resolve().parents[2]
 FILES = sorted(
@@ -29,33 +27,30 @@ def strip_strings(s):
     return s
 
 
-def main():
-    ok = fails = 0
-    bad = []
-    for f in FILES:
-        if not f.exists():
-            continue
-        body = strip_strings(f.read_text(errors="replace"))
-        if f.suffix == ".html":
-            # Only CSS comments exist inside <style> blocks; strip the markup so a
-            # `<!-- -->` or a stray URL cannot count.
-            blocks = re.findall(r"<style[^>]*>(.*?)</style>", body, re.S | re.I)
-            body = "\n".join(blocks)
-            if not body.strip():
-                continue
-        opens = body.count("/*")
-        closes = body.count("*/")
-        if opens == closes:
-            ok += 1
-        else:
-            fails += 1
-            bad.append((f.relative_to(R), opens, closes))
-    for rel, o, c in bad:
-        print(f"  FAIL {rel}: {o} '/*' vs {c} '*/'")
-    print(f"\ncomment-balance: {ok + fails} files, {ok} ok, {fails} failed")
-    print("ok   comment balance" if fails == 0 else "FAIL comment balance")
-    return 1 if fails else 0
+def _checkable(path):
+    """The comment-bearing body, or None when the file has nothing to check.
+
+    HTML is scoped to its <style> blocks: a `<!-- -->` or a stray URL must not
+    count, and a template with no style block was never part of the old total.
+    """
+    if not path.exists():
+        return None
+    body = strip_strings(path.read_text(errors="replace"))
+    if path.suffix == ".html":
+        blocks = re.findall(r"<style[^>]*>(.*?)</style>", body, re.S | re.I)
+        body = "\n".join(blocks)
+        if not body.strip():
+            return None
+    return body
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+TARGETS = [p for p in FILES if _checkable(p) is not None]
+
+
+@pytest.mark.parametrize("path", TARGETS, ids=lambda p: str(p.relative_to(R)))
+def test_comment_balance(path):
+    body = _checkable(path)
+    opens = body.count("/*")
+    closes = body.count("*/")
+    assert opens == closes, (
+        f"{path.relative_to(R)}: {opens} '/*' vs {closes} '*/'")

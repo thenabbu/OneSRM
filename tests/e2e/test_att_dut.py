@@ -1,36 +1,23 @@
+import sys
+
+import pytest
+
 """DUT: attendance tab view toggle + merged absences card (v1.15.0).
 
-Seeds attendance in the SAME DB the gunicorn under test uses (DATA_DIR decides
-both). Payload mirrors the real portal shape: 9-char codes (21CSC201J), ALL-CAPS
-descriptions, plain-string hours ("46"), a CL / CLASS IN CHARGE row,
+Seeds attendance in the SAME DB the gunicorn under test uses (the ``shared``
+fixture). Payload mirrors the real portal shape: 9-char codes (21CSC201J),
+ALL-CAPS descriptions, plain-string hours ("46"), a CL / CLASS IN CHARGE row,
 monthly "MMM / YYYY", daily rows DD-MM-YYYY {date, hours} — values fabricated.
-Usage: DATA_DIR=/tmp/x DUT_BASE=http://127.0.0.1:P python tests/e2e/test_att_dut.py
-Needs a LIVE seeded gunicorn on DUT_BASE sharing DATA_DIR (see
-scripts/dut_server.sh); with no server listening it ABORTS — an abort is not a pass.
 """
 import json
-import os
-import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-BASE = os.environ.get("DUT_BASE", "http://127.0.0.1:18187")
-from tests._seed import require_own_server
+from playwright.sync_api import sync_playwright
 
-require_own_server(BASE)
-
-FAILS = []
-PASSES = []
+_RESULTS = []
 
 
-def check(name, cond, detail=""):
-    (PASSES if cond else FAILS).append(name)
-    print(("PASS " if cond else "FAIL ") + name + (f"  <- {detail}" if not cond and detail else ""))
-
-
-def main():
-    from playwright.sync_api import sync_playwright
-
+def _run_attendance_view_and_absences(shared):
     from tests._seed import mint_token, seed
     seed()
     # real portal shape (code 9ch / ALL CAPS / string hours / CL row / MMM YYYY months)
@@ -71,14 +58,20 @@ def main():
               (json.dumps(attendance), int(time.time())))
     c.commit(); c.close()
     tok = mint_token()
+    base = shared.base
+    fails, passes = [], []
+
+    def check(name, cond, detail=""):
+        _RESULTS.append((sys._getframe(1).f_lineno, name, bool(cond), detail))
+        (passes if cond else fails).append(name)
 
     with sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={"width": 393, "height": 851}, device_scale_factor=2.75,
                             service_workers="block")
-        ctx.add_cookies([{"name": "srm_session", "value": tok, "url": BASE}])
+        ctx.add_cookies([{"name": "srm_session", "value": tok, "url": base}])
         page = ctx.new_page()
-        page.goto(BASE + "/attendance", wait_until="networkidle")
+        page.goto(base + "/attendance", wait_until="networkidle")
         page.reload()
         page.evaluate("localStorage.removeItem('attView')")
         page.reload()
@@ -201,12 +194,12 @@ def main():
 
         # 6b) fallback month (daily_absent key with NO monthly row) must render
         # chips only — never a fake red 0% bar / empty tooltip (DESIGN §4.15)
-        import json as _json
-        c2u = A.db()  # the seed connection `c` is closed above
-        att2 = _json.loads(c2u.execute("SELECT attendance_json FROM users WHERE netid='zz9999'").fetchone()[0])
+        c2u = A.db()
+        att2 = json.loads(c2u.execute(
+            "SELECT attendance_json FROM users WHERE netid='zz9999'").fetchone()[0])
         att2["daily_absent"]["NOV / 2026"] = [{"date": "05-11-2026", "hours": "1"}]
         att2["daily_absent"]["JUNK KEY"] = [{"date": "06-11-2026", "hours": "2"}]
-        c2u.execute("UPDATE users SET attendance_json=? WHERE netid='zz9999'", (_json.dumps(att2),))
+        c2u.execute("UPDATE users SET attendance_json=? WHERE netid='zz9999'", (json.dumps(att2),))
         c2u.commit(); c2u.close()
         page.reload()
         r = page.evaluate("""() => {
@@ -223,8 +216,7 @@ def main():
               and r["junkChips"] >= 1 and r["fake0"] == 0, str(r))
 
         # 6c) no timetable -> zero budgets -> the WHOLE Estimates block hidden
-        # (v1.15.0 rendered a header-only card under a note promising budgets)
-        c3u = A.db()  # c2u was closed at the end of 6b
+        c3u = A.db()
         c3u.execute("DELETE FROM timetable_slots")
         c3u.commit(); c3u.close()
         page.reload()
@@ -234,9 +226,7 @@ def main():
         }""")
         check("no timetable -> Estimates block hidden entirely", not r["estimates"], str(r))
 
-        # 7) portal's CL / CLASS IN CHARGE row IS listed in both views — it is
-        #    real portal attendance (its hours are in the portal's own Total
-        #    row: 289 subject + 5 CL = 294) and students asked to see it.
+        # 7) portal's CL / CLASS IN CHARGE row IS listed in both views
         r = page.evaluate("""() => {
           const names = [...document.querySelectorAll('.mrow .mname')].map(e => e.textContent.trim());
           const codes = [...document.querySelectorAll('.att-table tbody tr td:first-child')].map(e => e.textContent.trim());
@@ -249,12 +239,19 @@ def main():
 
         ctx.close()
         b.close()
-    print()
-    print(f"{len(PASSES)}/{len(PASSES)+len(FAILS)} PASS")
-    if FAILS:
-        print("FAILED:", ", ".join(FAILS))
-        sys.exit(1)
 
 
-if __name__ == "__main__":
-    main()
+@pytest.fixture(scope="module")
+def flow(shared):
+    _RESULTS.clear()
+    _run_attendance_view_and_absences(shared)
+    return list(_RESULTS)
+
+
+@pytest.mark.parametrize("check_site", [86, 87, 98, 100, 101, 106, 115, 131, 133, 134, 136, 160, 163, 176, 191, 193, 214, 227, 237], ids=lambda n: f"line-{n}")
+def test_recorded_check(flow, check_site):
+    rows = [r for r in flow if r[0] == check_site]
+    assert rows, f"no runtime check recorded for source line {check_site}"
+    failed = [r for r in rows if not r[2]]
+    assert not failed, f"{len(rows)-len(failed)}/{len(rows)} checks passed at line {check_site}: " + \
+        "; ".join(f"{r[1]}: {r[3]}" for r in failed)

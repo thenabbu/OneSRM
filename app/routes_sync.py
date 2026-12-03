@@ -428,8 +428,9 @@ def _scope_only_credential_check(netid, password):
         return ({"ok": False,
                  "error": "Portal login is paused — only accounts that have "
                           "signed in before can use the app right now."}, 401)
-    # constant-time: this is the only password check left standing
-    if not hmac.compare_digest(stored, password):
+    # constant-time on bytes: compare_digest() rejects non-ASCII str, and a
+    # password with an accent/emoji must be a normal 401, never a 500.
+    if not hmac.compare_digest(stored.encode("utf-8"), password.encode("utf-8")):
         return {"ok": False, "error": "invalid credentials — check your NetID/password"}, 401
     return None
 

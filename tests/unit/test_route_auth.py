@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Every non-public route must refuse an unauthenticated request.
 
 A route decorator is one line and one refactor away from being lost: this repo
@@ -13,15 +12,10 @@ malformed body). Routes that are public by design are allowlisted WITH the
 reason, so a new public route is a deliberate edit here rather than a silent
 opening.
 
-Run: DATA_DIR=$(mktemp -d) .venv/bin/python tests/unit/test_route_auth.py
+The app import lives in fixtures: the autouse isolated_data_dir fixture has
+already rebound DATA_DIR before any of it boots.
 """
-import os
-import sys
-
-os.environ.setdefault("DATA_DIR", "/tmp/osrm-route-auth")
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import app.app as A  # noqa: E402
+import pytest
 
 # Public by design. Key = the rule string as Flask stores it.
 PUBLIC = {
@@ -44,62 +38,69 @@ PUBLIC = {
 # Methods that cannot be exercised anonymously without a real body.
 SKIP_METHODS = {"OPTIONS", "HEAD"}
 
+# One test per method keeps the per-route checks grouped without importing
+# the app at collection time to build a parametrize list.
+METHODS = ("DELETE", "GET", "PATCH", "POST", "PUT")
 
-def main():
-    ok = fails = 0
-    checks = []
+REFUSALS = (302, 303, 307, 400, 401, 403, 405, 415, 422)
+REDIRECTS = (302, 303, 307)
 
-    def chk(desc, cond, ev=""):
-        nonlocal ok, fails
-        if cond:
-            ok += 1
-        else:
-            fails += 1
-            checks.append((desc, ev))
 
-    client = A.app.test_client()
-    rules = sorted(A.app.url_map.iter_rules(), key=lambda r: str(r))
+def _reachable_path(rule):
+    """Fill converters with a plausible value so the route can be reached."""
+    path = str(rule)
+    if "<" in path:
+        path = path.replace("<path:filename>", "x.css").replace("<name>", "x")
+        path = path.replace("<int:", "<").replace("<", "").replace(">", "")
+        if not path.startswith("/"):
+            path = "/" + path
+    return path
 
+
+@pytest.mark.parametrize("method", METHODS)
+def test_non_public_routes_refuse_anonymous(app, method):
+    """Every rule/method pair must answer an anonymous call like a refusal."""
+    client = app.app.test_client()
+    failures = []
+    checked = 0
+    rules = sorted(app.app.url_map.iter_rules(), key=lambda r: str(r))
     for rule in rules:
-        path = str(rule)
-        if "<" in path:
-            # Fill converters with a plausible value so the route can be reached.
-            path = path.replace("<path:filename>", "x.css").replace("<name>", "x")
-            path = path.replace("<int:", "<").replace("<", "").replace(">", "")
-            if not path.startswith("/"):
-                path = "/" + path
-
-        if str(rule) in PUBLIC:
+        if str(rule) in PUBLIC or method not in rule.methods - SKIP_METHODS:
             continue
-
-        for method in sorted(rule.methods - SKIP_METHODS):
-            resp = client.open(path, method=method, json={})
-            code = resp.status_code
-            # A refusal is any of: redirect to login, unauthorised, forbidden,
-            # method-not-allowed, or a validation rejection of the empty body.
-            anonymous_refused = code in (302, 303, 307, 400, 401, 403, 405, 415, 422)
-            redirected_to_login = (
-                code in (302, 303, 307) and "/login" in (resp.headers.get("Location") or "")
-            )
-            chk(f"{method} {rule} refuses anonymous", anonymous_refused,
-                f"got {code} (Location={resp.headers.get('Location')!r})")
-            if code in (302, 303, 307):
-                chk(f"{method} {rule} redirects to /login", redirected_to_login,
-                    f"Location={resp.headers.get('Location')!r}")
-
-    # The allowlist itself must not rot: every entry must still be a real rule.
-    living = {str(r) for r in rules}
-    for path, reason in PUBLIC.items():
-        chk(f"PUBLIC entry is a real route: {path}", path in living,
-            "not in url_map -- delete the entry or fix the typo")
-        chk(f"PUBLIC entry states a reason: {path}", bool(reason.strip()))
-
-    for desc, ev in checks[:25]:
-        print(f"  FAIL {desc} -- {ev}")
-    print(f"\nroute-auth: {ok + fails} checks, {ok} ok, {fails} failed")
-    print("ok   route auth suite" if fails == 0 else "FAIL route auth suite")
-    return 1 if fails else 0
+        path = _reachable_path(rule)
+        resp = client.open(path, method=method, json={})
+        code = resp.status_code
+        location = resp.headers.get("Location")
+        # A refusal is any of: redirect to login, unauthorised, forbidden,
+        # method-not-allowed, or a validation rejection of the empty body.
+        anonymous_refused = code in REFUSALS
+        redirected_to_login = code in REDIRECTS and "/login" in (location or "")
+        checked += 1
+        if not anonymous_refused:
+            failures.append(
+                f"{method} {rule} refuses anonymous: got {code} "
+                f"(Location={location!r})")
+        if code in REDIRECTS and not redirected_to_login:
+            failures.append(
+                f"{method} {rule} redirects to /login: Location={location!r}")
+    # Some methods (DELETE, PATCH, PUT) have no routes in this app. That is the
+    # documented state being asserted, not a skip: the parametrize still runs so
+    # a future route cannot slip in unguarded. Any other method collecting zero
+    # routes is a broken URL map and must fail.
+    if checked == 0:
+        assert method in {"DELETE", "PATCH", "PUT"}, \
+            f"{method} matched no routes at all — URL map is broken"
+        return
+    assert not failures, "\n".join(failures)
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+@pytest.mark.parametrize("path", sorted(PUBLIC))
+def test_public_allowlist_entry_is_a_real_route(app, path):
+    """The allowlist must not rot: every entry must still be a real rule."""
+    living = {str(r) for r in app.app.url_map.iter_rules()}
+    assert path in living, "not in url_map -- delete the entry or fix the typo"
+
+
+@pytest.mark.parametrize("path", sorted(PUBLIC))
+def test_public_allowlist_entry_states_a_reason(path):
+    assert PUBLIC[path].strip()

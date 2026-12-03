@@ -1,57 +1,112 @@
 # OpenSRM test suite
 
-Plain-script convention (no pytest): every suite runs its own checks, prints
-`N/M passed`, and exits non-zero on failure. This folder is organised so a
-suite's **name and location tell you what it is**:
+OpenSRM uses pytest. Tests are collected automatically from `tests/unit` and
+`tests/e2e`; there is no hand-maintained list of test files in CI, `just`, or
+these docs.
+
+## Commands
+
+```bash
+just setup                 # locked Python + Node dependencies
+just check                 # ruff, static gates, pytest unit/integration, web tests
+just e2e                   # local-only Playwright tests
+just build                 # rebuild web assets and verify committed output
+
+# Focused runs while developing
+.venv/bin/python -m pytest tests/unit -q
+.venv/bin/python -m pytest tests/unit/test_healthz.py -q
+.venv/bin/python -m pytest tests/unit -q -k healthz
+.venv/bin/python -m pytest tests/e2e --collect-only -q
+.venv/bin/python -m pytest tests/unit --collect-only -q
+```
+
+`just check` must be run from the repository root after `just setup`. CI runs
+the same `just` recipes. A new test in the correct directory with the correct
+marker runs in CI without editing a workflow.
+
+## Markers and selection
+
+Markers are declared in `pytest.ini` and `tests/conftest.py`:
+
+- `unit`: no server, browser, or live network. Runs in `just check`.
+- `integration`: local database/filesystem integration. Runs in `just check`.
+- `e2e`: local browser end-to-end test. Runs in `just e2e`.
+- `browser`: drives Playwright. Runs in `just e2e`.
+- `slow`: long-running local check. It must not require the live portal.
+- `live_portal`: needs the real SRM portal. Excluded by default and refused
+  unless `OPENSRM_LIVE_PORTAL=1` is also set. Never run in ordinary CI.
+
+`just check` runs `-m "not live_portal"` over `tests/unit`.
+`just e2e` runs `-m "e2e and not live_portal"` over `tests/e2e`.
+Both commands fail when the required selection collects zero tests or when
+pytest reports an unexpected skip.
+
+## Fixtures and isolation
+
+`tests/conftest.py` is the shared setup layer:
+
+- Every test gets a fresh temporary `DATA_DIR` and a migrated SQLite database.
+- `OCR_PREWARM=0` keeps model startup out of tests.
+- Feature environment variables are cleared before each test.
+- The app module is rebound to the test's data directory. Callers use the
+  `app` fixture instead of importing a pre-booted global.
+- In-memory rate-limit and portal state is reset between tests.
+- `tests/e2e/conftest.py` owns browser server fixtures. It picks free ports,
+  starts gunicorn, waits for readiness, and terminates child processes on
+  success or failure.
+
+Rules:
+
+- Do not create a database, start a server, mutate environment variables, or
+  open a network connection at module import time.
+- Do not call `sys.exit()`, `exit()`, or `asyncio.run(main())` as a test runner.
+- Do not write a test that shells out to another `test_*.py` file. Convert the
+  assertions into pytest tests or parameterized cases.
+- Do not read a developer's `.env`, existing database, fixed port, or shell
+  state. Use the fixtures and `monkeypatch`.
+- Do not use `pytest.skip` to hide a failure. A documented environmental skip
+  needs an explicit reason and must be excluded from ordinary CI.
+- Keep fabricated NetIDs (`zz9999`, `xx0001`, and similar) and synthetic
+  records. Never commit real student data, portal captures, or credentials.
+
+## Layout
 
 ```
 tests/
-├── unit/                        36 suites — no server, no browser, no network
-├── e2e/                         20 suites — Playwright browser DUTs
-│   └── run_push_duts.sh         boots the 3 gunicorn instances push DUTs need
-├── _seed.py                     shared seeder + require_own_server() guard
-├── _canary_stub_app.py          gunicorn entry used by test_canary_sync
-├── _capture_before_after.py     manual before/after screenshot helper (not a suite)
-├── fixtures/                    committed sanitized portal responses
-└── README.md                    this file
+├── conftest.py              # isolated DATA_DIR, app, markers, env reset
+├── unit/                    # pytest unit/integration tests; no browser
+├── e2e/                     # Playwright tests; fixtures own local servers
+│   └── conftest.py          # free-port server fixtures and cleanup
+├── fixtures/                # committed synthetic portal responses
+├── golden/v3/               # current committed golden capture
+├── _seed.py                 # synthetic user/timetable seed helpers
+├── _scope_fixture.py        # synthetic SCOPE payloads
+├── _canary_stub_app.py      # local canary server helper
+└── README.md                # this file
 ```
 
-## Naming conventions
+The old `_dut` suffix still marks browser flows. Browser tests are real pytest
+tests, not standalone scripts. `test_login_guide_server.py` is the only
+live-portal test: it performs real login attempts, so it is marked
+`live_portal` and is not part of `just e2e` or CI.
 
-- `tests/<layer>/test_<topic>.py` — every suite starts with `test_`, the layer
-  directory says how it runs, the topic says what it covers.
-- `_dut` suffix = browser flow test (drives the real UI); `_view` = pure view
-  model (unit); `guide_*` trio was renamed to `test_login_guide_{static,check,server}`.
-- `_`-prefixed files at the root are helpers — never run them directly.
-- One suite = one CI step, so a red suite names itself in the checks UI
-  (`.github/workflows/tests.yml`).
+The former standalone drivers are pytest suites too: `test_a11y.py` (axe plus
+the keyboard/focus walk), `test_stress.py` (slow, flaky and reload legs), and
+`test_offline_proof.py` (route paint, offline reload, logout wipe and the
+no-PII shell). The offline suite runs chromium by default; set
+`OPENSRM_E2E_ENGINES=chromium,webkit,firefox` to widen it. That is a browser
+matrix, not a test list.
 
-## Running
+## Counts
+
+Counts change as coverage changes. Derive them from pytest instead of writing
+them into docs:
 
 ```bash
-# single unit suite — always give it a fresh DATA_DIR
-DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exams.py
-
-# every unit suite (what CI's `unit` job does, one process each)
-for f in tests/unit/*.py; do DATA_DIR="$(mktemp -d)" .venv/bin/python "$f" || echo "FAIL $f"; done
-
-# browser suites that need a server (one gunicorn behind all of them)
-bash scripts/ci_e2e_http.sh test_sw test_xss test_navbar ...
-
-# self-booting e2e (bring their own server)
-DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_dash_fit.py
-.venv/bin/python tests/e2e/test_dut_official_tt.py
-
-# push DUTs (staggered boots on 18185/18186/18187)
-VENV="$PWD/.venv" bash tests/e2e/run_push_duts.sh
+.venv/bin/python -m pytest tests/unit --collect-only -q
+.venv/bin/python -m pytest tests/e2e --collect-only -q
 ```
 
-**Careful:** `tests/e2e/test_login_guide_server.py` performs 7 REAL portal
-logins per run (portal caps 10/hour/IP) — it is deliberately not in CI.
-
-## What each suite covers
-
-The full per-suite matrix (check counts, contracts, runner tags) lives in
-`AGENTS.md` — search for `# [unit]` / `# [e2e]`. CI runs every `[unit]` and
-`[e2e]` row on each PR via `.github/workflows/tests.yml`; `[none]` rows are
-manual-only.
+`docs/revamp/evidence/phase-0/` records the migration's before/after inventory,
+the old-file to pytest mapping, and the collected counts used for the Phase 0
+verdict.

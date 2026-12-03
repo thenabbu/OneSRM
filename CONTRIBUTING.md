@@ -25,21 +25,23 @@ DATA_DIR=./data gunicorn -w 1 --threads 8 -t 120 --worker-class gthread -b 0.0.0
 # Access at http://localhost:8084
 ```
 
-Python 3.11+ and [uv](https://docs.astral.sh/uv/) are the only toolchain
-requirements. There is no Node build: CSS is compiled ahead of time by
-`scripts/build-web.sh` (Vite) and committed as `app/static/dist/assets/app-*.css`.
+Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 22 with pnpm 9, and
+[just](https://just.systems) are the toolchain requirements. CSS is compiled
+ahead of time by `scripts/build-web.sh` (Vite) and committed as
+`app/static/dist/assets/app-*.css`.
 
 ## Submitting changes
 
-1. **Branch** — create a feature branch from `main`.
-2. **Lint** — `uvx ruff check app/` and `uv lock --check` before pushing
-   (both are exactly what the Lint job runs; the lock check fails if
-   `pyproject.toml` changed without running `uv lock`).
-3. **Test** — run the suites your change touches; everything green before
-   you push. The full matrix with per-suite commands and CI runner tags is
-   in [AGENTS.md](AGENTS.md#test-matrix-all-green-before-push); the
-   conventions live in [tests/README.md](tests/README.md).
-4. **Version** — you normally do not touch it. If a merge to `main` carries
+1. **Branch** — create a feature branch from `dev`. `dev` is the integration
+   branch; `main` only receives promotions.
+2. **Setup** — `just setup` installs the locked Python and Node dependencies.
+   It fails when `uv.lock` or `web/pnpm-lock.yaml` is stale.
+3. **Check** — `just check` runs Ruff over the whole repository, the static
+   gates, every non-browser pytest suite, and the web typecheck/unit tests.
+   `just e2e` runs the browser suites; each fixture owns its server.
+4. **Test** — everything green before you push. The conventions live in
+   [tests/README.md](tests/README.md).
+5. **Version** — you normally do not touch it. If a merge to `main` carries
    `app/` or `Dockerfile` changes without moving `VERSION`, the `Release`
    workflow's `bump` job opens a `chore(release)` PR that moves the trio
    (`VERSION` + `pyproject.toml` + `uv.lock`) and auto-merges it once the
@@ -53,9 +55,9 @@ requirements. There is no Node build: CSS is compiled ahead of time by
    live in the app.
    `main` is protected by required checks, so **nothing pushes to it directly** —
    not a human, not the bot. Everything lands through a PR.
-5. **Commit** — one logical change per commit, message = finding + evidence
+6. **Commit** — one logical change per commit, message = finding + evidence
    + fix + how it was verified.
-6. **Push + PR** — open a PR against `main`. PR CI runs **Lint**
+7. **Push + PR** — open a PR against `dev`. PR CI runs **Lint**
    (`uvx ruff check app/` + `uv lock --check`) and **Tests**
    (`unit` + `docker` + `e2e`). The Docker image is pushed to
    `ghcr.io/thenabbu/opensrm` as `:latest` + `:<VERSION>` — a release push
@@ -158,16 +160,20 @@ that catch people out first:
 ## CI/CD
 
 - **Lint** — ruff (`app/` only) + `uv lock --check` on every push and PR.
-- **Tests** (`.github/workflows/tests.yml`) — three jobs:
-  - `unit` — every suite that needs no server or network, one step each,
-    fresh `DATA_DIR` per step.
+- **Tests** (`.github/workflows/tests.yml`) — five jobs:
+  - `unit` — `just check-unit`: Ruff, static gates, and pytest discovery of
+    every `tests/unit` test. A new test runs with no workflow edit.
   - `docker` — builds the image without pushing, boots it on an empty
     volume, then seeds a fabricated user and asserts an *authenticated*
     `GET /` renders it (`/login` alone only proves the shell boots).
-  - `e2e` — the Playwright suites against one gunicorn
-    (`scripts/ci_e2e_http.sh`) plus the self-booting DUTs.
+  - `e2e` — `just e2e`: pytest discovery of every `tests/e2e` browser test.
+    Fixtures pick free ports, start and stop their own gunicorn, and clean up
+    on failure. The offline-paint suite runs on chromium, webkit and firefox.
+  - `vision` — golden drift plus the model-judged screenshot gate.
+  - `web` — TypeScript typechecks, vitest, and the committed-dist check.
   - `test_login_guide_server` is deliberately **not** in CI — it performs
-    7 real portal logins per run and the portal caps 10/hour per IP.
+    7 real portal logins per run and the portal caps 10/hour per IP. It is
+    marked `live_portal` and excluded by default.
     `test_login_guide_check` **is** in CI: it mocks `/api/login` in the
     browser, so nothing reaches the portal.
 - **Build** — on push to `main`: the image is built every time but pushed to
@@ -238,8 +244,10 @@ Don't hammer the portal during testing.
 
 ## Test hygiene
 
-- All suites are plain scripts (no pytest): `N/M passed`, non-zero exit on
-  failure. Always give a suite a fresh `DATA_DIR`.
+- Tests are pytest tests. Every test gets an isolated temporary `DATA_DIR` and
+  a migrated SQLite database from `tests/conftest.py`.
+- Browser suites use the fixtures in `tests/e2e/conftest.py`; they must not
+  read a developer's `.env`, fixed port or existing database.
 - Tests mint session cookies and never hardcode credentials — keep it that
   way, and never loop the live-portal suites.
 - Every fabricated id in a committed test uses the `zz9999` / `xx0001`

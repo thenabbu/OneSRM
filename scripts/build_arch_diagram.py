@@ -31,6 +31,7 @@ Regen: python3 scripts/build_arch_diagram.py docs/architecture.html
 import math
 import sys
 
+
 # ── skin: DESIGN.md Appendix A (this palette is the part that already worked)
 def oklch_to_hex(L, C, Hdeg):
     h = math.radians(Hdeg); a, b = C * math.cos(h), C * math.sin(h)

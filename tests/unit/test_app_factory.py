@@ -1,153 +1,41 @@
 """create_app factory suite — import side effects moved into the factory.
 
 Contract (block A16 / refactor-app-factory):
-  * create_app(config) with a typed AppConfig (app/config.py) — env read once
-  * data-dir + secret creation, schema migrations and the OCR prewarm thread
-    live INSIDE create_app (OCR_PREWARM=0 opts out of the prewarm)
-  * the module-level app keeps `gunicorn app.app:app` and the set-DATA_DIR-
-    before-import contract working (test C1 fresh-DB boot included)
-  * two create_app calls with different data dirs give ISOLATED apps:
-    each boots its own schema, owns its own secret, and a session cookie
-    minted for app A is refused by app B (cookies live in the DB)
-
-Self-contained: temp DATA_DIRs, seed and mint inside; no server, no
-network, no portal. Runner style: check(name, ok, detail) (test_healthz).
+  * create_app(config) with a typed AppConfig — env read once
+  * data-dir + secret creation, schema migrations and OCR prewarm live inside
+    create_app (OCR_PREWARM=0 opts out)
+  * the module-level app keeps `gunicorn app.app:app` working
+  * two create_app calls with different data dirs give isolated apps: own
+    schema, own secret, and cookies live in the DB so app B refuses A's cookie
 """
-import atexit
 import os
-import shutil
-import sys
-import tempfile
+import sqlite3
 import threading
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, REPO)
+import pytest
 
-TMP = tempfile.mkdtemp(prefix="osrm-factory-")
-atexit.register(shutil.rmtree, TMP, ignore_errors=True)
-os.environ["DATA_DIR"] = TMP          # module-level app boots here
-os.environ["OCR_PREWARM"] = "0"       # opt out of the prewarm for this suite
-
-import app.app as A                    # noqa: E402  (import runs create_app())
-import app.db as DB                   # noqa: E402
-from app.config import AppConfig       # noqa: E402
-from app.migrations import _registry   # noqa: E402  (derive, never pin a literal)
-
-FAILS = []
-TOTAL = [0]
-
-
-def check(name, ok, detail=""):
-    TOTAL[0] += 1
-    tag = "PASS" if ok else "FAIL"
-    print(f"  [{tag}] {name}" + (f" — {detail}" if detail else ""))
-    if not ok:
-        FAILS.append(name)
-
-
-# fabricated netids only — the repo is public (AGENTS.md)
-NETID_A = "zz9999"
+NETID_A = "zz9999"  # fabricated netids only — the repo is public
 NETID_B = "xx0001"
 
-
-def make_config(dirpath):
-    return AppConfig(data_dir=dirpath,
-                     db_path=os.path.join(dirpath, "srm.db"),
-                     secret_path=os.path.join(dirpath, "secret"),
-                     prewarm_ocr=False)
-
-
-def seed_user(app_obj, netid):
-    """Insert a users row through the app's OWN db resolution."""
-    import json
-    with app_obj.app_context():
-        with DB.transaction() as c:
-            c.execute("INSERT OR REPLACE INTO users(netid, password, personal_details_json, last_fetch) "
-                      "VALUES(?, 'unused-by-tests', ?, 0)",
-                      (netid, json.dumps({"Student Name": netid.title()})))
-
-
-def mint(app_obj, netid):
-    with app_obj.app_context():
-        return A.make_session_token(netid)
-
-
-def cookie_rows(path):
-    import sqlite3
-    c = sqlite3.connect(path)
-    n = c.execute("SELECT count(*) FROM cookies").fetchone()[0]
-    c.close()
-    return n
-
-
-# the app-config snapshot reads env exactly once per app (fresh dir -> what
-# the env named; hand-built configs below never touch env)
-check("config: from_env snapshots DATA_DIR env", AppConfig.from_env().data_dir == TMP)
-check("config: from_env honours OCR_PREWARM=0", AppConfig.from_env().prewarm_ocr is False)
-
-# ── fresh-dir boot (C1, per app): dir did not exist, create_app makes it ──
-DIR_A = os.path.join(TMP, "a")
-DIR_B = os.path.join(TMP, "b")
-a1 = A.create_app(make_config(DIR_A))
-a2 = A.create_app(make_config(DIR_B))
-check("fresh boot: data dirs created", os.path.isdir(DIR_A) and os.path.isdir(DIR_B))
-check("fresh boot: per-app secret files", os.path.isfile(os.path.join(DIR_A, "secret"))
-      and os.path.isfile(os.path.join(DIR_B, "secret")))
-check("fresh boot: per-app DBs exist", os.path.isfile(os.path.join(DIR_A, "srm.db"))
-      and os.path.isfile(os.path.join(DIR_B, "srm.db")))
-_max_ver = max(m["version"] for m in _registry)
-for tag, d in (("a", DIR_A), ("b", DIR_B)):
-    import sqlite3
-    c = sqlite3.connect(os.path.join(d, "srm.db"))
-    v = c.execute("SELECT COALESCE(MAX(version), 0) FROM schema_version").fetchone()[0]
-    c.close()
-    check(f"fresh boot: app {tag} schema migrated to registry max", v == _max_ver, f"v{v} == v{_max_ver}")
-
-# ── two apps are distinct instances, neither is the module app ──────────
-check("isolation: distinct Flask objects", a1 is not a2 and a1 is not A.app and a2 is not A.app)
-check("isolation: per-app DB_PATH config", a1.config["DB_PATH"] != a2.config["DB_PATH"]
-      and a1.config["DB_PATH"] == os.path.join(DIR_A, "srm.db"))
-check("isolation: per-app secret keys", a1.secret_key != a2.secret_key)
-
-# ── full route surface registered by the factory (no forgotten route) ───
-EXPECTED = {
+EXPECTED_ROUTES = {
     "/", "/api/marks", "/api/feedback/fill", "/static/<path:filename>", "/login",
     "/api/login", "/api/refresh", "/api/login/preflight", "/api/login/progress",
     "/api/scope/status", "/api/data/state",
     "/api/timetable", "/api/timetable/history", "/marks/tag", "/internal/push/tick",
-    "/healthz", "/internal/metrics", "/internal/captcha", "/api/push/status", "/api/push/subscribe",
-    "/api/push/unsubscribe", "/api/push/settings", "/api/push/test", "/api/push/receipt",
-    "/api/account/delete", "/logout",
+    "/healthz", "/internal/metrics", "/internal/captcha", "/api/push/status",
+    "/api/push/subscribe", "/api/push/unsubscribe", "/api/push/settings",
+    "/api/push/test", "/api/push/receipt", "/api/account/delete", "/logout",
     "/api/track/tab",
-    # P50: the four read APIs behind the data-gated panels
     "/api/attendance", "/api/fees", "/api/campus", "/api/academics",
-    # P7: island-shaped feeds for the panels whose legacy endpoints carry a
-    # different payload (raw JSON / the write API the user POSTs through)
     "/api/attendance/island", "/api/marks/island", "/api/timetable/island",
-    # W5.1b: the dashboard grid's own slice, so a sync repaints it from data
-    # instead of re-fetching "/" and swapping <main> out
-    "/api/dashboard",
-    # which data-gated nav entries may be armed — DATA, not the page's markup
-    "/api/nav",
-    # offline shell: the PII-free markup the service worker caches
-    "/shell/", "/shell/dashboard", "/shell/attendance", "/shell/timetable", "/shell/marks",
-    "/shell/campus", "/shell/academics", "/shell/fees",
+    "/api/dashboard", "/api/nav",
+    "/shell/", "/shell/dashboard", "/shell/attendance", "/shell/timetable",
+    "/shell/marks", "/shell/campus", "/shell/academics", "/shell/fees",
     "/shell/settings",
-    # P3.1: nine real panel routes
     "/attendance", "/timetable", "/marks", "/campus",
     "/academics", "/fees", "/settings",
 }
-got = {r.rule for r in a1.url_map.iter_rules()}
-check("factory: every app route registered", got == EXPECTED,
-      f"missing={sorted(EXPECTED - got)} extra={sorted(got - EXPECTED)}")
-r_login = [r for r in a1.url_map.iter_rules() if r.rule == "/api/login"][0]
-check("factory: /api/login methods preserved", r_login.methods == {"POST", "OPTIONS"},
-      str(r_login.methods))
 
-# ── blueprint split (A17): endpoints stay BARE, views stay app.app's ────
-# FlatBlueprint (app/blueprints/__init__.py) skips Flask's `<bp>.<endpoint>`
-# prefixing; this pins it. Every rule maps to its flat-app endpoint name AND
-# the app.app view function it must keep calling.
 EXPECTED_EP = {
     "/": {("index", "index")},
     "/api/marks": {("api_marks", "api_marks")},
@@ -175,7 +63,6 @@ EXPECTED_EP = {
     "/api/push/test": {("push_test", "push_test")},
     "/api/push/receipt": {("push_receipt", "push_receipt")},
     "/api/track/tab": {("track_tab", "track_tab")},
-    # P50: one endpoint per read API, views in app/blueprints/panels.py
     "/api/attendance": {("api_attendance", "api_attendance")},
     "/api/fees": {("api_fees", "api_fees")},
     "/api/campus": {("api_campus", "api_campus")},
@@ -196,7 +83,6 @@ EXPECTED_EP = {
     "/shell/settings": {("shell_settings", "shell_settings")},
     "/api/account/delete": {("account_delete", "account_delete")},
     "/logout": {("logout", "logout")},
-    # P3.1: nine real panel routes (each endpoint == its view __name__)
     "/attendance": {("attendance", "attendance")},
     "/timetable": {("timetable", "timetable")},
     "/marks": {("marks", "marks")},
@@ -205,67 +91,196 @@ EXPECTED_EP = {
     "/fees": {("fees", "fees")},
     "/settings": {("settings", "settings")},
 }
-got_ep = {}
-for r in a1.url_map.iter_rules():
-    v = a1.view_functions.get(r.endpoint)
-    got_ep.setdefault(r.rule, set()).add((r.endpoint, getattr(v, "__name__", "-")))
-_bad_ep = sorted(k for k in set(got_ep) | set(EXPECTED_EP)
+
+
+def make_config(dirpath):
+    from app.config import AppConfig
+    return AppConfig(data_dir=dirpath,
+                     db_path=os.path.join(dirpath, "srm.db"),
+                     secret_path=os.path.join(dirpath, "secret"),
+                     prewarm_ocr=False)
+
+
+def seed_user(DB, app_obj, netid):
+    """Insert a users row through the app's own db resolution."""
+    import json
+    with app_obj.app_context():
+        with DB.transaction() as c:
+            c.execute("INSERT OR REPLACE INTO users(netid, password, personal_details_json, last_fetch) "
+                      "VALUES(?, 'unused-by-tests', ?, 0)",
+                      (netid, json.dumps({"Student Name": netid.title()})))
+
+
+def mint(A, app_obj, netid):
+    with app_obj.app_context():
+        return A.make_session_token(netid)
+
+
+def cookie_rows(path):
+    c = sqlite3.connect(path)
+    try:
+        return c.execute("SELECT count(*) FROM cookies").fetchone()[0]
+    finally:
+        c.close()
+
+
+@pytest.fixture
+def factory(app, tmp_path):
+    """Two isolated apps built by create_app, plus their dirs."""
+    import app.db as DB
+    from app.migrations import _registry
+
+    dir_a = str(tmp_path / "a")
+    dir_b = str(tmp_path / "b")
+    return {
+        "A": app,
+        "DB": DB,
+        "dir_a": dir_a,
+        "dir_b": dir_b,
+        "a1": app.create_app(make_config(dir_a)),
+        "a2": app.create_app(make_config(dir_b)),
+        "max_ver": max(m["version"] for m in _registry),
+    }
+
+
+def test_config_from_env_snapshots_data_dir(isolated_data_dir):
+    from app.config import AppConfig
+    assert AppConfig.from_env().data_dir == isolated_data_dir
+
+
+def test_config_from_env_honours_ocr_prewarm_zero():
+    from app.config import AppConfig
+    assert AppConfig.from_env().prewarm_ocr is False
+
+
+def test_fresh_boot_data_dirs_created(factory):
+    assert os.path.isdir(factory["dir_a"]) and os.path.isdir(factory["dir_b"])
+
+
+def test_fresh_boot_per_app_secret_files(factory):
+    assert os.path.isfile(os.path.join(factory["dir_a"], "secret"))
+    assert os.path.isfile(os.path.join(factory["dir_b"], "secret"))
+
+
+def test_fresh_boot_per_app_dbs_exist(factory):
+    assert os.path.isfile(os.path.join(factory["dir_a"], "srm.db"))
+    assert os.path.isfile(os.path.join(factory["dir_b"], "srm.db"))
+
+
+@pytest.mark.parametrize("tag", ["a", "b"])
+def test_fresh_boot_schema_migrated_to_registry_max(factory, tag):
+    path = os.path.join(factory["dir_" + tag], "srm.db")
+    c = sqlite3.connect(path)
+    try:
+        version = c.execute("SELECT COALESCE(MAX(version), 0) FROM schema_version").fetchone()[0]
+    finally:
+        c.close()
+    assert version == factory["max_ver"], f"v{version} == v{factory['max_ver']}"
+
+
+def test_isolation_distinct_flask_objects(factory):
+    assert factory["a1"] is not factory["a2"]
+    assert factory["a1"] is not factory["A"].app
+    assert factory["a2"] is not factory["A"].app
+
+
+def test_isolation_per_app_db_path_config(factory):
+    assert factory["a1"].config["DB_PATH"] != factory["a2"].config["DB_PATH"]
+    assert factory["a1"].config["DB_PATH"] == os.path.join(factory["dir_a"], "srm.db")
+
+
+def test_isolation_per_app_secret_keys(factory):
+    assert factory["a1"].secret_key != factory["a2"].secret_key
+
+
+def test_factory_every_app_route_registered(factory):
+    got = {r.rule for r in factory["a1"].url_map.iter_rules()}
+    assert got == EXPECTED_ROUTES, \
+        f"missing={sorted(EXPECTED_ROUTES - got)} extra={sorted(got - EXPECTED_ROUTES)}"
+
+
+def test_factory_api_login_methods_preserved(factory):
+    rule = [r for r in factory["a1"].url_map.iter_rules() if r.rule == "/api/login"][0]
+    assert rule.methods == {"POST", "OPTIONS"}, str(rule.methods)
+
+
+def test_factory_endpoints_unprefixed_and_views_unchanged(factory):
+    got_ep = {}
+    for rule in factory["a1"].url_map.iter_rules():
+        view = factory["a1"].view_functions.get(rule.endpoint)
+        got_ep.setdefault(rule.rule, set()).add(
+            (rule.endpoint, getattr(view, "__name__", "-")))
+    bad = sorted(k for k in set(got_ep) | set(EXPECTED_EP)
                  if got_ep.get(k) != EXPECTED_EP.get(k))
-check("factory: endpoints unprefixed + views unchanged (blueprint split)",
-      got_ep == EXPECTED_EP, f"differs={_bad_ep[:4]}")
+    assert got_ep == EXPECTED_EP, f"differs={bad[:4]}"
 
-# ── the data isolation: seed + mint inside one app, the other must refuse ──
-seed_user(a1, NETID_A)
-tok_a = mint(a1, NETID_A)
-check("isolation: cookie minted into app A's DB only",
-      cookie_rows(os.path.join(DIR_A, "srm.db")) == 1
-      and cookie_rows(os.path.join(DIR_B, "srm.db")) == 0)
 
-c1 = a1.test_client()
-c1.set_cookie("srm_session", tok_a)   # gotcha: Cookie header in headers= is dropped
-r = c1.get("/")
-check("isolation: app A serves its own user", r.status_code == 200 and NETID_A.encode() in r.data,
-      f"status={r.status_code}")
+def test_isolation_cookie_minted_into_app_a_only(factory):
+    seed_user(factory["DB"], factory["a1"], NETID_A)
+    mint(factory["A"], factory["a1"], NETID_A)
+    assert cookie_rows(os.path.join(factory["dir_a"], "srm.db")) == 1
+    assert cookie_rows(os.path.join(factory["dir_b"], "srm.db")) == 0
 
-c2 = a2.test_client()
-c2.set_cookie("srm_session", tok_a)
-r = c2.get("/")
-check("isolation: app B refuses A's cookie", r.status_code == 302 and "/login" in r.headers.get("Location", ""),
-      f"status={r.status_code} loc={r.headers.get('Location')}")
 
-seed_user(a2, NETID_B)
-tok_b = mint(a2, NETID_B)
-c2.set_cookie("srm_session", tok_b)
-r = c2.get("/")
-check("isolation: app B serves its own user", r.status_code == 200 and NETID_B.encode() in r.data,
-      f"status={r.status_code}")
-c1.set_cookie("srm_session", tok_b)
-r = c1.get("/")
-check("isolation: app A refuses B's cookie", r.status_code == 302, f"status={r.status_code}")
+def test_isolation_app_a_serves_own_user(factory):
+    seed_user(factory["DB"], factory["a1"], NETID_A)
+    tok = mint(factory["A"], factory["a1"], NETID_A)
+    client = factory["a1"].test_client()
+    client.set_cookie("srm_session", tok)
+    r = client.get("/")
+    assert r.status_code == 200 and NETID_A.encode() in r.data, f"status={r.status_code}"
 
-# ── db path resolution: per-app inside an app context, module default out ──
-check("resolution: outside any app context -> module default",
-      DB._db_path() == A.DB_PATH, DB._db_path())
-with a2.app_context():
-    check("resolution: inside app B's context -> app B's DB",
-          DB._db_path() == os.path.join(DIR_B, "srm.db"), DB._db_path())
 
-# ── module-level app keeps its contracts (gunicorn app.app:app + C1 boot) ──
-rm = A.app.test_client()
-check("module app: healthz serves (import-boot contract)",
-      rm.get("/healthz").status_code == 200)
-r = rm.get("/")
-check("module app: unauth / still gates to /login", r.status_code == 302)
-check("module app: booted the module DATA_DIR schema",
-      os.path.isfile(os.path.join(TMP, "srm.db")))
+def test_isolation_app_b_refuses_a_cookie(factory):
+    seed_user(factory["DB"], factory["a1"], NETID_A)
+    tok = mint(factory["A"], factory["a1"], NETID_A)
+    client = factory["a2"].test_client()
+    client.set_cookie("srm_session", tok)
+    r = client.get("/")
+    assert r.status_code == 302 and "/login" in r.headers.get("Location", ""), \
+        f"status={r.status_code} loc={r.headers.get('Location')}"
 
-# ── prewarm opt-out: no captcha prewarm thread when config says no ───────
-check("prewarm: OCR_PREWARM=0 leaves no prewarm thread",
-      not any(t.name == "srm-captcha-prewarm" for t in threading.enumerate()))
 
-print()
-print("=" * 72)
-print(f"APP FACTORY: {TOTAL[0]} items | PASS {TOTAL[0] - len(FAILS)} | FAIL {len(FAILS)}")
-if FAILS:
-    print("FAILED:", ", ".join(FAILS))
-sys.exit(1 if FAILS else 0)
+def test_isolation_app_b_serves_own_user(factory):
+    seed_user(factory["DB"], factory["a2"], NETID_B)
+    tok = mint(factory["A"], factory["a2"], NETID_B)
+    client = factory["a2"].test_client()
+    client.set_cookie("srm_session", tok)
+    r = client.get("/")
+    assert r.status_code == 200 and NETID_B.encode() in r.data, f"status={r.status_code}"
+
+
+def test_isolation_app_a_refuses_b_cookie(factory):
+    seed_user(factory["DB"], factory["a2"], NETID_B)
+    tok = mint(factory["A"], factory["a2"], NETID_B)
+    client = factory["a1"].test_client()
+    client.set_cookie("srm_session", tok)
+    r = client.get("/")
+    assert r.status_code == 302, f"status={r.status_code}"
+
+
+def test_resolution_outside_context_uses_module_default(factory):
+    assert factory["DB"]._db_path() == factory["A"].DB_PATH, factory["DB"]._db_path()
+
+
+def test_resolution_inside_app_b_context(factory):
+    with factory["a2"].app_context():
+        assert factory["DB"]._db_path() == os.path.join(factory["dir_b"], "srm.db"), \
+            factory["DB"]._db_path()
+
+
+def test_module_app_healthz_serves(app):
+    assert app.app.test_client().get("/healthz").status_code == 200
+
+
+def test_module_app_unauth_root_gates_to_login(app):
+    r = app.app.test_client().get("/")
+    assert r.status_code == 302
+
+
+def test_module_app_booted_module_data_dir_schema(app, isolated_data_dir):
+    assert os.path.isfile(os.path.join(isolated_data_dir, "srm.db"))
+
+
+def test_prewarm_opt_out_leaves_no_prewarm_thread():
+    assert not any(t.name == "srm-captcha-prewarm" for t in threading.enumerate())

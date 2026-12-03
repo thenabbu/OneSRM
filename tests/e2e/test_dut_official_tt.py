@@ -1,79 +1,77 @@
+import pytest
+
 """DUT for the official-timetable UI: seed official rows, boot, drive the
 browser, DOM-assert the contract, screenshot desktop+mobile for vision QA."""
 import json
 import os
-import signal
-import socket
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO))
-os.environ["DATA_DIR"] = "/tmp/osrm-tt-dut"
-
-import shutil
-
-shutil.rmtree("/tmp/osrm-tt-dut", ignore_errors=True)
-
-import tests._seed as seed_mod
-
-seed_mod.seed(with_payload=False)
-
-# official grid for the seeded group (real fixture, sanitized)
-import app.app as A
-
-tt = A.parse_timetable((REPO / "tests/fixtures/timetable_form10.html").read_text())
-A._save_timetable_group("zz9999", {"personal": seed_mod.PERSONAL, "courses": [], "timetable": tt})
-# three attendance tiers round-robined over the fixture codes → the rim shows
-# grey (comfortable) / faded yellow (zero margin) / faded red (below 75) at once
-_TIER = [(40, 40), (3, 4), (1, 4)]
-_codes = sorted({c for d in tt["grid"].values() for c in d.values() if c})
-_att = [{"code": c, "description": tt["legend"].get(c, ""),
-         "attended": _TIER[i % 3][0], "max_hours": _TIER[i % 3][1]}
-        for i, c in enumerate(_codes)]
-_cc = A.db()
-_cc.execute("UPDATE users SET attendance_json=? WHERE netid='zz9999'",
-            (json.dumps({"courses": _att}),))
-_cc.commit(); _cc.close()
-token = seed_mod.mint_token()
-
-# gunicorn from the SAME venv as the python running this suite (CI has no
-# /opt/data checkout); GUNICORN env var overrides for exotic setups.
-GUNICORN = os.environ.get("GUNICORN") or os.path.join(os.path.dirname(sys.executable), "gunicorn")
-if not os.path.isfile(GUNICORN):
-    raise SystemExit(f"FAIL[guard]: missing {GUNICORN} (run this suite with the repo .venv's python)")
-s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-srv = subprocess.Popen(
-    [GUNICORN, "-w", "1", "--threads", "4", "-b", f"127.0.0.1:{port}",
-     "app.app:app"], cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO)},
-    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-for _ in range(60):
-    try:
-        socket.create_connection(("127.0.0.1", port), 0.5).close(); break
-    except OSError:
-        time.sleep(0.5)
-else:
-    raise SystemExit("FAIL[guard]: own server never came up")
-seed_mod.require_own_server(f"http://127.0.0.1:{port}")
-
-from playwright.sync_api import sync_playwright
-
-# screenshots land beside the suite (worktree-local, exists everywhere);
-# CI uploads them as artifacts, dev keeps them under the worktree
-cd = os.environ.get("DUT_SHOT_DIR") or os.path.join(REPO, "tests", ".shots-tt-dut")
-OUT = Path(cd); OUT.mkdir(parents=True, exist_ok=True)
-fails = []
 
 
-def check(name, ok, detail=""):
-    print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""))
-    if not ok:
-        fails.append(name)
+_RESULTS = []
+
+EXPECTED_CHECKS = [
+    "synced badge removed (obsolete)",
+    "edit history archived (absent)",
+    "corrected 09:30 rendered",
+    "no raw 08:30 anywhere",
+    "legacy 16:00 gone",
+    "lunch divider present",
+    "Soon badge retired",
+    "tag: neutral base (comfortable ≥75)",
+    "tag: zero margin",
+    "tag: must attend (below 75)",
+    "edit button archived (absent)",
+    "save API 403 while archived",
+    "mobile: synced badge absent",
+    "no horizontal overflow @393",
+]
 
 
-try:
+def _run_dut_official_tt(own_server):
+    import tests._seed as seed_mod
+
+    seed_mod.seed(with_payload=False)
+
+    # official grid for the seeded group (real fixture, sanitized)
+    import app.app as A
+
+    tt = A.parse_timetable((REPO / "tests/fixtures/timetable_form10.html").read_text())
+    A._save_timetable_group("zz9999", {"personal": seed_mod.PERSONAL, "courses": [], "timetable": tt})
+    # three attendance tiers round-robined over the fixture codes → the rim shows
+    # grey (comfortable) / faded yellow (zero margin) / faded red (below 75) at once
+    _TIER = [(40, 40), (3, 4), (1, 4)]
+    _codes = sorted({c for d in tt["grid"].values() for c in d.values() if c})
+    _att = [{"code": c, "description": tt["legend"].get(c, ""),
+             "attended": _TIER[i % 3][0], "max_hours": _TIER[i % 3][1]}
+            for i, c in enumerate(_codes)]
+    _cc = A.db()
+    _cc.execute("UPDATE users SET attendance_json=? WHERE netid='zz9999'",
+                (json.dumps({"courses": _att}),))
+    _cc.commit(); _cc.close()
+    token = seed_mod.mint_token()
+
+    from playwright.sync_api import sync_playwright
+
+    port = own_server.port
+
+    # screenshots land beside the suite (worktree-local, exists everywhere);
+    # CI uploads them as artifacts, dev keeps them under the worktree
+    cd = os.environ.get("DUT_SHOT_DIR") or os.path.join(REPO, "tests", ".shots-tt-dut")
+    OUT = Path(cd); OUT.mkdir(parents=True, exist_ok=True)
+    fails = []
+
+
+    def check(name, ok, detail=""):
+        _RESULTS.append((name, bool(ok), detail))
+        print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""))
+        if not ok:
+            fails.append(name)
+
+
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--font-render-hinting=none", "--force-color-profile=srgb"])
         ctx = b.new_context(viewport={"width": 1440, "height": 900},
@@ -125,13 +123,23 @@ try:
         pg2.screenshot(path=str(OUT / "3-mobile-timetable.png"), full_page=False)
         ctx2.close()
         b.close()
-finally:
-    srv.send_signal(signal.SIGTERM)
-    try:
-        srv.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        srv.kill()
+    print()
+    print("FAILS:", fails or "none")
 
-print()
-print("FAILS:", fails or "none")
-sys.exit(1 if fails else 0)
+
+@pytest.fixture(scope="module")
+def flow(own_server):
+    _RESULTS.clear()
+    _run_dut_official_tt(own_server)
+    results = list(_RESULTS)
+    assert len(results) == len(EXPECTED_CHECKS), (
+        f"recorded {len(results)} checks, expected {len(EXPECTED_CHECKS)}")
+    return results
+
+
+@pytest.mark.parametrize("idx", range(len(EXPECTED_CHECKS)))
+def test_checks(flow, idx):
+    name, ok, detail = flow[idx]
+    assert name == EXPECTED_CHECKS[idx], (
+        f"check #{idx} is {name!r}, expected {EXPECTED_CHECKS[idx]!r}")
+    assert ok, f"{name}" + (f" — {detail}" if detail else "")

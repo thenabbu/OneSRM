@@ -18,30 +18,16 @@ Checks (mission contract):
   - rendered gate: seeded scope_json -> the Academics tab registers and all
     four self-hiding sections render.
 
-Self-contained: temp DATA_DIR, seeded fixtures + minted cookie inside the
-test; no server, no network, no real credentials (fabricated netid — the
-repo is public, AGENTS.md).
+Self-contained: fixture JSON on disk + a fabricated netid; the app module is
+imported through the conftest `app` fixture after isolated_data_dir, so the
+DB and secret live in this test's temp dir.
 """
-import atexit
 import json
-import os
-import shutil
-import sys
-import tempfile
+import sqlite3
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-# verify76 forbids test-DB files in the repo root / tests dir; the dir must
-# outlive this module's import (tests run after the import block).
-_td = tempfile.mkdtemp(prefix="osrm-scopeacad-")
-atexit.register(shutil.rmtree, _td, True)
-os.environ["DATA_DIR"] = _td          # direct assignment: stale env must not win
-os.environ["OCR_PREWARM"] = "0"
-os.environ.pop("SCOPE_FEATURES", None)  # the gate test owns its own env
-
-from app.views.academics import (  # noqa: E402
+from app.views.academics import (
     GRADE_POINTS,
     _courses_view,
     _credits_view,
@@ -59,8 +45,23 @@ def fx(name):
     return json.loads((FX / f"{name}.json").read_text())
 
 
+def _full_row():
+    """A users.scope_json row carrying every academics op (as the cold sync
+    stores them)."""
+    blob = {
+        "getExamDetails": {"data": fx("exam-details"), "ts": 1},
+        "getSubCategoryWiseStatus": {"data": fx("course-status"), "ts": 1},
+        "getSubCategorySemesterWiseStatus": {"data": fx("course-status-sem"), "ts": 1},
+        "getProgramSubCategoryWiseSubjects": {"data": fx("program-subjects"), "ts": 1},
+        "getStudentExamProvisionalResult": {"data": fx("exam-provisional"), "ts": 1},
+        "getStudentExamRevaluationResult": {"data": fx("exam-revaluation"), "ts": 1},
+        "getSubjects": {"data": fx("courses"), "ts": 1},
+    }
+    return {"scope_json": json.dumps(blob), "scope_fetched_at": 1760000000}
+
+
 # ── CGPA math ────────────────────────────────────────────────────────
-def t_cgpa_hand_computed():
+def test_cgpa_hand_computed():
     # 5 subjects: O*4 + A+*3 + A*2 + B*1 + F*0
     #   points = 40 + 27 + 16 + 7 + 0 = 90 ; credits = 4+3+2+1+3 = 13
     #   90/13 = 6.923076... -> 6.92 (2dp)
@@ -77,7 +78,7 @@ def t_cgpa_hand_computed():
     assert GRADE_POINTS == {"O": 10, "A+": 9, "A": 8, "B": 7, "C": 6, "D": 5, "F": 0}
 
 
-def t_cgpa_half_up_rounding():
+def test_cgpa_half_up_rounding():
     # 10*1 + 9*1 + 8*3 + 7*1 + 6*1 + 5*1 = 61 over 8 credits = 7.625
     rows = [{"grade": g, "credit": c, "result": "Pass"} for g, c in
             [("O", 1), ("A+", 1), ("A", 3), ("B", 1), ("C", 1), ("D", 1)]]
@@ -87,7 +88,7 @@ def t_cgpa_half_up_rounding():
     assert round(61 / 8, 2) == 7.62
 
 
-def t_cgpa_fail_counts_and_dash_skipped():
+def test_cgpa_fail_counts_and_dash_skipped():
     base = [{"grade": "A", "credit": "4", "result": "Pass"},
             {"grade": "A", "credit": "4", "result": "Pass"}]   # 8.00
     assert _gpa(base) == ("8.00", 8)
@@ -103,7 +104,7 @@ def t_cgpa_fail_counts_and_dash_skipped():
     assert _gpa([]) == (None, 0)
 
 
-def t_semester_rows_newest_first():
+def test_semester_rows_newest_first():
     rows = [
         {"grade": "O", "credit": "4", "result": "Pass", "monthyear": "DEC 2025", "semester": "1"},
         {"grade": "A", "credit": "4", "result": "Pass", "monthyear": "DEC 2025", "semester": "1"},
@@ -126,7 +127,7 @@ def t_semester_rows_newest_first():
 
 
 # ── parsers over the real fixtures ───────────────────────────────────
-def t_semester_rows_fixtures():
+def test_semester_rows_fixtures():
     sems = _semesters_view(fx("exam-details"))
     assert [x["label"] for x in sems] == ["MAY 2026", "DEC 2025"]
     assert [x["sem"] for x in sems] == [2, 1]
@@ -137,7 +138,7 @@ def t_semester_rows_fixtures():
     assert all(r["code"] for x in sems for r in x["rows"])
 
 
-def t_subject_row_shape():
+def test_subject_row_shape():
     """`CODE | NAME` one-liners: the grade letter is the cue (O = soft blue,
     a fail = faint red), so neither tint is ever the only signal."""
     from app.views.academics import _subject_row
@@ -152,7 +153,7 @@ def t_subject_row_shape():
     assert p["completed"] is False and p["tint_o"] is False and p["tint_f"] is False
 
 
-def t_courses_combined_pending_first():
+def test_courses_combined_pending_first():
     """ONE combined card: per-category dropdowns whose subjects are PENDING
     on top and completed at the bottom (navya's ordering)."""
     status = _credits_view(fx("course-status"))
@@ -182,7 +183,7 @@ def t_courses_combined_pending_first():
     assert _courses_view(None, fx("program-subjects")) is None
 
 
-def t_credits_view():
+def test_credits_view():
     v = _credits_view(fx("course-status"))
     assert len(v["cats"]) == 8
     assert v["overall"] == {"req": 163, "acq": 43}, v["overall"]
@@ -206,7 +207,7 @@ def t_credits_view():
     assert _credits_view([]) is None
 
 
-def t_envelope_empty_and_synthetic():
+def test_envelope_empty_and_synthetic():
     # the live fixture: alive-empty ("No Details Found ...") -> no subsection
     assert _envelope_rows(fx("exam-provisional")) == []
     assert _envelope_rows(fx("exam-revaluation")) == []
@@ -232,7 +233,7 @@ def t_envelope_empty_and_synthetic():
     assert v["cgpa"]["sems"][1]["provisional"] == []
 
 
-def t_courses_credit_crosscheck():
+def test_courses_credit_crosscheck():
     """courses op is the credit-total cross-check ONLY (never rendered)."""
     shared = mismatch = 0
     for r in fx("courses"):
@@ -254,22 +255,7 @@ def t_courses_credit_crosscheck():
 
 
 # ── feature gate: zero footprint when off ────────────────────────────
-def _full_row():
-    """A users.scope_json row carrying every academics op (as the cold sync
-    stores them)."""
-    blob = {
-            "getExamDetails": {"data": fx("exam-details"), "ts": 1},
-            "getSubCategoryWiseStatus": {"data": fx("course-status"), "ts": 1},
-            "getSubCategorySemesterWiseStatus": {"data": fx("course-status-sem"), "ts": 1},
-            "getProgramSubCategoryWiseSubjects": {"data": fx("program-subjects"), "ts": 1},
-            "getStudentExamProvisionalResult": {"data": fx("exam-provisional"), "ts": 1},
-            "getStudentExamRevaluationResult": {"data": fx("exam-revaluation"), "ts": 1},
-            "getSubjects": {"data": fx("courses"), "ts": 1},
-        }
-    return {"scope_json": json.dumps(blob), "scope_fetched_at": 1760000000}
-
-
-def t_feature_gate_off_or_no_data():
+def test_feature_gate_off_or_no_data():
     row = _full_row()
     assert academics_view(row, {"academics"}) is not None
     assert academics_view(row, set()) is None, "feature disabled -> no tab"
@@ -292,24 +278,21 @@ def t_feature_gate_off_or_no_data():
     assert v["courses"]["total"] == 63 and v["courses"]["pending"] == 52
 
 
-def t_rendered_tab_registers_and_gates():
-    import sqlite3
-    from app import app as A
-
-    conn = sqlite3.connect(os.path.join(_td, "srm.db"))
+def test_rendered_tab_registers_and_gates(app, isolated_data_dir, monkeypatch):
+    conn = sqlite3.connect(f"{isolated_data_dir}/srm.db")
     conn.execute("INSERT OR REPLACE INTO users(netid, password, last_fetch) VALUES(?,?,?)",
                  (NETID, "pw", int(time.time())))
     conn.commit()
     conn.close()
-    tok = A.make_session_token(NETID)
+    tok = app.make_session_token(NETID)
     # seed the academics blob the cold sync would store
-    conn = sqlite3.connect(os.path.join(_td, "srm.db"))
+    conn = sqlite3.connect(f"{isolated_data_dir}/srm.db")
     conn.execute("UPDATE users SET scope_json=?, scope_fetched_at=? WHERE netid=?",
                  (_full_row()["scope_json"], 1760000000, NETID))
     conn.commit()
     conn.close()
 
-    cl = A.app.test_client()
+    cl = app.app.test_client()
     cl.set_cookie("srm_session", tok)
     html = cl.get("/academics").get_data(as_text=True)
     assert 'id="tab-academics-tab"' in html, "tab button missing with feature on"
@@ -334,44 +317,9 @@ def t_rendered_tab_registers_and_gates():
     assert html.count('class="acad-cat') == 8, html.count('class="acad-cat')
 
     # disabled -> no tab registration at all (view context AND markup)
-    os.environ["SCOPE_FEATURES"] = "hourwise,fees"
-    try:
-        row = A.user_scope_data(NETID)
-        assert academics_view(row, A.enabled_features()) is None, "view context"
-        html = cl.get("/").get_data(as_text=True)
-        assert 'tab-academics' not in html, "disabled tab leaked into the page"
-        assert 'data-tab="academics"' not in html
-    finally:
-        os.environ.pop("SCOPE_FEATURES", None)
-
-
-TESTS = [
-    ("CGPA hand-computed 5-subject case", t_cgpa_hand_computed),
-    ("CGPA ROUND_HALF_UP at the x.xx5 edge", t_cgpa_half_up_rounding),
-    ("CGPA F=0 / '-' skipped / unreleased skipped", t_cgpa_fail_counts_and_dash_skipped),
-    ("semester dropdown rows, newest first", t_semester_rows_newest_first),
-    ("exam-details fixtures -> semester rows", t_semester_rows_fixtures),
-    ("subject row: O tinted, fail tinted, '-' pending", t_subject_row_shape),
-    ("combined credits+subjects: pending first, done last", t_courses_combined_pending_first),
-    ("credits: 8 categories + success fill only at 100%", t_credits_view),
-    ("{Status,Data}: empty hidden, synthetic present", t_envelope_empty_and_synthetic),
-    ("courses credit-total cross-check", t_courses_credit_crosscheck),
-    ("feature gate: off / no data -> no view", t_feature_gate_off_or_no_data),
-    ("rendered: tab registers only when enabled", t_rendered_tab_registers_and_gates),
-]
-
-if __name__ == "__main__":
-    failed = 0
-    t0 = time.monotonic()
-    for name, fn in TESTS:
-        try:
-            fn()
-            print(f"PASS {name}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL {name}: {e}")
-        except Exception as e:
-            failed += 1
-            print(f"ERROR {name}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed ({time.monotonic() - t0:.1f}s)")
-    sys.exit(1 if failed else 0)
+    monkeypatch.setenv("SCOPE_FEATURES", "hourwise,fees")
+    row = app.user_scope_data(NETID)
+    assert academics_view(row, app.enabled_features()) is None, "view context"
+    html = cl.get("/").get_data(as_text=True)
+    assert 'tab-academics' not in html, "disabled tab leaked into the page"
+    assert 'data-tab="academics"' not in html
