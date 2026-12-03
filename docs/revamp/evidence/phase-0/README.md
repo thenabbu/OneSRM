@@ -9,8 +9,8 @@
 | Base branch | `dev` |
 | Base SHA | `3a1c47c8868e2aee9b0791150ae3915792f0966c` |
 | Working branch | `revamp/phase-0-quality-baseline` |
-| Head SHA | HEAD_SHA |
-| PR | PENDING |
+| Head SHA | `060b3d1bc817929a4a58ea6e84faf504c8836c61` |
+| PR | https://github.com/thenabbu/OpenSRM/pull/333 |
 | CI run | PENDING |
 
 ## Outcome
