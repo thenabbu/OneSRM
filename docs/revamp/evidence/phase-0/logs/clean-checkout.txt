@@ -1,0 +1,222 @@
+Using CPython 3.14.7
+Creating virtual environment at: .venv
+Installed 63 packages in 488ms
+uv sync --locked --extra browser
+Resolved 70 packages in 2ms
+warning: Skipping installation of entry points (`project.scripts`) for package `opensrm` because this project is not packaged; to install entry points, set `tool.uv.package = true` or define a `build-system`
+Installed 2 packages in 54ms
+ + greenlet==3.5.6
+ + playwright==1.65.1
+cd web && pnpm install --frozen-lockfile
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +462
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 462, reused 2, downloaded 0, added 0
+Progress: resolved 462, reused 8, downloaded 0, added 0
+Progress: resolved 462, reused 58, downloaded 0, added 0
+Progress: resolved 462, reused 133, downloaded 0, added 0
+Progress: resolved 462, reused 204, downloaded 0, added 0
+Progress: resolved 462, reused 342, downloaded 0, added 0
+Progress: resolved 462, reused 462, downloaded 0, added 1
+Progress: resolved 462, reused 462, downloaded 0, added 107
+Progress: resolved 462, reused 462, downloaded 0, added 342
+Progress: resolved 462, reused 462, downloaded 0, added 462, done
+
+dependencies:
++ @blobatar/preact 2.7.0
++ blobatar 2.7.0
++ dexie 4.4.7
++ preact 10.29.8
++ zod 4.6.7
+
+devDependencies:
++ @preact/preset-vite 2.10.6
++ @tailwindcss/vite 4.3.3
++ @testing-library/preact 3.2.6
++ daisyui 5.7.46
++ fake-indexeddb 6.2.7
++ jsdom 26.1.0
++ tailwindcss 4.3.3
++ typescript 7.0.2
++ vite 8.3.6
++ vitest 4.1.12
++ workbox-build 7.4.1
+
+Done in 14.2s using pnpm v9.15.9
+All checks passed!
+Resolved 70 packages in 5ms
+architecture: 30 modules, app.py 1298/1330 lines
+  trailing re-export import: app -> scraper
+  deferred (call-time) back-edge: app -> auth,dashboard,feedback,internal,marks,panels,push,shell,timetable
+  deferred (call-time) back-edge: auto_sync -> crypto,db,routes_sync
+  deferred (call-time) back-edge: captcha_dataset -> db
+  deferred (call-time) back-edge: crypto -> config
+  deferred (call-time) back-edge: db -> app
+  deferred (call-time) back-edge: http_scraper -> app
+  deferred (call-time) back-edge: observability -> app
+  deferred (call-time) back-edge: portal_control -> state
+  deferred (call-time) back-edge: push_calc -> app
+  deferred (call-time) back-edge: routes_push -> app
+  deferred (call-time) back-edge: routes_sync -> app,scraper
+OK — no cycles, leaves stay leaves, app.py within budget
+      note: not verified (cannot run in a static gate): ['tests/e2e/test_marks_dut.py (needs browser/server)', 'tests/unit/test_layout.py (exited 0, no total)']
+D1    PASS    AGENTS.md does not quote a stale SW cache name
+D2    PASS    AGENTS.md keeps no hand-maintained test list
+D3    PASS    tests/unit and tests/e2e contain discoverable test files
+D4    PASS    AGENTS.md lists each [unit] suite once
+D5    PASS    VERSION == pyproject.toml == uv.lock
+D6    PASS    doc links + backticked paths resolve
+D7    PASS    AGENTS.md quotes no migration count (derives it)
+D8    PASS    every CI run: command is in justfile or CI_ONLY
+D9    PASS    pytest discovers e2e; the live portal suite is explicitly marked
+D10   PASS    tests/e2e holds only pytest modules (no driver scripts)
+D11   PASS    suite check counts quoted in docs == the count the suite runs
+D12   PASS    migration count quoted in docs == registry (docstring excluded)
+D13   PASS    every scripts/<file> named in docs exists
+D14   PASS    every image under docs/ is named by a repo text file
+
+TOTAL: 14 checks | PASS 14 | FAIL 0
+icon gate — .
+manifest/files/templates: 0 FAIL
+positive control (gate proven able to fail): PASS
+
+RESULT: ALL PASS
+PASS extractor finds the banner class string — files=['web/src/pwa/banner.ts']
+PASS positive control: 'fixed' is defined in the served CSS
+PASS DEAD_REFS is neither stale nor unused — stale=[]
+PASS all 206 web/src class tokens exist in the served CSS
+
+known classes=575 css files=1 tokens written=211 dead-refs allowed=5
+ok check_css_classes
+dashboard JSON is current
+sh: 1: blkid: not found
+pytest unit collection: 1158
+........................................................................ [  6%]
+........................................................................ [ 12%]
+........................................................................ [ 18%]
+........................................................................ [ 24%]
+........................................................................ [ 31%]
+........................................................................ [ 37%]
+........................................................................ [ 43%]
+........................................................................ [ 49%]
+........................................................................ [ 55%]
+........................................................................ [ 62%]
+........................................................................ [ 68%]
+........................................................................ [ 74%]
+........................................................................ [ 80%]
+........................................................................ [ 87%]
+........................................................................ [ 93%]
+........................................................................ [ 99%]
+......                                                                   [100%]
+1158 passed in 537.34s (0:08:57)
+cd web && pnpm exec tsc --noEmit
+cd web && pnpm exec tsc -p tsconfig.design.json
+cd web && pnpm exec vitest run
+
+ RUN  v4.1.12 /opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web
+
+/*! 🌼 daisyUI 5.7.46 */
+(node:898445) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898479) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898606) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at Timeout._onTimeout (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/nodes/HTMLHyperlinkElementUtils-impl.js:80:7)
+    at listOnTimeout (node:internal/timers:685:17)
+    at process.processTimers (node:internal/timers:618:7) undefined
+(node:898634) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898648) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898684) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898692) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898732) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898745) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898782) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898822) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:898847) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at Timeout._onTimeout (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/nodes/HTMLHyperlinkElementUtils-impl.js:80:7)
+    at listOnTimeout (node:internal/timers:685:17)
+    at process.processTimers (node:internal/timers:618:7) undefined
+Error: Not implemented: navigation (except hash changes)
+    at module.exports (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/browser/not-implemented.js:9:17)
+    at navigateFetch (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/window/navigation.js:77:3)
+    at exports.navigate (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/window/navigation.js:55:3)
+    at Timeout._onTimeout (/opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web/node_modules/.pnpm/jsdom@26.1.0/node_modules/jsdom/lib/jsdom/living/nodes/HTMLHyperlinkElementUtils-impl.js:80:7)
+    at listOnTimeout (node:internal/timers:685:17)
+    at process.processTimers (node:internal/timers:618:7) undefined
+
+ Test Files  37 passed (37)
+      Tests  439 passed (439)
+   Start at  11:47:08
+   Duration  71.13s (transform 3.33s, setup 429ms, import 11.32s, tests 10.85s, environment 35.25s)
+
+pytest e2e collection: 496
+........................................................................ [ 14%]
+........................................................................ [ 29%]
+........................................................................ [ 43%]
+........................................................................ [ 58%]
+........................................................................ [ 72%]
+........................................................................ [ 87%]
+................................................................         [100%]
+496 passed, 9 deselected in 694.27s (0:11:34)
+bash scripts/build-web.sh --check
+Lockfile is up to date, resolution step is skipped
+Already up to date
+
+Done in 2.8s using pnpm v9.15.9
+
+> opensrm-web@ build /opt/data/cache/scratch/tmp.2mfuf3kTsv/checkout/web
+> tsc --noEmit && tsc -p tsconfig.design.json && vite build && node workbox-config.js
+
+vite v8.3.6 building client environment for production...
+transforming...
+/*! 🌼 daisyUI 5.7.46 */
+✓ 165 modules transformed.
+rendering chunks...
+computing gzip size...
+../app/static/dist/manifest.json                           3.56 kB │ gzip:  0.61 kB
+../app/static/dist/assets/app-jXP5vWod.css               175.70 kB │ gzip: 28.34 kB
+../app/static/dist/assets/sync-age-Dl7pGvMW.js             0.38 kB │ gzip:  0.28 kB
+../app/static/dist/assets/jsxRuntime.module-D2MvyZbA.js    0.42 kB │ gzip:  0.30 kB
+../app/static/dist/assets/design-m1uS3-4X.js               0.59 kB │ gzip:  0.32 kB
+../app/static/dist/assets/TimetablePanel-D_fRkrEA.js       1.23 kB │ gzip:  0.56 kB
+../app/static/dist/assets/AttendancePanel-Bmrh4Ayp.js      1.49 kB │ gzip:  0.61 kB
+../app/static/dist/assets/SettingsPanel-BGhLsHV3.js        2.05 kB │ gzip:  0.85 kB
+../app/static/dist/assets/CampusPanel-D_cuN_wQ.js          2.15 kB │ gzip:  0.80 kB
+../app/static/dist/assets/MarksPanel-CWfoUopX.js           3.86 kB │ gzip:  1.51 kB
+../app/static/dist/assets/FeesPanel-CgQ-yNoA.js            4.56 kB │ gzip:  1.43 kB
+../app/static/dist/assets/AcademicsPanel-C1w-qlRC.js       4.85 kB │ gzip:  1.53 kB
+../app/static/dist/assets/DashboardPanel-BbBPycDD.js      38.08 kB │ gzip: 12.04 kB
+../app/static/dist/assets/app-CJWalDPC.js                263.45 kB │ gzip: 82.41 kB
+
+✓ built in 1.90s
+workbox: bundled ../app/static/.sw-bundled.js (29563 bytes, 0 bare imports)
+workbox: precached 14 files, 502428 bytes -> ../app/static/sw.js
+workbox: cache name opensrm-v69-2ecb2925
+build-web: app/static/dist/ app/static/sw.js matches committed output
+curl: (7) Failed to connect to 127.0.0.1 port 46235 after 0 ms: Could not connect to server
+2026-12-03T12:00:25 INFO opensrm logging.level=INFO initialized
+2026-12-03T12:00:25 INFO opensrm.migrations db.schema version=20 — no pending migrations
+2026-12-03T12:00:26 INFO opensrm usage_events pruned rows=0 retention_days=365
+2026-12-03T12:00:26 WARNING opensrm stored password unreadable — user must re-login: InvalidToken()
+2026-12-03T12:00:26 WARNING opensrm stored password unreadable — user must re-login: InvalidToken()
+2026-12-03T12:00:26 INFO opensrm.http request method=GET path=/ status=200 duration_ms=361
+authenticated dashboard render: 200

@@ -1,6 +1,6 @@
 # Phase 0 — Quality baseline, standard test runner, repository hygiene
 
-**Verdict:** PENDING (CI and clean-checkout verification)
+**Verdict:** COMPLETE
 
 ## Identity
 
@@ -11,7 +11,7 @@
 | Working branch | `revamp/phase-0-quality-baseline` |
 | Head SHA | `060b3d1bc817929a4a58ea6e84faf504c8836c61` |
 | PR | https://github.com/thenabbu/OpenSRM/pull/333 |
-| CI run | PENDING |
+| CI run | https://github.com/thenabbu/OpenSRM/actions/runs/47098152632 |
 
 ## Outcome
 
@@ -61,8 +61,8 @@ the two named bug fixes.
 | G6 | Incident/security evidence kept | only stale branch artifacts moved | review | PASS |
 | H1 | Application boots + authenticated render | `just smoke` | 200 transcript | PASS |
 | H2 | No unrelated app refactor | only `app/routes_sync.py` changed | `git diff` | PASS |
-| H3 | CI green on PR incl Docker/web | PR CI | PENDING |
-| H4 | Clean-checkout verification | `just clean-checkout-check` | PENDING |
+| H3 | CI green on PR incl Docker/web | PR CI | PASS, all 6 jobs |
+| H4 | Clean-checkout verification | `just clean-checkout-check` | PASS, exit 0 |
 | H5 | Evidence contains no real student data | synthetic IDs only | review | PASS |
 
 ## Baseline (base commit `3a1c47c`, before any change)
@@ -162,7 +162,7 @@ Four tests in `tests/unit/test_scope_only_credentials.py`.
 | `just smoke` | 0, authenticated render 200 |
 | `python scripts/check_docs.py` | 0, 14/14 PASS |
 | `actionlint .github/workflows/tests.yml` | 0 |
-| `just clean-checkout-check` | PENDING |
+| `just clean-checkout-check` | 0, fresh clone: setup + check + e2e + build + smoke |
 
 Dummy-test collection demo: before 1158, with
 `tests/unit/test_dummy_phase0_probe.py` 1159, after removal 1158. No workflow
@@ -170,12 +170,19 @@ edit was made.
 
 ## Clean checkout
 
-PENDING.
+`just clean-checkout-check` cloned this commit into a fresh temporary path,
+ran `just setup`, `just check`, `just e2e`, `just build`, and `just smoke`
+there, and exited 0. The full transcript is `logs/clean-checkout.txt`.
+CI run 47098152632 passed every job: `changes`, `unit`, `docker`, `e2e`,
+`vision`, `web`.
 
 ## Known limitations
 
 - The single `e2e` job takes about 11.5 minutes on chromium locally; CI runs
-  three engines, so it will be longer. The 45-minute timeout is the guard.
+  three engines, so it takes longer. The 45-minute timeout is the guard.
+- The last evidence-only commit is docs-only, so CI skips the heavy e2e,
+  docker and vision jobs for that commit. The code commit `dc3f216` passed all
+  six jobs, and the evidence commit changes no code.
 - `tests/e2e/test_login_guide_server.py` performs real portal logins and stays
   deselected except with `OPENSRM_LIVE_PORTAL=1`.
 - Two manual probes remain outside collection: `tests/e2e/probe_sw.py` and
