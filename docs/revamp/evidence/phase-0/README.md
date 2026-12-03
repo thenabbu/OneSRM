@@ -9,9 +9,12 @@
 | Base branch | `dev` |
 | Base SHA | `3a1c47c8868e2aee9b0791150ae3915792f0966c` |
 | Working branch | `revamp/phase-0-quality-baseline` |
-| Head SHA | `060b3d1bc817929a4a58ea6e84faf504c8836c61` |
+| Head SHA (verified) | `374afd2` |
 | PR | https://github.com/thenabbu/OpenSRM/pull/333 |
-| CI run | https://github.com/thenabbu/OpenSRM/actions/runs/47098152632 |
+| CI run | https://github.com/thenabbu/OpenSRM/actions/runs/47102042835 |
+
+The commit after `374afd2` only edits this evidence file. The verified code
+head is `374afd2`; all six CI jobs passed there.
 
 ## Outcome
 
