@@ -166,6 +166,7 @@ def run():
         mpage = mctx.new_page()
         mpage.goto(BASE + "/", wait_until="networkidle")
         mpage.locator("#fb-cta").click()  # modal open in the shot; overflow sees the worst case
+        mpage.wait_for_timeout(350)  # let the sheet's slide transition settle before measuring
         mpage.screenshot(path="/tmp/fb-dut-shots/dash_mobile.png", full_page=True)
         # the sheet is fixed to the viewport, so a full-page shot cannot prove it
         # fits: take the viewport shot and measure the box against 851
