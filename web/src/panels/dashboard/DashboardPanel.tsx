@@ -334,10 +334,10 @@ function Teachers({ teachers, fb_plan }: { teachers: P['teachers']; fb_plan: boo
           ))}
         </ul>
       </div>
-      <div class="text-xs text-base-content/70 mt-2">From the mid-sem feedback form</div>
+      <div class="text-xs text-base-content/70 mt-2">From the semester feedback form</div>
       {fb_plan ? (
         <button id="fb-cta" class="btn btn-primary btn-sm min-h-11" aria-haspopup="dialog">
-          Auto-fill mid-sem feedback
+          Auto-fill semester feedback
         </button>
       ) : null}
     </div>

@@ -90,13 +90,14 @@ export const FB_IDLE_STATUS_CLASS = 'mt-2 text-xs text-base-content/70';
 type FbReply = {
   ok?: boolean;
   error?: string;
+  closed?: boolean;
   filled?: unknown[];
   already?: unknown[];
   failed?: [string, string][];
 };
 
 /**
- * The mid-sem feedback explainer + its one write.
+ * The semester feedback explainer + its one write.
  *
  * Both hooks are delegated: `#fb-cta` is rendered by DashboardPanel (an island
  * that repaints), `#fb-modal`/`#fb-submit` by whichever page template carried
@@ -141,6 +142,12 @@ export function bindFeedbackModal(doc: Document = document, win: Window = window
         if (!j.ok) {
           paint(j.error || 'failed — nothing submitted', 'mt-2 text-xs text-error');
           showError('Feedback autofill failed: ' + (j.error || 'unknown error'));
+          // The portal confirmed the window is shut: drop the button now
+          // instead of leaving a dead CTA on the page until the next reload.
+          if (j.closed) {
+            doc.getElementById('fb-cta')?.remove();
+            (doc.getElementById('fb-modal') as HTMLDialogElement | null)?.close();
+          }
           return;
         }
         const parts: string[] = [];

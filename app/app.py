@@ -712,7 +712,7 @@ def api_marks():
 
 @require_login
 def api_feedback_fill():
-    """OPT-IN mid-sem feedback submit (sync only harvests the map read-only).
+    """OPT-IN semester feedback submit (sync only harvests the map read-only).
 
     No request body: the server rebuilds the plan from the stored faculty map
     with _fb_plan() — the SAME builder that rendered the dashboard preview —
@@ -730,7 +730,7 @@ def api_feedback_fill():
         log_with_kv(log_portal, logging.INFO, "feedback fill refused (window closed)",
                     netid=netid, error="fb_open=0")
         return {"ok": False,
-                "error": "the mid-sem feedback window is closed on the portal — nothing was submitted"}, 409
+                "error": "the semester feedback window is closed on the portal — nothing was submitted"}, 409
     fmap = _jload(row["faculty_map_json"] if row else None, {})
     plan = _fb_plan(fmap)
     if not plan:
@@ -780,7 +780,8 @@ def api_feedback_fill():
                 # window is shut — archive the CTA NOW so the stale button
                 # disappears on the next dashboard load instead of waiting
                 # for the next sync's probe. Closed refusals read as 409,
-                # same as the fb_open=0 pre-contact guard above.
+                # same as the fb_open=0 pre-contact guard above. The `closed`
+                # flag also lets the island drop the button without a reload.
                 try:
                     set_fb_open(netid, 0)
                     log_with_kv(log_portal, logging.INFO, "feedback CTA archived (portal-confirmed closed)",
@@ -788,7 +789,7 @@ def api_feedback_fill():
                 except Exception as e:
                     log_with_kv(log_portal, logging.WARNING, "fb_open self-heal write failed",
                                 netid=netid, error=str(e)[:80])
-                return {"ok": False, "error": res["error"]}, 409
+                return {"ok": False, "error": res["error"], "closed": True}, 409
             return {"ok": False, "error": res["error"]}, 502
         ms = int((time.monotonic() - t0) * 1000)
         log_with_kv(log_portal, logging.INFO, "feedback fill done",

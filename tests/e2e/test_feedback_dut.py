@@ -101,12 +101,12 @@ def run():
         check("second staff rendered", "Dr.Test Beta" in content)
         check("kind label (Practical)", "(Practical)" in content)
         check("code chip", "21CSC201J" in content and "21LEM201T" in content)
-        check("source footnote", "From the mid-sem feedback form" in content)
+        check("source footnote", "From the semester feedback form" in content)
         # subject names title-cased
         check("subject title-case", "Data Structures And Algorithms" in content)
 
         # ── CTA button opens the explainer modal; modal shows exact plan ──
-        check("CTA rendered", "Auto-fill mid-sem feedback" in content)
+        check("CTA rendered", "Auto-fill semester feedback" in content)
         check("no inline preview details anymore", "fb-plan" not in content)
         check("modal in DOM (closed)", page.locator("#fb-modal").get_attribute("open") is None)
         page.screenshot(path="/tmp/fb-dut-shots/dash_desktop.png", full_page=True)
@@ -130,7 +130,7 @@ def run():
 
         # card visible: the source footnote lives inside the card — a real
         # bounding box proves the card painted (None = display:none ancestor)
-        foot = page.get_by_text("From the mid-sem feedback form")
+        foot = page.get_by_text("From the semester feedback form")
         fbox = foot.bounding_box()
         check("card visible", fbox is not None and fbox["height"] > 0 and fbox["width"] > 100, str(fbox))
         hdr = page.get_by_text("Teachers", exact=True)
@@ -143,7 +143,7 @@ def run():
         page2 = ctx2.new_page()
         page2.goto(BASE + "/", wait_until="networkidle")
         content2 = page2.content()
-        check("negative control: no Teachers card", "From the mid-sem feedback form" not in content2)
+        check("negative control: no Teachers card", "From the semester feedback form" not in content2)
         check("negative control: no CTA", "fb-cta" not in content2)
         check("negative control: page still renders", "Subjects" in content2 or "Attendance" in content2)
 
