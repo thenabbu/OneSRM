@@ -4,6 +4,33 @@
 (`srm.200871.xyz`). Files here are installed on that host, not in a
 container. The repo copy exists so a rebuilt host gets the same files back.
 
+## opensrm-deploy (the CI deploy surface)
+
+The forced command the deploy key may run. It is the only program that key can
+execute, so a missing or stale copy here means CI cannot deploy at all.
+
+Verbs: `status`, `verify`, `tenants`, `deploy <x.y.z>`, `deploy-dev <sha>`.
+
+Install on the host:
+
+```bash
+scp ops/oclab/opensrm-deploy.sh oracle:/tmp/opensrm-deploy
+ssh oracle 'sudo install -m 755 /tmp/opensrm-deploy /usr/local/bin/opensrm-deploy'
+```
+
+Verify (both are read-only):
+
+```bash
+ssh oracle 'SSH_ORIGINAL_COMMAND=status /usr/local/bin/opensrm-deploy'
+ssh oracle 'SSH_ORIGINAL_COMMAND=verify /usr/local/bin/opensrm-deploy'
+```
+
+A healthy `status` prints `deployed=<version>` and a 40-hex `revision`. A
+healthy `verify` ends with `HSTS present (the app still trusts the edge secret)`.
+
+The key that may run it lives in `ubuntu`'s `authorized_keys` with
+`restrict,command="/usr/local/bin/opensrm-deploy"`.
+
 ## opensrm-push-tick (class-reminder tick)
 
 Drives `POST /internal/push/tick` once per minute from the box itself.
