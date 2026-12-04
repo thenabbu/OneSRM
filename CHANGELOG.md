@@ -2,6 +2,12 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.1.1
+
+### What changed
+
+- **campus**: never render an op's fault text as a card
+
 ## v3.1.0
 
 ### What changed
