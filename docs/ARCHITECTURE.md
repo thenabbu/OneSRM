@@ -42,7 +42,7 @@ What that buys, in order:
 | WSGI server | gunicorn, `-w 1 --threads 8 -t 120 --worker-class gthread` (`Dockerfile`) |
 | App | Flask 3.1, blueprints under `app/blueprints/` |
 | Templates | Jinja, one `partials/theme.html` shared by every page |
-| Upstreams | the SRM student portal (HTML scraping) and the SCOPE backend (SOAP) |
+| Upstreams | the SRM student portal (HTML scraping) and the SCOPE backend (one encrypted REST endpoint) |
 | Store | SQLite at `srm.db` on a volume |
 
 **gunicorn runs exactly one worker, and that is deliberate.** The portal

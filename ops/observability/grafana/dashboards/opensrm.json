@@ -879,7 +879,7 @@
       "id": 17,
       "type": "row",
       "title": "Where the sync time goes",
-      "description": "The portal (JSP pages over HTTP) and SCOPE (SOAP) are separate upstreams with separate failure modes. Keeping them apart is what makes 'the sync is slow' answerable \u2014 it is nearly always ONE of them.",
+      "description": "The portal (JSP pages over HTTP) and SCOPE (one REST endpoint) are separate upstreams with separate failure modes. Keeping them apart is what makes 'the sync is slow' answerable \u2014 it is nearly always ONE of them.",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1001,7 +1001,7 @@
       "id": 20,
       "type": "timeseries",
       "title": "Which SCOPE operation is slowest?",
-      "description": "Every SOAP operation by median cost. Five ops dominate a run (personal details, subjects, hourwise attendance, credit status, exam details) while the rest are sub-second \u2014 a new name appearing high on this list is upstream drift worth reacting to.",
+      "description": "Every SCOPE operation by median cost. A few ops dominate a run (personal details, subjects, hourwise attendance, credit status, exam details) while the rest are sub-second \u2014 a new name appearing high on this list is upstream drift worth reacting to.",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -1109,7 +1109,7 @@
       "id": 22,
       "type": "timeseries",
       "title": "SCOPE ops per sync",
-      "description": "How many SOAP ops a SCOPE run touched: none (everything fresh), 1-3, or 4+. High counts mean the cached SCOPE data keeps going stale.",
+      "description": "How many SCOPE ops a run touched: none (everything fresh), 1-3, or 4+. High counts mean the cached SCOPE data keeps going stale.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2782,8 +2782,8 @@
     {
       "id": 54,
       "type": "row",
-      "title": "SCOPE SOAP backend",
-      "description": "The SRMIST-SCOPE SOAP API: per-operation call rate, outcomes and latency. Faults here never affect the portal pipeline, but they surface as empty tabs.",
+      "title": "SCOPE backend",
+      "description": "The SRMIST-SCOPE mobile API: per-operation call rate, outcomes and latency. Faults here never affect the portal pipeline, but they surface as empty tabs.",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -2797,7 +2797,7 @@
       "id": 55,
       "type": "timeseries",
       "title": "Calls per minute by operation",
-      "description": "Which SOAP ops drive traffic. A single op jumping is usually a page retry loop.",
+      "description": "Which SCOPE ops drive traffic. A single op jumping is usually a page retry loop.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2851,7 +2851,7 @@
       "id": 56,
       "type": "timeseries",
       "title": "Outcome split (1h)",
-      "description": "ok / http_error / transport_error. transport_error means the SOAP host was unreachable or timed out; http_error means it answered with a fault.",
+      "description": "ok / http_error / transport_error. transport_error means the SCOPE host was unreachable or timed out; http_error means it answered with a fault.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2905,7 +2905,7 @@
       "id": 57,
       "type": "timeseries",
       "title": "Latency p50 / p95 by operation",
-      "description": "SOAP round-trip time. The client timeout is 15s; anything near it is about to start failing.",
+      "description": "SCOPE round-trip time. The client timeout is 30s; anything near it is about to start failing.",
       "gridPos": {
         "h": 9,
         "w": 12,

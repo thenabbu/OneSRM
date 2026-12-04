@@ -630,7 +630,7 @@ from .db import jload as _jload  # noqa: E402 — generic stored-JSON reader
 # The SCOPE surfaces self-hide when their op holds no data, and NOTHING in
 # the app ever called scope_cold_sync — so prod carried scope_json={} for
 # every user and the whole SCOPE rotation was invisible in the browser.
-# The fetch is background work (each SOAP op is 4-8s upstream), so it never
+# The fetch is background work (each SCOPE op is 0.3-8s upstream), so it never
 # runs inside a login/refresh HTTP response: it is kicked off after a
 # successful login/refresh and on an authenticated dashboard visit that finds
 # the blob missing or stale.

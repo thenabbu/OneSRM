@@ -241,7 +241,7 @@ add("How often is a refresh answered instantly?", "The share of refresh requests
     w=12, h=8)
 
 row("Where the sync time goes",
-    "The portal (JSP pages over HTTP) and SCOPE (SOAP) are separate upstreams with separate failure "
+    "The portal (JSP pages over HTTP) and SCOPE (one REST endpoint) are separate upstreams with separate failure "
     "modes. Keeping them apart is what makes 'the sync is slow' answerable — it is nearly always "
     "ONE of them.")
 
@@ -257,7 +257,7 @@ add("Where does the wait come from?", "The same thing as a proportion: what frac
     [("sum by (phase) (rate(opensrm_sync_phase_duration_seconds_sum[6h])) "
       "/ clamp_min(sum(rate(opensrm_sync_phase_duration_seconds_sum[6h])), 0.0001)", "{{phase}}")],
     w=12, h=8, unit="percentunit")
-add("Which SCOPE operation is slowest?", "Every SOAP operation by median cost. Five ops dominate a run "
+add("Which SCOPE operation is slowest?", "Every SCOPE operation by median cost. A few ops dominate a run "
     "(personal details, subjects, hourwise attendance, credit status, exam details) while the rest are "
     "sub-second — a new name appearing high on this list is upstream drift worth reacting to.",
     [("topk(10, histogram_quantile(0.50, sum by (le, op) "
@@ -267,7 +267,7 @@ add("Do SCOPE operations succeed?", "ok vs error per operation. Errors clustered
     "endpoint misbehaving; errors across all of them is the session or the network.",
     [("sum by (op, outcome) (increase(opensrm_scope_op_total[6h]))", "{{op}} {{outcome}}")],
     w=12, h=9)
-add("SCOPE ops per sync", "How many SOAP ops a SCOPE run touched: none (everything fresh), 1-3, or 4+. "
+add("SCOPE ops per sync", "How many SCOPE ops a run touched: none (everything fresh), 1-3, or 4+. "
     "High counts mean the cached SCOPE data keeps going stale.",
     [('sum by (bucket) (increase(opensrm_sync_phase_ops_total{phase="scope"}[24h]))', "{{bucket}}")],
     w=12, h=8)
@@ -436,17 +436,17 @@ add("Preflight fates (1h)",
 # ══════════════════════════════════════════════════════════════════
 # 4. SCOPE backend — the second data source
 # ══════════════════════════════════════════════════════════════════
-row("SCOPE SOAP backend", "The SRMIST-SCOPE SOAP API: per-operation call rate, outcomes and latency. "
+row("SCOPE backend", "The SRMIST-SCOPE mobile API: per-operation call rate, outcomes and latency. "
     "Faults here never affect the portal pipeline, but they surface as empty tabs.")
 add("Calls per minute by operation",
-    "Which SOAP ops drive traffic. A single op jumping is usually a page retry loop.",
+    "Which SCOPE ops drive traffic. A single op jumping is usually a page retry loop.",
     [('sum by (op) (rate(opensrm_scope_calls_total[5m]) * 60)', "{{op}}")], w=12, h=8)
 add("Outcome split (1h)",
-    "ok / http_error / transport_error. transport_error means the SOAP host was unreachable or timed out; "
+    "ok / http_error / transport_error. transport_error means the SCOPE host was unreachable or timed out; "
     "http_error means it answered with a fault.",
     [('sum by (outcome) (increase(opensrm_scope_calls_total[1h]))', "{{outcome}}")], w=12, h=8)
 add("Latency p50 / p95 by operation",
-    "SOAP round-trip time. The client timeout is 15s; anything near it is about to start failing.",
+    "SCOPE round-trip time. The client timeout is 30s; anything near it is about to start failing.",
     [
         ('histogram_quantile(0.50, sum by (le, op) (rate(opensrm_scope_call_duration_seconds_bucket[1h])))', "p50 {{op}}"),
         ('histogram_quantile(0.95, sum by (le, op) (rate(opensrm_scope_call_duration_seconds_bucket[1h])))', "p95 {{op}}"),
