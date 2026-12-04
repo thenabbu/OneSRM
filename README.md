@@ -42,25 +42,25 @@
 
 ## The part that was hard
 
-SCOPE is the SOAP backend behind SRM's Android app. SRM does not document it, and every request is encrypted.
+SCOPE is the mobile backend behind SRM's Android app. SRM does not document it, and every request is encrypted.
 
-- **Protocol recovered from the app.** The payload is XML encrypted with AES-CBC, hex-encoded, encrypted under a second key, then hex-encoded again. The envelope also carries the app's device fingerprint. The native code supplied the keys, IVs, envelope shape and hex casing.
-- **46 operations with no added dependency.** The SOAP 1.1 client uses `urllib` and embedded AES in `app/scope/client.py`. Enabling SCOPE adds no dependency to the image.
-- **Typed fault handling.** An empty HTTP 200 or `NumberFormatException` means the session is dead. The client logs in once and retries that operation once. Other HTTP errors, invalid bodies and network errors stop the run. Data already stored remains available.
+- **Protocol recovered from the app.** One endpoint, one POST, and the operation is an integer field instead of a URL. The body is a Dart map string encrypted with AES-CBC, hex-encoded, encrypted under a second key, then hex-encoded again, and it carries the app's device fingerprint. A capture of the real app supplied the keys, the layer order, the field order and the body the server answers when it refuses a request.
+- **Read operations with no added dependency.** The client uses `urllib` and an embedded AES in `app/scope/client.py`. Enabling SCOPE adds no dependency to the image.
+- **Typed fault handling.** The refusal body means the session or the request shape was rejected: the client logs in once and retries that operation once. Network errors and undecodable replies stop the run. An operation with no known method number backs off instead of being retried forever. Data already stored remains available.
 - **Portal login without a browser.** Login uses HTTP. A self-contained OCR model solves the captcha and preflights it while the student types the password. The portal's alert text identifies a wrong password on the first attempt, before captcha retries or the three-attempts-per-NetID lockout.
 
 ## Two sources, deliberately
 
 | | SRM Student Portal | SCOPE backend |
 |---|---|---|
-| **What it is** | the website used for student login | the SOAP API behind SRM's Android app |
+| **What it is** | the website used for student login | the mobile API behind SRM's Android app |
 | **Only it can give** | attendance, internal marks, the official timetable grid, the official exam schedule with hall and seat, the mid-sem feedback form | results and CGPA, credit status, programme subjects, fees and receipts, hour-wise attendance, library, placement, hostel and transport, notices |
-| **How it is read** | HTML scraping over HTTP with captcha preflight | SOAP 1.1 with a double-AES encrypted envelope |
+| **How it is read** | HTML scraping over HTTP with captcha preflight | one POST endpoint with a double-AES encrypted body |
 
 The sources agree on shared fields and cover different gaps. If the portal is down, grades, credits and fees remain available. If SCOPE is down, attendance, timetable and exams remain available. Attendance, marks, the official timetable and exams refresh on every sync. Personal details and courses have a 24-hour cache. SCOPE uses 30-minute hot and 24-hour cold windows. The timetable served from SQLite paints immediately, including when a fetch fails.
 
 <p align="center">
-  <img src="docs/architecture.png" alt="Architecture: browser and installed PWA, Cloudflare edge, Flask routes and source parsers, SQLite repository, SRM portal and SCOPE SOAP backend, with an optional egress proxy" width="100%">
+  <img src="docs/architecture.png" alt="Architecture: browser and installed PWA, Cloudflare edge, Flask routes and source parsers, SQLite repository, SRM portal and SCOPE backend, with an optional egress proxy" width="100%">
 </p>
 <p align="center"><i>Two independent paths feed one store. Diagram rules: <a href="docs/diagrams.md">docs/diagrams.md</a>.</i></p>
 
