@@ -96,7 +96,7 @@ itself — the CSS is pre-compiled on the dev side and committed
 (`app/static/dist/assets/app-*.css`, CI re-builds it and fails if stale), so the runtime
 image carries no node/npm and no bundler.
 
-There is **one** deploy path. `cd-oclab.yml` deploys the oclab VPS, which serves
+There is **one** deploy path. `cd-production.yml` deploys the oclab VPS, which serves
 production at `srm.200871.xyz`, after a green **Build & Push** on `main`. Nothing
 in this repository deploys the lab. See [Deploy
 (automatic)](#deploy-automatic) and [Roll back to the lab](#roll-back-to-the-lab).
@@ -132,7 +132,7 @@ runs.
 How it runs:
 
 1. A push to `main` starts **Build & Push**.
-2. If the run is green, **Deploy oclab (automatic)** starts. It uses the same
+2. If the run is green, **Deploy production (automatic)** starts. It uses the same
    commit that was built, not `main` as it is now.
 3. The job asks the box what it runs. If the box already runs that version, the
    job stops. This makes a re-run safe.
@@ -144,6 +144,10 @@ How it runs:
    and HSTS is present (proof the app still trusts the edge secret).
    Cloudflare challenges GitHub's runner egress, so a runner-side `curl` gets
    403 even when the site is healthy. That is why the edge check runs on the box.
+
+Both deploy workflows share one concurrency group (`deploy`), because production
+and staging are two services in one compose project on one host. They queue
+instead of overlapping, and neither cancels the other while it runs.
 
 The last step checks the identity of what runs, and what it can check depends on
 whether this run deployed:
@@ -166,26 +170,28 @@ previous tag and verifies it before it exits non-zero.
 On the box, as `ubuntu`:
 
 ```bash
+scp ops/oclab/opensrm-deploy.sh oracle:/tmp/opensrm-deploy
+ssh oracle 'sudo install -m 755 /tmp/opensrm-deploy /usr/local/bin/opensrm-deploy'
 ssh-keygen -t ed25519 -N '' -f /tmp/gha
-sudo install -m 755 opensrm-deploy /usr/local/bin/opensrm-deploy   # see below
 printf 'restrict,command="/usr/local/bin/opensrm-deploy" %s\n' "$(cat /tmp/gha.pub)" \
   >> ~/.ssh/authorized_keys
 ```
 
-`/usr/local/bin/opensrm-deploy` is the only program that key may run. It
-accepts three verbs: `status` (read the deployed tag and image commit), `verify`
-(check the live edge from the box) and `deploy <x.y.z>`. Any other request is
-refused before it reaches a shell. This matters because the box's `docker` group
-is effectively root.
+`/usr/local/bin/opensrm-deploy` is the only program that key may run. It accepts
+five verbs: `status` (deployed tag and image commit), `verify` (production edge),
+`tenants` (served hostnames), `deploy <x.y.z>` and `deploy-dev <sha>`. Any other
+request is refused before it reaches a shell. This matters because the box's
+`docker` group is effectively root. The script is versioned at
+`ops/oclab/opensrm-deploy.sh`; edit there and reinstall, never on the box.
 
 In the repository:
 
 ```bash
-gh secret   set OCLAB_DEPLOY_SSH --repo thenabbu/OpenSRM < /tmp/gha
-gh variable set OCLAB_HOST       --repo thenabbu/OpenSRM --body <address>
+gh secret   set DEPLOY_SSH_KEY --repo thenabbu/OpenSRM < /tmp/gha
+gh variable set DEPLOY_HOST    --repo thenabbu/OpenSRM --body <address>
 ```
 
-`OCLAB_HOST` is a variable, not text in the workflow, because this repository is
+`DEPLOY_HOST` is a variable, not text in the workflow, because this repository is
 public and the origin address is the one thing the Cloudflare-only ingress
 keeps private.
 
@@ -194,15 +200,16 @@ keeps private.
 Same path, without waiting for a push:
 
 ```bash
-gh workflow run cd-oclab.yml -f version=2.13.0
+gh workflow run cd-production.yml -f version=2.13.0
 ```
 
 ## Roll back to the lab
 
 The lab no longer serves production. Its container is stopped with
 `restart=no`, and its volume is kept for rollback. Move the hostname back first.
-There is no workflow for it, no `production` environment and no
-`LAB_DEPLOY_SSH` secret. Do this only when the lab itself needs a different
+There is no workflow for it and no
+`LAB_DEPLOY_SSH` secret. The `production` environment belongs to the oclab deploy.
+Do this only when the lab itself needs a different
 version.
 
 The lab is behind NAT, so nothing dials in. Run the script on the host, from a
