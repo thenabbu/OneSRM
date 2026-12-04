@@ -96,7 +96,7 @@ itself — the CSS is pre-compiled on the dev side and committed
 (`app/static/dist/assets/app-*.css`, CI re-builds it and fails if stale), so the runtime
 image carries no node/npm and no bundler.
 
-There is **one** deploy path. `cd-oclab.yml` deploys the oclab VPS, which serves
+There is **one** deploy path. `cd-production.yml` deploys the oclab VPS, which serves
 production at `srm.200871.xyz`, after a green **Build & Push** on `main`. Nothing
 in this repository deploys the lab. See [Deploy
 (automatic)](#deploy-automatic) and [Roll back to the lab](#roll-back-to-the-lab).
@@ -132,7 +132,7 @@ runs.
 How it runs:
 
 1. A push to `main` starts **Build & Push**.
-2. If the run is green, **Deploy oclab (automatic)** starts. It uses the same
+2. If the run is green, **Deploy production (automatic)** starts. It uses the same
    commit that was built, not `main` as it is now.
 3. The job asks the box what it runs. If the box already runs that version, the
    job stops. This makes a re-run safe.
@@ -194,15 +194,16 @@ keeps private.
 Same path, without waiting for a push:
 
 ```bash
-gh workflow run cd-oclab.yml -f version=2.13.0
+gh workflow run cd-production.yml -f version=2.13.0
 ```
 
 ## Roll back to the lab
 
 The lab no longer serves production. Its container is stopped with
 `restart=no`, and its volume is kept for rollback. Move the hostname back first.
-There is no workflow for it, no `production` environment and no
-`LAB_DEPLOY_SSH` secret. Do this only when the lab itself needs a different
+There is no workflow for it and no
+`LAB_DEPLOY_SSH` secret. The `production` environment belongs to the oclab deploy.
+Do this only when the lab itself needs a different
 version.
 
 The lab is behind NAT, so nothing dials in. Run the script on the host, from a

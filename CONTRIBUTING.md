@@ -184,7 +184,7 @@ that catch people out first:
   [docs/SCANS.md](docs/SCANS.md) covers what each gates and why there is no
   `.trivyignore`-style escape hatch.
 - **Deploy (oclab VPS, the only path)** — **automatic**:
-  `cd-oclab.yml` deploys `srm.200871.xyz` (production) after a green **Build & Push** on
+  `cd-production.yml` deploys `srm.200871.xyz` (production) after a green **Build & Push** on
   `main`. It never builds, it pulls the published `:<VERSION>` image, and it
   runs `scripts/deploy_gated.sh`, so a bad deploy still rolls itself back. The
   key it uses exists only on the VPS and can run three verbs (`status`,
@@ -195,7 +195,8 @@ that catch people out first:
 - **Deploy (lab prod)** — **retired**: on 2026-11-18 the database, the two keys
   and the hostname `srm.200871.xyz` moved to the oclab box. The lab container is
   stopped with `restart=no`, and its volume is kept for rollback only. There is no
-  lab workflow, no `production` environment and no watcher. Do not add one back.
+  lab workflow and no watcher. The `production` environment belongs to the
+  oclab deploy; do not add a lab path back.
   To roll back, point the `srm` record at the lab tunnel, start the container, and
   copy back any rows oclab accepted. See [docs/runbook.md](docs/runbook.md).
 
@@ -209,7 +210,7 @@ name. Promotion is a merge commit, then `dev` fast-forwards onto `main`
 because doing so re-targets every open PR at `main`.
 
 A green `dev` push publishes `:dev-<shortsha>` and `:dev`, then
-`cd-oclab-dev.yml` deploys `srm-dev.200871.xyz` through the box's
+`cd-development.yml` deploys `srm-dev.200871.xyz` through the box's
 `deploy-dev <sha>` verb. That verb recreates only `opensrm-dev` with
 `--no-deps`; prod and staging share one compose file and one `.env`, so a bare
 `docker compose up -d` would recreate production. `exp/<slug>` branches are
