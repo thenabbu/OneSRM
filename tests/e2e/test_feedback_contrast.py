@@ -103,7 +103,7 @@ JS = """
     return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
   document.querySelectorAll('details').forEach(d => { d.open = true; });  // measure the preview panel too
   const card = [...document.querySelectorAll('div')].find(d =>
-    d.className.includes('rounded-box') && d.textContent.includes('From the mid-sem feedback form'));
+    d.className.includes('rounded-box') && d.textContent.includes('From the semester feedback form'));
   if (!card) return {error: 'card not found'};
   const out = [];
   const seen = new Set();

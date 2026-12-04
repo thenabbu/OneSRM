@@ -19,6 +19,7 @@ Arms, chosen by argv[1]:
 Receipts are the mission's verbatim finance fixture (6 rows, PayU/IMPS
 narrations) so the collapsed receipt rows are measured on real text.
 """
+import datetime
 import json
 import os
 import sys
@@ -82,8 +83,15 @@ def _live(deadline, penalty_on, penalised=0):
              "feewithlatefee": 4150}]
 
 
-LIVE_DUES = _live("05-12-2026", "06-12-2026")
-OVERDUE_DUES = _live("22-11-2026", "23-11-2026", penalised=1)
+# Dates are relative to the run, not frozen: a fixed deadline makes the
+# "days left" wording change with the calendar (and turns the live arm
+# overdue after that date). 10 days out keeps the plural/no-urgency copy.
+_today = datetime.date.today()
+LIVE_DUES = _live((_today + datetime.timedelta(days=10)).strftime("%d-%m-%Y"),
+                  (_today + datetime.timedelta(days=11)).strftime("%d-%m-%Y"))
+OVERDUE_DUES = _live((_today - datetime.timedelta(days=5)).strftime("%d-%m-%Y"),
+                     (_today - datetime.timedelta(days=4)).strftime("%d-%m-%Y"),
+                     penalised=1)
 
 # one head short by 100000: this row's own trailing/total disagrees, so it
 # becomes its own named charge (dateless) next to the exam one
