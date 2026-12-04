@@ -99,14 +99,14 @@ def run():
               and "GHOST SUBJECT" not in content.upper())
         check("staff name rendered", "Dr.Test Alpha" in content)
         check("second staff rendered", "Dr.Test Beta" in content)
-        check("kind label (Practical)", "(Practical)" in content)
+        check("third teacher rendered", "Dr.Test Gamma" in content)
         check("code chip", "21CSC201J" in content and "21LEM201T" in content)
-        check("source footnote", "From the mid-sem feedback form" in content)
+        check("source footnote", "From the semester feedback form" in content)
         # subject names title-cased
         check("subject title-case", "Data Structures And Algorithms" in content)
 
         # ── CTA button opens the explainer modal; modal shows exact plan ──
-        check("CTA rendered", "Auto-fill mid-sem feedback" in content)
+        check("CTA rendered", "Auto-fill semester feedback" in content)
         check("no inline preview details anymore", "fb-plan" not in content)
         check("modal in DOM (closed)", page.locator("#fb-modal").get_attribute("open") is None)
         page.screenshot(path="/tmp/fb-dut-shots/dash_desktop.png", full_page=True)
@@ -116,10 +116,10 @@ def run():
         mcontent = page.locator("#fb-modal").inner_text()
         check("modal explains opt-in", "Opt-in" in mcontent)
         check("modal lists mechanics", "EXCELLENT" in mcontent and 'comment is "none"' in mcontent and "one form per teacher" in mcontent)
-        check("modal shows teacher", "Dr.Test Alpha (Theory)" in mcontent)
-        check("modal shows SECOND teacher row", "Dr.Test Beta (Theory)" in mcontent)
+        check("modal shows teacher", "Dr.Test Alpha" in mcontent)
+        check("modal shows SECOND teacher name inline", "Dr.Test Beta" in mcontent)
         check("modal count: 3 teachers", "Fill feedback for 3 teachers" in mcontent)
-        check("modal shows comment none", 'comment “none”' in mcontent)
+        check("modal states the rule once, not per row", mcontent.count("EXCELLENT") == 1, mcontent)
         check("modal per-subject list", "Data Structures And Algorithms" in mcontent)
         box = page.locator("#fb-modal").bounding_box()
         check("modal visible", box is not None and box["height"] > 100, str(box))
@@ -130,7 +130,7 @@ def run():
 
         # card visible: the source footnote lives inside the card — a real
         # bounding box proves the card painted (None = display:none ancestor)
-        foot = page.get_by_text("From the mid-sem feedback form")
+        foot = page.get_by_text("From the semester feedback form")
         fbox = foot.bounding_box()
         check("card visible", fbox is not None and fbox["height"] > 0 and fbox["width"] > 100, str(fbox))
         hdr = page.get_by_text("Teachers", exact=True)
@@ -143,7 +143,7 @@ def run():
         page2 = ctx2.new_page()
         page2.goto(BASE + "/", wait_until="networkidle")
         content2 = page2.content()
-        check("negative control: no Teachers card", "From the mid-sem feedback form" not in content2)
+        check("negative control: no Teachers card", "From the semester feedback form" not in content2)
         check("negative control: no CTA", "fb-cta" not in content2)
         check("negative control: page still renders", "Subjects" in content2 or "Attendance" in content2)
 
@@ -166,7 +166,14 @@ def run():
         mpage = mctx.new_page()
         mpage.goto(BASE + "/", wait_until="networkidle")
         mpage.locator("#fb-cta").click()  # modal open in the shot; overflow sees the worst case
+        mpage.wait_for_timeout(350)  # let the sheet's slide transition settle before measuring
         mpage.screenshot(path="/tmp/fb-dut-shots/dash_mobile.png", full_page=True)
+        # the sheet is fixed to the viewport, so a full-page shot cannot prove it
+        # fits: take the viewport shot and measure the box against 851
+        mpage.screenshot(path="/tmp/fb-dut-shots/modal_mobile.png")
+        mbox = mpage.locator("#fb-modal .modal-box").bounding_box()
+        check("mobile sheet fits the viewport",
+              mbox is not None and mbox["y"] >= 0 and mbox["y"] + mbox["height"] <= 852, str(mbox))
         # horizontal overflow check at 393
         overflow = mpage.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
         check("no horizontal overflow @393", overflow <= 0, f"scrollWidth-clientWidth={overflow}")

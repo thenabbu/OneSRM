@@ -529,7 +529,7 @@ def api_login():
         _track("login_ok", detail="portal_off", user=netid)
     else:
         persist_sync(netid, res, password=password)
-    # SCOPE is BACKGROUND work (each SOAP op is 4-8s upstream) — it must never
+    # SCOPE is BACKGROUND work (each SCOPE op is 0.3-8s upstream) — it must never
     # sit in the login response. The dashboard reloads once when it lands.
     _scope_sync_trigger(netid, password)
 

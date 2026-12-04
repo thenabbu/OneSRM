@@ -125,8 +125,8 @@ class PortalHttpError(HttpScraperError):
 
 
 class FeedbackWindowClosed(HttpScraperError):
-    """The portal's MidSemFeedback.jsp answers with its service-shut info
-    alert — the feedback window itself is closed, not a session or markup
+    """A feedback window (EndSemFeedback.jsp / MidSemFeedback.jsp) answers
+    with its service-shut info alert — the feedback window itself is closed, not a session or markup
     failure. Observed live wordings: `Service closed` (2026-10-13) and
     `Service period deactivated` (2026-10-20). Raised by _fb_frag_state's
     classification: callers map it to fb_open=0 (archive the CTA) while
@@ -910,15 +910,32 @@ def _official_exam_rows(opener, base, xheaders, exam_results):
         return _merge_official_rows([f.result() for f in futs])
 
 
-# fallback question ids when the live form fragment carries no
-# hiddenQuestionId field (see _fb_question_ids)
-DEFAULT_FB_QIDS = ",".join(str(x) for x in range(23, 37)) + ","
+# Both portal feedback windows, NEWEST first. The portal opens exactly one
+# window per semester; form 33 (end-sem) wins when both somehow answer, so the
+# student always fills the window that just opened.
+FB_FORMS = (
+    {"id": "33", "page": "/students/Feedback/EndSemFeedback.jsp",
+     "inner": "/students/Feedback/StudentFeedBackInnerForm.jsp", "label": "end-sem"},
+    {"id": "32", "page": "/students/Feedback/MidSemFeedback.jsp",
+     "inner": "/students/Feedback/MidSemFeedbackInner.jsp", "label": "mid-sem"},
+)
 
 
-def _fb_post(opener, base, xheaders, query):
-    """GET MidSemFeedbackInner.jsp with the form's own query contract.
+def _fb_page(opener, base, xheaders, spec):
+    """POST one feedback window's funSetFormId contract; returns its HTML."""
+    url = f"{base}{BASE_PATH}{spec['page']}"
+    data = urllib.parse.urlencode({"iden": spec["id"], "filter": "", "hdnFormDetails": "1",
+                                   "csrfPreventionSalt": ""}).encode()
+    headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                     "X-Requested-With": "XMLHttpRequest"}, referer=HRD_URL)
+    _u, body = _req(opener, url, headers, data=data)
+    return body.decode("utf-8", errors="replace")
+
+
+def _fb_post(opener, base, xheaders, query, spec):
+    """GET the form's own inner endpoint (path differs per window).
     Returns (final_url, text); raises HttpScraperError on transport fail."""
-    url = f"{base}{BASE_PATH}/students/Feedback/MidSemFeedbackInner.jsp?{query}"
+    url = f"{base}{BASE_PATH}{spec['inner']}?{query}"
     headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
                      "X-Requested-With": "XMLHttpRequest"}, referer=HRD_URL)
     _u, body = _req(opener, url, headers)
@@ -926,8 +943,8 @@ def _fb_post(opener, base, xheaders, query):
 
 
 def _fb_common(frag):
-    """Hidden-field values from the MidSemFeedback fragment (attribute order
-    varies — value-before-id on most tags, so extract independently)."""
+    """Hidden-field values from a feedback fragment (attribute order varies —
+    value-before-id on most tags, so extract independently)."""
     def _val(_id):
         m = re.search(r'<input[^>]*id="%s"[^>]*>' % _id, frag, re.I)
         if m:
@@ -964,11 +981,22 @@ def _fb_staff_options(frag):
 
 
 def _fb_question_ids(frag):
-    """Comma-joined question ids the LIVE form expects (hiddenQuestionId field),
-    or None when the fragment doesn't render them. The submit used to post a
-    hardcoded 23..36 set with zero validation — a portal question change would
-    record ratings against wrong/nonexistent questions while still 'succeeding'.
-    (value may precede the name/id attribute, same trap as _fb_common.)"""
+    """Comma-joined question ids the LIVE form expects, or None.
+
+    Read from the rendered questionNo rows (the portal resets ids between
+    windows: mid-sem used 23..36, end-sem uses 1..12). The empty
+    hiddenQuestionId input is only the form's own scratch field — it carries
+    the JS-built answer string at submit time, never a server-set default.
+    Posting a hardcoded id set recorded ratings against wrong questions while
+    still answering 'SAVED' (the 2026 mid-sem autofill bug)."""
+    ids = []
+    for m in re.finditer(r'<input[^>]*id="questionNo\d+"[^>]*>', frag, re.I):
+        vm = re.search(r'value="([^"]*)"', m.group(0))
+        v = (vm.group(1) if vm else "").strip()
+        if v and v not in ids:
+            ids.append(v)
+    if ids:
+        return ",".join(ids) + ","
     m = re.search(r'<input[^>]*(?:name|id)="hiddenQuestionId"[^>]*>', frag, re.I)
     if not m:
         return None
@@ -977,19 +1005,18 @@ def _fb_question_ids(frag):
     return val or None
 
 
-def _fb_registered(frag):
-    """True when the response says this subject is already registered — the
-    ONLY trustworthy done-signal ('SAVED SUCCESSFULLY' never re-renders).
-    Attr order varies (value-before-id on the saved response), so extract
-    the tag first, then the value."""
-    if "ALREADY REGISTERED" in frag.upper():
-        return True
-    m = re.search(r'<input[^>]*id="hdnRegisterFeedBack"[^>]*>', frag, re.I)
-    if m:
-        vm = re.search(r'value="([^"]*)"', m.group(0))
-        if vm:
-            return vm.group(1) == "1"
-    return False
+def _fb_saved(frag):
+    """The portal's accept marker on a submit response."""
+    return "SAVED SUCCESSFULLY" in (frag or "").upper()
+
+
+def _fb_already(frag):
+    """The portal's already-registered marker. Seen on the subject pre-GET
+    (compact fragment) — per SUBJECT, so it can mean 'a different teacher of
+    this subject is done'. Never used to skip a planned teacher; the submit
+    itself decides. `hdnRegisterFeedBack` is NOT a done flag: it is a running
+    count that flips for every subject after the first save."""
+    return "ALREADY REGISTERED" in (frag or "").upper()
 
 
 # The portal's shut-the-window alert, observed live: `Service closed`
@@ -1001,10 +1028,10 @@ _FB_CLOSED_MARKERS = ("service closed", "service period deactivated")
 
 
 def _fb_frag_state(frag):
-    """Classify a MidSemFeedback iden=32 fragment: "dead" (login bounce),
-    "closed" (the portal shut the window), "broken" (unexpected fragment), or
-    "open" (subject list present). ONE classifier shared by the cold harvest,
-    the hot-sync probe and fill_feedback's refusal check, so every path reads
+    """Classify a feedback-window fragment: "dead" (login bounce), "closed"
+    (the portal shut the window), "broken" (unexpected fragment), or "open"
+    (subject list present). ONE classifier shared by the cold harvest, the
+    hot-sync probe and fill_feedback's refusal check, so every path reads
     the same live fragment the same way."""
     if "youLogin" in frag:
         return "dead"
@@ -1023,54 +1050,73 @@ def _fb_frag_state(frag):
     return "open"
 
 
+def _fb_scan(opener, base, xheaders):
+    """(state, spec, fragment) across BOTH feedback windows.
+
+    "open" carries the winning spec + its live fragment; "closed" means every
+    window answered with the shut marker; "unknown" (dead session, transport
+    failure, drifted markup) tells callers to preserve stored availability."""
+    unknown = False
+    for spec in FB_FORMS:
+        try:
+            frag = _fb_page(opener, base, xheaders, spec)
+        except HttpScraperError as e:
+            log.info("feedback scan %s transport err=%r", spec["label"], e)
+            unknown = True
+            continue
+        state = _fb_frag_state(frag)
+        if state == "open":
+            return "open", spec, frag
+        if state != "closed":
+            log.info("feedback scan %s state=%s", spec["label"], state)
+            unknown = True
+    return ("unknown" if unknown else "closed"), None, ""
+
+
 def _fb_harvest(opener, base, xheaders, netid):
-    """Read-only harvest of the subject->staff map. Returns
-    {name: {"subject_id", "staff": [[id, name], ...]}} — no submissions.
+    """Read-only harvest of the subject->staff map from whichever window is
+    open. Returns {name: {"subject_id", "staff": [[id, name], ...]}} — no
+    submissions.
 
     Sync only ever runs this; submitting is opt-in via fill_feedback() (the
     student must preview + confirm). per-GET pacing 0.7s keeps portal load
     at human scale.
     """
     t0 = time.monotonic()
-
-    # 1. main fragment (POST iden=32, the funSetFormId contract)
-    url = f"{base}{BASE_PATH}/students/Feedback/MidSemFeedback.jsp"
-    data = urllib.parse.urlencode({"iden": "32", "filter": "", "hdnFormDetails": "1",
-                                   "csrfPreventionSalt": ""}).encode()
-    headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                     "X-Requested-With": "XMLHttpRequest"}, referer=HRD_URL)
-    _u, body = _req(opener, url, headers, data=data)
-    frag = body.decode("utf-8", errors="replace")
-    state = _fb_frag_state(frag)
-    if state == "dead":
-        raise HttpScraperError("feedback form did not load (session dead)")
+    state, spec, frag = _fb_scan(opener, base, xheaders)
     if state == "closed":
-        # the portal's own availability marker — see _FB_CLOSED_MARKERS for
-        # the observed live wordings; the zero-subjects shell is in here too.
         raise FeedbackWindowClosed("feedback window closed on the portal")
-    if state == "broken":
-        raise HttpScraperError("feedback form did not load (unexpected fragment)")
+    if state != "open":
+        raise HttpScraperError("feedback form did not load (session dead or unexpected fragment)")
 
-    subjects = _fb_subjects(frag)
-
-    # 2. per subject: staff list (read-only)
+    common = _fb_common(frag)
     faculty_map = {}
-    for sid, name in subjects:
+    qids_hint = None
+    for sid, name in _fb_subjects(frag):
         name = name.strip()
         q = "&" + urllib.parse.urlencode(dict(subjectId=sid, forWhat="1", functionId="1",
-                                              staffid="0", **_fb_common(frag)))
-        _u, inner = _fb_post(opener, base, xheaders, q)
+                                              staffid="0", **common))
+        _u, inner = _fb_post(opener, base, xheaders, q, spec)
         staff = _fb_staff_options(inner)
+        if qids_hint is None:
+            # question ids are window-global; any subject that still renders
+            # its rows is a valid source (a fully-registered subject answers
+            # compact, with no rows and no ids anywhere else on the page)
+            qids_hint = _fb_question_ids(inner)
         if not staff:
-            log.warning("feedback probe netid=%s subject=%s staff=EMPTY (marking unknown)", netid, name[:40])
+            log.warning("feedback harvest netid=%s subject=%s staff=EMPTY (marking unknown)",
+                        netid, name[:40])
             faculty_map[name] = {"subject_id": sid, "staff": [["0", "Unknown"]]}
         else:
             faculty_map[name] = {"subject_id": sid,
                                  "staff": [[v, t.strip()] for v, t in staff]}
         time.sleep(0.7)
+    if qids_hint:
+        for entry in faculty_map.values():
+            entry["qids"] = qids_hint
 
-    log.info("feedback harvest done netid=%s subjects=%d total_ms=%d",
-             netid, len(faculty_map), int((time.monotonic() - t0) * 1000))
+    log.info("feedback harvest done netid=%s form=%s subjects=%d total_ms=%d",
+             netid, spec["label"], len(faculty_map), int((time.monotonic() - t0) * 1000))
     if faculty_map and all(all(str(s[1]).strip() == "Unknown" for s in e["staff"])
                            for e in faculty_map.values()):
         # every subject came back teacherless = one failed staff-list render,
@@ -1110,28 +1156,20 @@ def _fb_cold(opener, base, xheaders, netid):
 
 
 def _fb_probe(opener, base, xheaders, netid):
-    """Hot-sync availability probe: ONE fragment fetch, no per-subject
-    posts. Returns fb_open 1/0; None on transport failure or an unreadable
-    fragment (caller preserves stored). Keeps the CTA archive/unarchive
-    fresh on EVERY sync instead of only the daily cold one (2026-10-20: a
-    closed form must archive itself without waiting for the next cold
-    sync; an open one must come back the same way)."""
-    url = f"{base}{BASE_PATH}/students/Feedback/MidSemFeedback.jsp"
-    data = urllib.parse.urlencode({"iden": "32", "filter": "", "hdnFormDetails": "1",
-                                   "csrfPreventionSalt": ""}).encode()
-    headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                     "X-Requested-With": "XMLHttpRequest"}, referer=HRD_URL)
-    try:
-        _u, body = _req(opener, url, headers, data=data)
-    except HttpScraperError as e:
-        log.info("feedback probe skipped netid=%s err=%r", netid, e)
-        return None
-    state = _fb_frag_state(body.decode("utf-8", errors="replace"))
+    """Hot-sync availability probe: scans both windows, no per-subject posts.
+    Returns fb_open 1/0; None on transport failure or an unreadable fragment
+    (caller preserves stored). Keeps the CTA archive/unarchive fresh on EVERY
+    sync instead of only the daily cold one (2026-10-20: a closed form must
+    archive itself without waiting for the next cold sync; an open one must
+    come back the same way — including the end-sem window that replaced the
+    mid-sem one)."""
+    state, spec, _frag = _fb_scan(opener, base, xheaders)
+    if state == "open":
+        log.info("feedback window open (probe) netid=%s form=%s", netid, spec["label"])
+        return 1
     if state == "closed":
         log.info("feedback window closed (probe) netid=%s", netid)
         return 0
-    if state == "open":
-        return 1
     # dead/broken: availability unknown -> preserve stored
     log.info("feedback probe netid=%s state=%s (unknown -> preserve)", netid, state)
     return None
@@ -1139,13 +1177,14 @@ def _fb_probe(opener, base, xheaders, netid):
 
 def fill_feedback(netid, plan, cookies_json):
     """Opt-in submit: restore the cached portal session, re-verify the live form,
-    then submit all-5 ratings + the comment for each planned subject.
+    then submit all-5 ratings + the comment for each planned teacher.
 
     plan comes from app._fb_plan() — the SAME builder the modal preview
-    renders, so what the student saw IS what gets sent. Rows are PER TEACHER
-    (one portal form per teacher within a subject). Returns
-    {"filled": [labels], "already": [labels], "failed": [[label, reason]]}
-    where label = "subject · teacher".
+    renders, so what the student saw IS what gets sent. Rows are PER TEACHER:
+    the portal accepts one form per teacher within a subject (its pre-GET
+    "ALREADY REGISTERED" banner is per SUBJECT and must never skip a teacher).
+    Returns {"filled": [labels], "already": [labels],
+    "failed": [[label, reason]]} where label = "subject · teacher".
 
     Expected portal-state refusals (session expired, window closed) return
     {"error": <user-facing literal>} instead of raising, so the caller can put
@@ -1175,28 +1214,22 @@ def fill_feedback(netid, plan, cookies_json):
         # refusal, not a fault: plain literal the caller may show verbatim
         return {"error": "portal session expired — sync first"}
 
-    # fresh main fragment: common hidden fields + the CURRENT subject list
-    url = f"{base}{BASE_PATH}/students/Feedback/MidSemFeedback.jsp"
-    data = urllib.parse.urlencode({"iden": "32", "filter": "", "hdnFormDetails": "1",
-                                   "csrfPreventionSalt": ""}).encode()
-    headers = _hdrs({**xheaders, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                     "X-Requested-With": "XMLHttpRequest"}, referer=HRD_URL)
-    _u, body = _req(opener, url, headers, data=data)
-    frag = body.decode("utf-8", errors="replace")
-    state = _fb_frag_state(frag)
-    if state == "dead":
-        # refusal, not a fault: plain literal the caller may show verbatim
-        return {"error": "portal session expired — sync first"}
+    # fresh live fragment from whichever window the portal has open right now
+    state, spec, frag = _fb_scan(opener, base, xheaders)
     if state == "closed":
         # refusal + confirmed-closed flag: the caller archives the CTA
         # (fb_open=0) so the stale button can never be clicked again.
-        return {"error": "the mid-sem feedback window is closed on the portal — nothing submitted",
+        return {"error": "the semester feedback window is closed on the portal — nothing submitted",
                 "closed": True}
     if state != "open":
         # refusal, not a fault: plain literal the caller may show verbatim
         return {"error": "feedback window closed or session dead — nothing submitted"}
+
     common = _fb_common(frag)
+    if spec["id"] != "32":
+        common.pop("feedbacktypeId", None)  # the end-sem JS never sends it
     live = {" ".join(n.split()).upper(): sid for sid, n in _fb_subjects(frag)}
+    main_qids = _fb_question_ids(frag)
 
     res = {"filled": [], "already": [], "failed": []}
     for item in plan:
@@ -1208,10 +1241,18 @@ def fill_feedback(netid, plan, cookies_json):
             log.warning("feedback fill netid=%s subject=%s no-live-match", netid, name[:40])
             time.sleep(0.7)
             continue
-        q = "&" + urllib.parse.urlencode(dict(subjectId=sid, forWhat="1", functionId="1",
-                                              staffid="0", **common))
+        # Per-TEACHER fetch (functionId=2 = the portal's own "staff changed"
+        # call, exactly what picking the name in the dropdown sends). This is
+        # the ONLY precise filled-signal: a pending teacher answers with the
+        # full form (12 question rows), a done teacher with the compact
+        # 'ALREADY REGISTERED' page. The subject-level staffid=0 view goes
+        # compact as soon as ANY teacher of that subject is saved and must
+        # never be read as "this teacher is done" — that misread is what left
+        # mid-sem autofills half-empty. Verified live 2026-12-03.
+        q = "&" + urllib.parse.urlencode(dict(subjectId=sid, forWhat="1", functionId="2",
+                                              staffid=staff_id, **common))
         try:
-            _u, inner = _fb_post(opener, base, xheaders, q)
+            _u, inner = _fb_post(opener, base, xheaders, q, spec)
         except HttpScraperError as e:
             # audit run-1 (#17): rows already submitted must survive a later
             # row's transport failure — record + STOP so the caller reports
@@ -1220,42 +1261,70 @@ def fill_feedback(netid, plan, cookies_json):
                         netid, label[:40], str(e)[:80])
             res["failed"].append([label, "portal error after earlier rows were submitted — re-run to see what is already registered"])
             break
-        if _fb_registered(inner):
-            res["already"].append(label)
-            time.sleep(0.7)
-            continue
-        if staff_id not in [v for v, _t in _fb_staff_options(inner)]:
+        if "youLogin" in inner:
+            return {"error": "portal session expired — sync first"}
+        staff_opts = _fb_staff_options(inner)
+        if staff_id not in [v for v, _t in staff_opts]:
             res["failed"].append([label, "teacher not on the live form — re-sync"])
             time.sleep(0.7)
             continue
-        # question ids: the LIVE set when the form renders it, else the
-        # known 23..36 default; answers must match the id count
-        qids = _fb_question_ids(inner) or DEFAULT_FB_QIDS
+        inner_qids = _fb_question_ids(inner)
+        pre_already = _fb_already(inner)
+        # question ids: this teacher's own rows, then the main fragment, then
+        # the ids stored at harvest time. No hardcoded set ever — a wrong id
+        # set records ratings against the wrong questions while still
+        # answering SAVED (the 2026 mid-sem bug).
+        qids = inner_qids or main_qids or item.get("qids")
+        if pre_already and not qids:
+            # compact page with no ids anywhere: nothing can be submitted, so
+            # 'already' is the only honest verdict (the fully-filled
+            # end-sem state, verified live 2026-12-03)
+            res["already"].append(label)
+            time.sleep(0.7)
+            continue
+        if not qids:
+            res["failed"].append([label, "the live form rendered no questions — re-sync"])
+            time.sleep(0.7)
+            continue
+        # even on a compact pre-GET we still SUBMIT when ids are known: the
+        # mid-sem window may ignore functionId=2, so 'compact' alone must
+        # never skip a pending teacher. SAVED = it was pending; ERROR+banner
+        # = truly already done. The portal accepts the duplicate harmlessly.
+
+        kind = next((t for v, t in staff_opts if v == staff_id), "")
+        subject_type = "3" if kind.strip().lower().endswith("-practical") else "1"
         n_q = len([x for x in qids.split(",") if x.strip()])
         ans = ",".join(["5"] * n_q) + ","
         sub = "&" + urllib.parse.urlencode(dict(
             subjectId=sid, forWhat="2", staffid=staff_id,
             hiddenQuestionId=qids, hiddenAnswerId=ans,
-            commentTextArea=comment[:250], **common))
+            commentTextArea=comment[:250], **{**common, "subjectTypeId": subject_type}))
         try:
-            _u, resp = _fb_post(opener, base, xheaders, sub)
+            _u, resp = _fb_post(opener, base, xheaders, sub, spec)
         except HttpScraperError as e:
             log.warning("feedback fill mid-loop abort netid=%s row=%s err=%s",
                         netid, label[:40], str(e)[:80])
             res["failed"].append([label, "portal error after earlier rows were submitted — re-run to see what is already registered"])
             break
-        if _fb_registered(resp):
+        if _fb_saved(resp):
             res["filled"].append(label)
-            log.info("feedback submitted netid=%s subject=%s staff=%s", netid, name[:40], staff_id)
+            log.info("feedback submitted netid=%s form=%s subject=%s staff=%s",
+                     netid, spec["label"], name[:40], staff_id)
+        elif "youLogin" in resp:
+            return {"error": "portal session expired — sync first"}
+        elif _fb_already(resp) or ("ERROR WHILE SAVING" in resp.upper() and pre_already):
+            # a duplicate teacher is refused with ERROR WHILE SAVING; only the
+            # subject-level pre-GET can tell that apart from a real refusal
+            res["already"].append(label)
         else:
-            res["failed"].append([label, f"no success marker ({len(resp)}B)"])
-            log.warning("feedback submit no-success-marker netid=%s subject=%s resp=%dB",
+            res["failed"].append([label, f"portal refused ({len(resp)}B)"])
+            log.warning("feedback submit refused netid=%s subject=%s resp=%dB",
                         netid, name[:40], len(resp))
         time.sleep(0.7)
 
-    log.info("feedback fill done netid=%s filled=%d already=%d failed=%d total_ms=%d",
-             netid, len(res["filled"]), len(res["already"]), len(res["failed"]),
-             int((time.monotonic() - t0) * 1000))
+    log.info("feedback fill done netid=%s form=%s filled=%d already=%d failed=%d total_ms=%d",
+             netid, spec["label"], len(res["filled"]), len(res["already"]),
+             len(res["failed"]), int((time.monotonic() - t0) * 1000))
     return res
 
 
@@ -1529,18 +1598,25 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
         metrics.inc("opensrm_parse_empty_total", page="personal", pipeline="http")
 
     # Faculty map: read-only harvest rides the same logged-in session after the
-    # JSP batch (MidSemFeedback.jsp is a portal window — when closed, the whole
-    # harvest raises and the sync still ships attendance/marks). Submitting is
+    # JSP batch (the feedback window can be shut — the whole harvest raises and
+    # the sync still ships attendance/marks). Submitting is
     # OPT-IN from the dashboard (fill_feedback) — sync never writes to the portal.
     # _fb_cold classifies availability on the daily cold sync; _fb_probe keeps
     # it fresh on every hot sync too (one fragment POST, see its docstring).
     _chk("harvest")
     fb, fb_open = None, None
-    _prog("Checking mid-sem feedback…", 85)
+    _prog("Checking feedback window…", 85)
     if cold:
         fb, fb_open = _fb_cold(opener, base, xheaders, netid)
     else:
         fb_open = _fb_probe(opener, base, xheaders, netid)
+        # A window just opened while this account has no stored map (first
+        # semester since the feature shipped, or a map wiped by a restore).
+        # Harvest now instead of hiding the CTA until the next cold sync.
+        if fb_open == 1:
+            has_map = helpers.get("fb_map_present")
+            if has_map and not has_map(netid):
+                fb, _ = _fb_cold(opener, base, xheaders, netid)
 
     courses = []
     try:

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Block a push that carries commits authored by an identity that is not the
+# owner's. GitHub credits a commit by its author EMAIL, so one stray identity
+# puts a stranger on the contributor list.
+#
+# Install once per clone: git config core.hooksPath .githooks
+remote="${1:-origin}"
+rc=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue
+    for email in $(git log --format=%ae "$local_sha" --not --remotes="$remote" | sort -u); do
+        case "$email" in
+            '128571614+thenabbu@users.noreply.github.com' | \
+            '49699333+dependabot[bot]@users.noreply.github.com' | \
+            '41898282+github-actions[bot]@users.noreply.github.com') ;;
+            *)
+                echo "pre-push blocked: commit author <$email> is not an allowed identity" >&2
+                echo "fix: git rebase --exec 'git commit --amend --no-edit --reset-author' <base>" >&2
+                rc=1 ;;
+        esac
+    done
+done
+exit $rc

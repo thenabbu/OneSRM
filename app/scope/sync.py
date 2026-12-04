@@ -188,7 +188,7 @@ def _fetch_pending(pending, sid):
     A transport fault sets `stop`, so workers stop pulling NEW ops from the
     queue: a dead upstream must not cost the remaining fetches. Ops already
     in flight still complete (they were dispatched before the fault, and
-    cancelling a live SOAP call buys nothing) — that is the ceiling of this
+    cancelling a live SCOPE call buys nothing) — that is the ceiling of this
     design, and why the caller decides storage per op rather than assuming
     nothing landed.
     """

@@ -25,6 +25,7 @@ Law under test (the fees redesign):
 Needs DATA_DIR + DUT_BASE inline; self-seeds every arm (see tests/e2e/_fees_seed.py).
 Set FEE_SHOTS=<dir> to also save a full-page PNG per arm/resolution.
 """
+import datetime
 import os
 import sys
 
@@ -336,15 +337,20 @@ def run(browser, w, h, arm):
     if arm == "live":
         c = cards["cards"][0]["text"]
         check(f"{tag}: charge is NAMED with a date-like cycle", "Exam Fees" in c and "Nov 2026" in c, c)
-        check(f"{tag}: charge states the cheap deadline", "by 5 Dec 2026" in c, c)
+        _d = datetime.date.today() + datetime.timedelta(days=10)
+        _pen = _d + datetime.timedelta(days=1)
+        check(f"{tag}: charge states the cheap deadline",
+              f"by {_d.strftime('%-d %b %Y')}" in c, c)
         check(f"{tag}: charge states the days left", "days left" in c, c)
         check(f"{tag}: charge states the late-fee DELTA, not the 4,150 total",
-              "Late fee ₹1,000 from 6 Dec 2026" in c and "4,150" not in c, c)
+              f"Late fee ₹1,000 from {_pen.strftime('%-d %b %Y')}" in c and "4,150" not in c, c)
         check(f"{tag}: no duplicate total above one charge", cards["sumText"] == "", cards["sumText"])
 
     if arm == "overdue":
         c = cards["cards"][0]["text"]
-        check(f"{tag}: overdue charge says 'was due'", "was due 22 Nov 2026" in c, c)
+        _od = datetime.date.today() - datetime.timedelta(days=5)
+        check(f"{tag}: overdue charge says 'was due'",
+              f"was due {_od.strftime('%-d %b %Y')}" in c, c)
         check(f"{tag}: overdue charge says 'overdue' in words", "overdue" in c, c)
         check(f"{tag}: applied late fee is named", "Late fee ₹1,000 applied" in c, c)
         check(f"{tag}: overdue amount carries the error colour",

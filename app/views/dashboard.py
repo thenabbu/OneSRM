@@ -436,7 +436,7 @@ def panel_data(netid, active_panel="dashboard"):
     exam_rows = _jload(row["exam_schedule_json"] if row else None, [])
     exams = _exams_view(exam_rows)
 
-    # Faculty map card (harvested from the mid-sem feedback form; {} -> hidden).
+    # Faculty map card (harvested from whichever feedback form is open; {} -> hidden).
     # Keyed by subject NAME — the feedback form carries no subject codes.
     faculty_map = _jload(row["faculty_map_json"] if row else None, {})
     faculty_view = _faculty_view(faculty_map, data.get("courses", []))
@@ -673,7 +673,10 @@ def _faculty_view(faculty_map, courses):
         if not staff or all(sid == "0" for sid, _n, _k in staff):
             continue
         code = _by_name.get(" ".join(name.split()).upper(), "")
-        out.append({"code": code, "name": name.title(), "raw": name, "staff": staff})
+        out.append({"code": code, "name": name.title(), "raw": name, "staff": staff,
+                    # window-global question ids learned by the harvester; the
+                    # live form renders none once a subject is fully registered
+                    "qids": entry.get("qids", "")})
     out.sort(key=lambda x: x["name"])
     return out
 

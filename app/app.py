@@ -630,7 +630,7 @@ from .db import jload as _jload  # noqa: E402 — generic stored-JSON reader
 # The SCOPE surfaces self-hide when their op holds no data, and NOTHING in
 # the app ever called scope_cold_sync — so prod carried scope_json={} for
 # every user and the whole SCOPE rotation was invisible in the browser.
-# The fetch is background work (each SOAP op is 4-8s upstream), so it never
+# The fetch is background work (each SCOPE op is 0.3-8s upstream), so it never
 # runs inside a login/refresh HTTP response: it is kicked off after a
 # successful login/refresh and on an authenticated dashboard visit that finds
 # the blob missing or stale.
@@ -712,7 +712,7 @@ def api_marks():
 
 @require_login
 def api_feedback_fill():
-    """OPT-IN mid-sem feedback submit (sync only harvests the map read-only).
+    """OPT-IN semester feedback submit (sync only harvests the map read-only).
 
     No request body: the server rebuilds the plan from the stored faculty map
     with _fb_plan() — the SAME builder that rendered the dashboard preview —
@@ -730,7 +730,7 @@ def api_feedback_fill():
         log_with_kv(log_portal, logging.INFO, "feedback fill refused (window closed)",
                     netid=netid, error="fb_open=0")
         return {"ok": False,
-                "error": "the mid-sem feedback window is closed on the portal — nothing was submitted"}, 409
+                "error": "the semester feedback window is closed on the portal — nothing was submitted"}, 409
     fmap = _jload(row["faculty_map_json"] if row else None, {})
     plan = _fb_plan(fmap)
     if not plan:
@@ -780,7 +780,8 @@ def api_feedback_fill():
                 # window is shut — archive the CTA NOW so the stale button
                 # disappears on the next dashboard load instead of waiting
                 # for the next sync's probe. Closed refusals read as 409,
-                # same as the fb_open=0 pre-contact guard above.
+                # same as the fb_open=0 pre-contact guard above. The `closed`
+                # flag also lets the island drop the button without a reload.
                 try:
                     set_fb_open(netid, 0)
                     log_with_kv(log_portal, logging.INFO, "feedback CTA archived (portal-confirmed closed)",
@@ -788,7 +789,7 @@ def api_feedback_fill():
                 except Exception as e:
                     log_with_kv(log_portal, logging.WARNING, "fb_open self-heal write failed",
                                 netid=netid, error=str(e)[:80])
-                return {"ok": False, "error": res["error"]}, 409
+                return {"ok": False, "error": res["error"], "closed": True}, 409
             return {"ok": False, "error": res["error"]}, 502
         ms = int((time.monotonic() - t0) * 1000)
         log_with_kv(log_portal, logging.INFO, "feedback fill done",
