@@ -145,6 +145,10 @@ How it runs:
    Cloudflare challenges GitHub's runner egress, so a runner-side `curl` gets
    403 even when the site is healthy. That is why the edge check runs on the box.
 
+Both deploy workflows share one concurrency group (`deploy`), because production
+and staging are two services in one compose project on one host. They queue
+instead of overlapping, and neither cancels the other while it runs.
+
 The last step checks the identity of what runs, and what it can check depends on
 whether this run deployed:
 
@@ -166,26 +170,28 @@ previous tag and verifies it before it exits non-zero.
 On the box, as `ubuntu`:
 
 ```bash
+scp ops/oclab/opensrm-deploy.sh oracle:/tmp/opensrm-deploy
+ssh oracle 'sudo install -m 755 /tmp/opensrm-deploy /usr/local/bin/opensrm-deploy'
 ssh-keygen -t ed25519 -N '' -f /tmp/gha
-sudo install -m 755 opensrm-deploy /usr/local/bin/opensrm-deploy   # see below
 printf 'restrict,command="/usr/local/bin/opensrm-deploy" %s\n' "$(cat /tmp/gha.pub)" \
   >> ~/.ssh/authorized_keys
 ```
 
-`/usr/local/bin/opensrm-deploy` is the only program that key may run. It
-accepts three verbs: `status` (read the deployed tag and image commit), `verify`
-(check the live edge from the box) and `deploy <x.y.z>`. Any other request is
-refused before it reaches a shell. This matters because the box's `docker` group
-is effectively root.
+`/usr/local/bin/opensrm-deploy` is the only program that key may run. It accepts
+five verbs: `status` (deployed tag and image commit), `verify` (production edge),
+`tenants` (served hostnames), `deploy <x.y.z>` and `deploy-dev <sha>`. Any other
+request is refused before it reaches a shell. This matters because the box's
+`docker` group is effectively root. The script is versioned at
+`ops/oclab/opensrm-deploy.sh`; edit there and reinstall, never on the box.
 
 In the repository:
 
 ```bash
-gh secret   set OCLAB_DEPLOY_SSH --repo thenabbu/OpenSRM < /tmp/gha
-gh variable set OCLAB_HOST       --repo thenabbu/OpenSRM --body <address>
+gh secret   set DEPLOY_SSH_KEY --repo thenabbu/OpenSRM < /tmp/gha
+gh variable set DEPLOY_HOST    --repo thenabbu/OpenSRM --body <address>
 ```
 
-`OCLAB_HOST` is a variable, not text in the workflow, because this repository is
+`DEPLOY_HOST` is a variable, not text in the workflow, because this repository is
 public and the origin address is the one thing the Cloudflare-only ingress
 keeps private.
 
