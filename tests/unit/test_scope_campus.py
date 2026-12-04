@@ -168,6 +168,22 @@ def t_kv_rows_humanise_labels():
 
 
 # ── cards, ordering, newest-first ──────────────────────────────────────────
+def t_failed_op_renders_no_card():
+    """A fault entry is {err, err_ts} with no `data`. It must never become a
+    card: the renderer took `err` for a row title and printed
+    "permanent: no methodnumber known for getStudentAllOfferedJobs" on the
+    Campus tab, with the epoch in Details."""
+    fault = {"err": "permanent: no methodnumber known for getStudentAllOfferedJobs",
+             "err_ts": 1796401371}
+    scope = {"getStudentAllOfferedJobs": dict(fault), "getResumeUploads": dict(fault)}
+    assert campus_view(scope, {"placement"}) == {"show": False, "cards": []}
+    # a dead op beside a live one hides only its own card
+    scope["getLibraryTransaction"] = {"data": [{"book": "Dune"}], "ts": 1}
+    view = campus_view(scope, {"placement", "library"})
+    assert [c["title"] for c in view["cards"]] == ["Library"], view
+    assert "permanent" not in json.dumps(view), view
+
+
 def t_cards_in_contract_order():
     view = campus_view(SYNTHETIC_AS_SYNC, {"placement", "library", "campus"})
     titles = [c["title"] for c in view["cards"]]
@@ -304,6 +320,7 @@ TESTS = [
     ("notification documented names + fallback", t_notification_field_detection_and_fallback),
     ("hostel/transport kv humanised labels", t_kv_rows_humanise_labels),
     ("cards in contract order", t_cards_in_contract_order),
+    ("failed op renders no card", t_failed_op_renders_no_card),
     ("notifications newest-first", t_notifications_newest_first),
     ("full tab renders every value", t_rendered_full_tab_carries_every_value),
     ("placement/library/campus default-off, single-slug opt-in", t_campus_slugs_are_default_off),
