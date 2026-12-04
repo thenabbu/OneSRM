@@ -2,6 +2,45 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.1.1
+
+### What changed
+
+- **campus**: never render an op's fault text as a card
+
+## v3.1.0
+
+### What changed
+
+- **feedback**: fill the end-sem window; stop skipping teachers
+- **feedback**: state the rule once, group the plan by subject
+
+### Internal
+
+- **ci**: grant actions:write at the caller too, or Build & Push never starts
+- fail a push whose commit author is not the owner
+- pass the git log range as positional args, not a bare word
+- **e2e**: fees DUT dates follow the run, not a frozen deadline
+- rebuild dist with the CI toolchain
+- drop gzip sizes; they depend on the runner's zlib
+- **scope**: speak the accessendpoint REST transport the app moved to
+- **docker**: bump python:3.14-slim to the current digest
+
+## v3.0.1
+
+### What changed
+
+- **deploy**: retag the pulled image into the name compose reads
+
+### Internal
+
+- **ci**: pull the digest before inspecting it, or no release can publish
+- **ci**: merge needs always(), or the release image is never published
+- unbreak the docker check on every PR, and stop the SCOPE retry storm
+- **ci**: register the new suite in tests.yml and sort its imports
+- **ci**: let the release bot's own changelog PR through the promotion guard
+- mask the VERSION badge so a release bump is not a golden drift
+
 ## v3.0.0
 
 ### What changed
