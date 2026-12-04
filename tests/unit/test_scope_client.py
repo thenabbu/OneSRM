@@ -1,14 +1,17 @@
 """SCOPE foundation suite — client wire, feature toggles, m018, cold sync.
 
 Checks (mission contract):
-  - envelope byte-identity: build_envelope("getCummulativeAttendance", params)
-    reproduces the app's captured wire byte-exactly (tests/fixtures/
-    scope_flow18_envelope.txt = pcap app-capture-flows.txt FLOW 18; params
-    recovered by decrypting the fixture's own blob).
+  - wire: the reject sentinel — the 96-hex body the server sends for a
+    request it will not accept — decrypts ONE layer to a 32-character string
+    and must surface as ScopeAuthError, never as data.
   - blob AES round-trip (unicode + 1KB) and the FIPS-256 ECB known-answer
     vector the reference CLI self-checks with.
-  - login: uppercase netid + ALWAYS-empty password (backend ignores it); data_op wire order
-    {studentid: sid, **FINGERPRINT} in the app's key order.
+  - login: uppercase netid + ALWAYS-empty password (the backend checks a
+    password only when it is non-empty, so a stale stored one must never be
+    sent); data_op wire order {methodnumber, studentid, ipaddress, **device}.
+  - every op the sync can fetch has a methodnumber, except the placement
+    range and getStudentExamFeesDetails: those have no confirmed number, so
+    they must raise the PERMANENT fault (backoff) rather than guess.
   - enabled_features(): default / "all" / unknown-slug / "off"; ops_for()
     dedup; every FEATURES op exists in the 46-op catalog.
   - migration m018: fresh DB runs it (columns + defaults), re-runs are
@@ -24,7 +27,6 @@ no real credentials (fabricated netid — the repo is public, AGENTS.md).
 import atexit
 import json
 import os
-import re
 import shutil
 import sqlite3
 import sys
@@ -49,7 +51,6 @@ from app.scope import ops as OPS                # noqa: E402
 from app.scope import sync as SYNC              # noqa: E402
 from app import app as A                        # noqa: E402,F401  # boots create_app: DATA_DIR DB + full migration chain (m018)
 
-FIXTURE = Path(__file__).parent.parent / "fixtures" / "scope_flow18_envelope.txt"
 DBFILE = os.path.join(_td, "srm.db")
 NETID = "zz9999"                                # fabricated — repo is public
 OLD_SID = "A" * 96
@@ -76,16 +77,36 @@ def _scope_row():
     return row
 
 
-def t_envelope_byte_identity():
-    """FLOW 18 fixture: decrypt its blob, rebuild the envelope, bytes must match."""
-    fixture = FIXTURE.read_text()
-    m = re.search(r'<EncryptedData i:type="d:string">([0-9A-Fa-f]+)</EncryptedData>', fixture)
-    assert m, "fixture carries no EncryptedData blob"
-    inner = C.blob_decrypt(m.group(1))
-    params = dict(re.findall(r"<(\w+)>(.*?)</\1>", inner))
-    assert "studentid" in params and "deviceid" in params, f"inner did not decrypt: {inner[:80]!r}"
-    got = C.build_envelope("getCummulativeAttendance", params)
-    assert got == fixture, f"envelope diverged: {len(got)} vs {len(fixture)} bytes"
+# The live reject body: 96 hex the backend returns when it will not accept a
+# request (captured 2026-12-03, re-proven 2026-12-04). One AES layer down it is
+# the 32-char sentinel, NOT an envelope — so it must never reach a parser.
+SENTINEL_BODY = ("866F63C165E1880FFCA517D4B41D331B0717957FF58D28DE3B1106E37B04"
+                 "0586CFF7A49C63FFF5034CFC10C994C580FF")
+
+
+def t_sentinel_is_a_credential_fault():
+    """The reject body decrypts ONE layer to the sentinel -> ScopeAuthError.
+
+    This is also the crypto known-answer: a single AES pass over the live body
+    must produce exactly those 32 characters. If the key, the IV or the layer
+    order drifts, this fails before any network call.
+    """
+    assert C.unpad7(C.aes(C.KEYS["keyA"].encode(), C.IVS["ivA"].encode(),
+                          bytes.fromhex(SENTINEL_BODY), "CBC", dec=True)) \
+        == C.SENTINEL.encode(), "single-layer decrypt of the live body drifted"
+    try:
+        C._parse_reply(SENTINEL_BODY)
+        raised = None
+    except C.ScopeAuthError as e:
+        raised = str(e)
+    assert raised and "sentinel" in raised, raised
+    # a payload that is neither layer -> transport, not auth (must not relogin)
+    try:
+        C._parse_reply("00" * 48)
+        raised = None
+    except C.ScopeTransportError as e:
+        raised = str(e)
+    assert raised and "undecodable" in raised, raised
 
 
 def t_blob_roundtrip():
@@ -112,19 +133,20 @@ def t_login_sends_uppercase_netid_and_no_password():
     rejection. Pin it so nobody "fixes" the transform back.
     """
     seen = {}
-    orig = C.soap_call
+    orig = C.rest_call
 
-    def fake(op, params):
+    def fake(payload, op):
         seen["op"] = op
-        seen["params"] = dict(params)
+        seen["params"] = dict(payload)
         return {"studentid": 709245, "sid": "ab" * 48}
 
-    C.soap_call = fake
+    C.rest_call = fake
     try:
         res = C.login("ng2776", "hunter2")
     finally:
-        C.soap_call = orig
+        C.rest_call = orig
     assert seen["op"] == "getStudentLogin"
+    assert seen["params"]["methodnumber"] == 1, seen["params"]
     assert seen["params"]["username"] == "NG2776", seen["params"]
     assert seen["params"]["password"] == "", seen["params"]
     assert res["sid"] == "ab" * 48 and res["studentid"] == "709245"
@@ -136,8 +158,8 @@ def t_login_sends_uppercase_netid_and_no_password():
 
 def t_login_rejects_no_sid():
     """A login answer without sid is a credential rejection, not silent None."""
-    orig = C.soap_call
-    C.soap_call = lambda op, params: {"message": "Invalid NetID or Password"}
+    orig = C.rest_call
+    C.rest_call = lambda payload, op: {"Message": "Invalid NetID or Password"}
     try:
         try:
             C.login("ng2776", "wrong")
@@ -145,28 +167,34 @@ def t_login_rejects_no_sid():
         except C.ScopeAuthError as e:
             raised = str(e)
     finally:
-        C.soap_call = orig
+        C.rest_call = orig
     assert raised and "Invalid NetID or Password" in raised, raised
 
 
 def t_data_op_wire_order():
-    """{studentid: sid, **FINGERPRINT} in app wire order, sid never numeric."""
-    seen = {}
-    orig = C.soap_call
+    """{methodnumber, studentid, ipaddress, **device} in the captured order.
 
-    def fake(op, params):
+    `ipaddress` is the one key whose ABSENCE breaks the call: without it every
+    data op answers {Status: Error} with no data (measured 2026-12-04), while
+    an empty value is accepted.
+    """
+    seen = {}
+    orig = C.rest_call
+
+    def fake(payload, op):
         seen["op"] = op
-        seen["params"] = dict(params)
+        seen["params"] = dict(payload)
         return {"ok": 1}
 
-    C.soap_call = fake
+    C.rest_call = fake
     try:
         C.data_op("getHourwiseAttendance", "SID96")
     finally:
-        C.soap_call = orig
-    want = ["studentid", "deviceid", "androidversion", "model", "sdkversion",
-            "appversion", "androidorios", "parentflag"]
+        C.rest_call = orig
+    want = ["methodnumber", "studentid", "ipaddress", "deviceid", "androidversion",
+            "model", "sdkversion", "appversion", "androidorios", "parentflag"]
     assert list(seen["params"]) == want, list(seen["params"])
+    assert seen["params"]["methodnumber"] == 12, seen["params"]
     assert seen["params"]["studentid"] == "SID96"
 
 
@@ -566,29 +594,65 @@ def t_sync_hot_cold_split():
     assert not (set(two_h) & SYNC.COLD_OPS), "cold op re-fetched at 2h"
 
 
-def t_dispatch_fault_is_permanent_not_transport():
-    """A 'Cannot find dispatch method' fault names a missing op, not a dead
-    upstream: it must be a plain ScopeError so the run survives it."""
-    fault = (b'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
-             b'<soap:Body><soap:Fault><faultcode>soap:Server</faultcode>'
-             b'<faultstring>Cannot find dispatch method for '
-             b'{http://ws.fipl.com/}getStudentExamFeesDetails</faultstring>'
-             b'</soap:Fault></soap:Body></soap:Envelope>')
+# Ops with no confirmed methodnumber on this transport. The placement range
+# (31-41) answers on the server but has no builder in 14.6.7, so no number can
+# be assigned without guessing; getStudentExamFeesDetails was unpublished
+# before the move (the portal fee page is the dues authority now).
+UNMAPPED = frozenset({
+    "getStudentAllOfferedJobs", "getStudentPlacementRequired", "getJobCriteria",
+    "getJobQuestions", "getResumeUploads", "getWillingnessRejectReasons",
+    "getPlacementRegistrationDetailsList", "getPlacementWillingnessRegistrationOpen",
+    "getStudentExamFeesDetails",
+})
+
+
+def t_unknown_op_is_permanent_not_transport():
+    """An op with no methodnumber is a PERMANENT fault: sync stamps a backoff
+    and keeps going. Raising transport would abort the run and freeze
+    freshness; guessing a number would store another screen's payload."""
     try:
-        C._checked_text(200, fault)
+        C.data_op("getStudentAllOfferedJobs", "SID96")
+        raised = None
     except C.ScopeTransportError as e:
-        raise AssertionError(f"dispatch fault read as transport: {e}")
+        raise AssertionError(f"unmapped op read as transport: {e}")
     except C.ScopeError as e:
-        assert "permanent" in str(e), e
-    else:
-        raise AssertionError("dispatch fault did not raise")
-    # an ordinary SOAP fault is still transport: that pass must not regress
-    try:
-        C._checked_text(200, b'<faultstring>Service unavailable</faultstring>')
-    except C.ScopeTransportError:
-        pass
-    else:
-        raise AssertionError("ordinary SOAP fault no longer transport")
+        raised = str(e)
+    assert raised and "permanent" in raised, raised
+
+
+def t_every_synced_op_has_a_methodnumber():
+    """Every op the sync can fetch maps to a methodnumber, except the ones we
+    deliberately refuse to guess. A new FEATURES op with no number would
+    silently back off forever, so pin the exception list."""
+    synced = set(OPS.ops_for(set(OPS.FEATURES)))
+    missing = synced - set(C.OP_METHODS)
+    assert missing == UNMAPPED, f"unexpected sync ops without a number: {sorted(missing - UNMAPPED)}"
+    # a mapped op must never collide on its number
+    nums = [n for op, n in C.OP_METHODS.items() if op != "getStudentLogin"]
+    assert len(nums) == len(set(nums)), "two ops share a methodnumber"
+
+
+def t_credit_op_numbers_follow_payload_shape():
+    """The two completion-status names read BACKWARDS, so pin the numbers
+    against the payloads the SOAP ops actually returned: `course-status.json`
+    carries requiredcredits/acquiredcredits (the credits op, method 20) and
+    `program-subjects.json` carries grade/credit/completedmonthandyear (the
+    completion rows, method 19). Swapping them shows "0/0 credits earned" to
+    every student while every endpoint still answers 200 — the fault is silent,
+    which is why it is pinned here rather than trusted to a name.
+    """
+    import json
+    import pathlib
+    fx = pathlib.Path(__file__).parent.parent / "fixtures" / "scope"
+    credits = json.loads((fx / "course-status.json").read_text())
+    completion = json.loads((fx / "program-subjects.json").read_text())
+    assert "requiredcredits" in credits[0], "credits fixture changed shape"
+    assert "requiredcredits" not in completion[0], "completion fixture changed shape"
+    assert C.OP_METHODS["getSubCategoryWiseStatus"] == 20, "credits op moved off method 20"
+    assert C.OP_METHODS["getProgramSubCategoryWiseSubjects"] == 19, \
+        "completion-rows op moved off method 19"
+    # semester credits keep their own op, and must not collapse into either
+    assert C.OP_METHODS["getSubCategorySemesterWiseStatus"] == 21
 
 
 def t_dead_op_backs_off_instead_of_looping():
@@ -603,7 +667,7 @@ def t_dead_op_backs_off_instead_of_looping():
     def fake(op, sid):
         calls.append(op)
         if op == "getStudentExamFeesDetails":
-            raise C.ScopeError("SOAP permanent fault: Cannot find dispatch method")
+            raise C.ScopeError("permanent: no methodnumber known for getStudentExamFeesDetails")
         return {"op": op}
 
     SYNC.data_op = fake
@@ -628,12 +692,12 @@ def t_dead_op_backs_off_instead_of_looping():
 
 
 TESTS = [
-    ("envelope byte-identity vs pcap FLOW 18", t_envelope_byte_identity),
+    ("reject sentinel -> credential fault (live body)", t_sentinel_is_a_credential_fault),
     ("blob AES round-trip (unicode + 1KB)", t_blob_roundtrip),
     ("FIPS-256 ECB known-answer vector", t_fips_kat),
     ("login: uppercase netid, empty password", t_login_sends_uppercase_netid_and_no_password),
     ("login without sid = credential rejection", t_login_rejects_no_sid),
-    ("data_op wire order {studentid, **FINGERPRINT}", t_data_op_wire_order),
+    ("data_op wire order {methodnumber, studentid, ipaddress, **device}", t_data_op_wire_order),
     ("enabled_features default env", t_features_default_env),
     ("enabled_features 'all'", t_features_all),
     ("enabled_features unknown slug ignored", t_features_unknown_slug_ignored),
@@ -653,7 +717,9 @@ TESTS = [
     ("sync fetches ops concurrently (pool overlaps them)", t_sync_fetches_concurrently),
     ("sync has no inter-op pacing", t_sync_no_inter_op_pacing),
     ("sync hot/cold split: 30min hot, 24h cold", t_sync_hot_cold_split),
-    ("dispatch fault is permanent, not transport", t_dispatch_fault_is_permanent_not_transport),
+    ("unmapped op is a permanent fault, not transport", t_unknown_op_is_permanent_not_transport),
+    ("every synced op has a methodnumber (or is pinned unmapped)", t_every_synced_op_has_a_methodnumber),
+    ("credit/completion ops are not swapped (payload-shaped pin)", t_credit_op_numbers_follow_payload_shape),
     ("dead op backs off instead of looping", t_dead_op_backs_off_instead_of_looping),
 ]
 

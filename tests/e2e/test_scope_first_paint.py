@@ -103,7 +103,7 @@ def _make_blob(op_names):
     """A finished sync's blob for exactly `op_names`: {op: {"data", "ts"}}.
 
     Each entry is a BARE payload (sync.py stores `{"data": <the op's own
-    Data>, "ts": ...}`) — wrapping the SOAP envelope here makes every view
+    Data>, "ts": ...}`) — wrapping the API envelope here makes every view
     model read the wrong level and return None, hiding the nav with a
     perfectly "complete" blob.
     """
