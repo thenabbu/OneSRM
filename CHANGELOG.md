@@ -2,6 +2,12 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.1.2
+
+### Internal
+
+- batch dependabot action bumps and clear four web advisories
+
 ## v3.1.1
 
 ### What changed
