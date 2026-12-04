@@ -1,66 +1,71 @@
-"""SCOPE SOAP client — zero-dep port of the live-verified CLI reference.
+"""SCOPE backend client — the accessendpoint REST transport (SCOPE 14.6.7+).
 
-Provenance: every constant, the embedded AES, the byte-exact 7-slot envelope
-and the double-AES wire format are ported from
-fixtures/scope_cli_reference.py (mission dir scope-integration) — the impl
-live-verified against the real backend 2026-10-18. Stdlib only (urllib);
-pycryptodome deliberately NOT used (the reference's embedded AES is proven).
+The SOAP servlet this module used to speak to (`.../StudentAndroid?wsdl`) is
+retired: it answers HTTP 404. The app now posts to one encrypted endpoint and
+picks the operation with an integer `methodnumber`.
 
-Wire: POST https://scopemobileapp.srmist.edu.in/evarsitywebservice/
-      StudentAndroid?wsdl  (SOAP 1.1, 46 ops)
-  enc: hex( AES(kA,iA, pad(utf8( hex( AES(kB,iB, pad(inner)) )))) )
-  The reference CLI hex-codes the intermediate stage lowercase; the real app
-  sends UPPERCASE hex at both stages — port emits uppercase, which reproduces
-  the captured app wire byte-exactly (pcap app-capture-flows.txt FLOW 18, the
-  envelope byte-identity test). The server's hex decode is case-insensitive
-  either way.
+Wire, recovered from a capture of the real app (2026-12-03) and re-proven live
+2026-12-04 against ng2776:
+  POST https://scopemobileapp.srmist.edu.in/evarsitywebservice/api/student/accessendpoint
+  inner = Dart Map.toString()   "{methodnumber: 9, studentid: <sid>, ...}"
+  body  = hex( AES(kA,iA, pad( hex( AES(kB,iB, pad(inner)) ) )) )   # B inside, A out
+  reply = the same double AES around JSON {Status, Message, Data} or a bare list
 
-Faults raise, never return error dicts, so the sync layer can tell a
-credential fault (relogin) from a transport fault (abort run):
-  ScopeAuthError      — empty 200 body, or a NumberFormatException SOAP fault
-                        (the server's "bad/missing sid" signature)
-  ScopeTransportError — network error, non-200, any other fault, garbage body
-No retry loops here: the caller (app.scope.sync) decides retries.
+`inner` is a Dart map string: keys and values are UNQUOTED. Sending JSON with
+quotes makes the server answer its reject sentinel — a fixed 96-hex body that
+decrypts ONE layer to 32 ASCII characters, not the envelope.
+
+Faults raise, never return error dicts, so sync can tell three cases apart:
+  ScopeAuthError      — the reject sentinel, or a login answer with no sid.
+                        Caller re-logins once and retries that op.
+  ScopeTransportError — network error, non-200, undecodable ciphertext.
+                        Caller aborts the run and keeps what landed.
+  ScopeError          — a permanent op fault, e.g. no methodnumber is known for
+                        the op. Caller stamps a backoff instead of retrying.
+
+Payload keys did not change with the transport: the live 2026-12-04 sweep and
+tests/fixtures/scope-*.json agree field for field, so no view changed.
 """
-import base64
-import html
 import json
-import re
 import time
 import urllib.error
 import urllib.request
 
-ENDPOINT = "https://scopemobileapp.srmist.edu.in/evarsitywebservice/StudentAndroid?wsdl"
+ENDPOINT = "https://scopemobileapp.srmist.edu.in/evarsitywebservice/api/student/accessendpoint"
 TIMEOUT_S = 30
 
-# Device profile — app wire order (scanfp 0x5ddd30 in the Dart AOT snapshot):
-# deviceid, androidversion, model, sdkversion, appversion, androidorios,
-# parentflag. Same values as the reference CLI (they are proven live).
+# Device block every call carries. The server does not bind these values, but
+# every KEY must be present: dropping `ipaddress` makes each data op answer
+# {Status: Error} with no data (measured 2026-12-04). An empty IP is accepted,
+# so no public-IP lookup is needed.
 FINGERPRINT = {
-    "deviceid": "fb71e3b87d5c9a2e", "androidversion": "13",
-    "model": "Redmi A2", "sdkversion": "33",
-    "appversion": "3.0.9", "androidorios": "1",
-    "parentflag": "0",
+    "ipaddress": "",
+    "deviceid": "emu64xa", "androidversion": "14",
+    "model": "sdk_gphone64_x86_64", "sdkversion": "34",
+    "appversion": "14.6", "androidorios": "1", "parentflag": "0",
 }
 
-# AES-256 key/IV pairs recovered from the APK's libapp.so — see
-# fixtures/scope_cli_reference.py (mission dir scope-integration) for
-# provenance and the live verification record.
+# AES-256 key/IV pairs recovered from the APK's libapp.so, unchanged since the
+# SOAP era (verified live 2026-12-03). Same pair the captured app sends.
 KEYS = {"keyA": "am_82Eh.8_dJ)aa/srsud9k6>?SN/m@1",
         "keyB": "bkk5%OcK8^srar!r6RN1B7T@U8sKSud1"}
 IVS = {"ivA": "s<it<4PSLDharJ1>", "ivB": "sbgmK4321%aXSEU1"}
 
+# The server's "I did not accept that request" body: 96 hex -> ONE AES layer ->
+# this 32-char string (proven live; the app shows "Unexpected Error Occurred").
+SENTINEL = "08F99AFAC62D553A10DE4F34DB0C0182"
+
 
 class ScopeError(Exception):
-    """Base for every SCOPE call failure (fault-shaped responses, network)."""
+    """Base for every SCOPE call failure."""
 
 
 class ScopeAuthError(ScopeError):
-    """Credential-shaped fault — the sid is stale/invalid; caller re-logins."""
+    """Credential-shaped reply — the sid is stale/invalid or login was rejected."""
 
 
 class ScopeTransportError(ScopeError):
-    """Network/HTTP/SOAP fault — caller aborts the run, keeps stored data."""
+    """Network/HTTP/decode fault — the caller aborts the run, keeps stored data."""
 
 
 # ------------------------------------------------------------ embedded AES
@@ -232,65 +237,108 @@ def aes(key, iv, data, mode, dec=False):
     raise ValueError(f"unsupported mode {mode} (port keeps ECB+CBC only)")
 
 
-# ------------------------------------------------------- envelope / crypto
-def build_inner(op, params):
-    return "".join(f"<{k}>{html.escape(str(v), quote=False)}</{k}>" for k, v in params.items())
+# ------------------------------------------------------- operation dispatch
+# SOAP-era op name -> `methodnumber`. Op names never touch the wire; only the
+# integer does. 1-23 and 45 are the app's own builders, cross-checked against
+# live calls. Codes 31-41 answer on the server but have no builder in 14.6.7
+# and no confirmed screen, so the placement ops stay OUT: guessing a number
+# would store another screen's payload under the wrong key. Unmapped ops raise
+# the permanent fault, which makes sync back off instead of retrying forever.
+OP_METHODS = {
+    "getStudentLogin": 1,
+    "getParentLogin": 2,
+    "getPersonalDetails": 6,
+    "getFeeDetails": 7,
+    "getFinanceDetails": 8,
+    "getSubjectwiseAttendance": 9,
+    "getCummulativeAttendance": 10,
+    "getInternalMarkDetails": 11,
+    "getHourwiseAttendance": 12,
+    "getExamDetails": 13,
+    "getHostelDetails": 14,
+    "getTransportDetails": 15,
+    "getLibraryTransaction": 16,
+    "getSubjects": 17,
+    "getViewNotificationListJson": 18,
+    # These two SOAP names read BACKWARDS, so the number can only be settled by
+    # payload shape, never by the name: `getSubCategoryWiseStatus` is the
+    # credits op (returns requiredcredits/acquiredcredits = method 20), while
+    # `getProgramSubCategoryWiseSubjects` is the completion-rows op (returns
+    # grade/credit/completedmonthandyear = method 19). Swapping them renders
+    # "0/0 credits earned" for every student (measured 2026-12-04).
+    "getProgramSubCategoryWiseSubjects": 19,
+    "getSubCategoryWiseStatus": 20,
+    "getSubCategorySemesterWiseStatus": 21,
+    "getStudentExamProvisionalResult": 22,
+    "getStudentExamRevaluationResult": 23,
+    "getInternalMarkBreakupDetails": 45,
+}
+
+
+# ---------------------------------------------------------------- wire body
+def dart_map(d):
+    """Dart `Map.toString()`: `{key: value, ...}` with no quotes anywhere.
+    The server parses this shape, not JSON — a quoted key earns the sentinel."""
+    return "{" + ", ".join(f"{k}: {v}" for k, v in d.items()) + "}"
 
 
 def blob_encrypt(inner: str) -> str:
-    """hex( AES(kA,iA, pad(utf8( hex( AES(kB,iB, pad(inner)) )))) ) — uppercase
-    hex at both stages, byte-exact vs the app's captured wire (FLOW 18)."""
-    kA, iA = KEYS["keyA"].encode(), IVS["ivA"].encode()
-    kB, iB = KEYS["keyB"].encode(), IVS["ivB"].encode()
-    stage1 = aes(kB, iB, pad7(inner.encode()), "CBC")
-    stage2 = aes(kA, iA, pad7(stage1.hex().upper().encode()), "CBC")
-    return stage2.hex().upper()
+    """hex(AES(kA,iA, pad(hex(AES(kB,iB, pad(inner)))))) — keyB inside, keyA
+    outside, uppercase hex at both stages like the captured app body."""
+    stage1 = aes(KEYS["keyB"].encode(), IVS["ivB"].encode(), pad7(inner.encode()), "CBC")
+    return aes(KEYS["keyA"].encode(), IVS["ivA"].encode(),
+               pad7(stage1.hex().upper().encode()), "CBC").hex().upper()
 
 
 def blob_decrypt(hextext: str) -> str:
-    """Reverse of blob_encrypt (responses come as HEX in <return>;
-    hex decoding is case-insensitive, so legacy lowercase blobs still read)."""
-    kA, iA = KEYS["keyA"].encode(), IVS["ivA"].encode()
-    kB, iB = KEYS["keyB"].encode(), IVS["ivB"].encode()
-    p1 = unpad7(aes(kA, iA, bytes.fromhex(hextext.strip()), "CBC", dec=True))
-    p2 = unpad7(aes(kB, iB, bytes.fromhex(p1.decode("ascii")), "CBC", dec=True))
+    """Reverse of blob_encrypt, A then B (responses are hex in the body)."""
+    p1 = unpad7(aes(KEYS["keyA"].encode(), IVS["ivA"].encode(),
+                    bytes.fromhex(hextext.strip()), "CBC", dec=True))
+    p2 = unpad7(aes(KEYS["keyB"].encode(), IVS["ivB"].encode(),
+                   bytes.fromhex(p1.decode("ascii")), "CBC", dec=True))
     return p2.decode("utf-8")
 
 
-def build_envelope(op, params):
-    inner = build_inner(op, params)
-    blob = blob_encrypt(inner)
-    # byte-exact 7-slot join of the app's envelope fn (AOT 0x5dbec0): no xml
-    # declaration, undeclared i:/d: prefixes, EncryptedData as the ONLY child,
-    # trailing "\n    " — locked by the FLOW 18 byte-identity test.
-    return ('    <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:exam="http://ws.fipl.com/">\n'
-            '      <soapenv:Header/>\n      <soapenv:Body>\n'
-            f'        <exam:{op}>\n'
-            f'            <EncryptedData i:type="d:string">{blob}</EncryptedData>\n'
-            f'        </exam:{op}>\n      </soapenv:Body>\n    </soapenv:Envelope>\n    ')
+def _blob_decrypt_single(hextext: str) -> str:
+    """One layer only — the shape of the reject sentinel, not of a payload."""
+    return unpad7(aes(KEYS["keyA"].encode(), IVS["ivA"].encode(),
+                      bytes.fromhex(hextext.strip()), "CBC", dec=True)).decode("utf-8", "replace")
+
+
+def _parse_reply(text: str):
+    """Decrypted reply -> parsed JSON. The payload is double-AES; the reject
+    sentinel is single-AES, so both layers are tried before giving up."""
+    for decrypt in (blob_decrypt, _blob_decrypt_single):
+        try:
+            payload = decrypt(text)
+        except Exception:
+            continue
+        if payload.strip() == SENTINEL:
+            raise ScopeAuthError("backend rejected the request (sentinel body)")
+        try:
+            return json.loads(payload)
+        except ValueError:
+            continue
+    raise ScopeTransportError(f"undecodable reply: {text[:64]!r}")
 
 
 # ---------------------------------------------------------------- transport
-def _post(env, op):
-    """(status, body). Non-200 with a body comes back for fault parsing;
-    network errors raise ScopeTransportError. NO Accept-Encoding: gzip —
-    the server gzips and urllib cannot decode it."""
-    hdrs = {
-        "Content-Type": "text/xml; charset=utf-8",
-        "User-Agent": "Dart/3.12 (dart:io)",
-        "SOAPAction": f'"http://ws.fipl.com/{op}"',
-    }
-    req = urllib.request.Request(ENDPOINT, data=env.encode(), headers=hdrs)
+def _post(payload, op):
+    """(reply hex). Network errors raise ScopeTransportError. NO
+    Accept-Encoding: gzip — the server gzips and urllib cannot decode it."""
+    hdrs = {"Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "Dart/3.14 (dart:io)"}
+    req = urllib.request.Request(ENDPOINT, data=blob_encrypt(dart_map(payload)).encode(),
+                                 method="POST", headers=hdrs)
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-            out = r.status, r.read()
-            _record(op, out[0], time.monotonic() - t0, "ok" if out[0] == 200 else "http_error")
+            out = r.read().decode("utf-8", "replace")
+            _record(op, r.status, time.monotonic() - t0, "ok")
             return out
     except urllib.error.HTTPError as e:
-        out = e.code, e.read()  # SOAP faults ride 500 — parse the body below
-        _record(op, out[0], time.monotonic() - t0, "http_error")
-        return out
+        _record(op, e.code, time.monotonic() - t0, "http_error")
+        raise ScopeTransportError(f"HTTP {e.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         _record(op, 0, time.monotonic() - t0, "transport_error")
         raise ScopeTransportError(f"network: {e}") from e
@@ -298,114 +346,57 @@ def _post(env, op):
 
 def _record(op, status, seconds, outcome):
     """One SCOPE round trip into metrics. Labels stay bounded: `op` is the
-    fixed SOAP method set (~12 names) and outcome is one of three literals —
+    fixed op-name set (~23 names) and outcome is one of three literals —
     never a netid, never a fault string (PII-free by construction)."""
     from .. import metrics
     metrics.inc("opensrm_scope_calls_total", op=op, outcome=outcome)
     metrics.observe("opensrm_scope_call_duration_seconds", seconds, op=op)
 
 
-def _checked_text(status, body):
-    """Raise on any fault-shaped response, else return the decoded body."""
-    text = body.decode("utf-8", "replace")
-    if not text.strip():
-        # empty-200 is the server's credential/filter rejection signature
-        if status == 200:
-            raise ScopeAuthError("empty 200 body (credential/filter rejection)")
-        raise ScopeTransportError(f"HTTP {status} with empty body")
-    m = re.search(r"<faultstring>(.*?)</faultstring>", text, re.S)
-    if m:
-        msg = html.unescape(m.group(1)).strip()
-        if "NumberFormatException" in msg:
-            raise ScopeAuthError(f"SOAP credential fault: {msg}")
-        # A fault naming a method the service does not publish is PERMANENT:
-        # the upstream answered, this op just no longer exists. Raising it as
-        # a transport fault aborted the whole run, and an aborted run never
-        # stamps freshness — so one dead op froze every account at
-        # scope_fetched_at=0 and re-synced on every page visit (2026-11-30).
-        if "Cannot find dispatch method" in msg:
-            raise ScopeError(f"SOAP permanent fault: {msg}")
-        raise ScopeTransportError(f"SOAP fault: {msg}")
-    if status != 200:
-        raise ScopeTransportError(f"HTTP {status}: {text[:200]}")
-    return text
-
-
-def _parse_return(text):
-    m = re.search(r"<return[^>]*>(.*?)</return>", text, re.S)
-    if not m:
-        raise ScopeTransportError(f"unrecognized response: {text[:200]}")
-    payload = html.unescape(m.group(1)).strip()
-    if re.fullmatch(r"[0-9A-Fa-f]+", payload) and len(payload) % 32 == 0:
-        try:
-            return json.loads(blob_decrypt(payload))
-        except ScopeError:
-            raise
-        except Exception as e:
-            raise ScopeTransportError(f"response decrypt failed: {e}") from e
-    try:
-        return json.loads(payload)
-    except ValueError:
-        return payload  # plain-text payload (e.g. an error sentence) is data
-
-
-def soap_call(op, params):
-    """One SOAP round trip -> parsed JSON (dict/list) or plain-text payload.
-    Raises ScopeAuthError / ScopeTransportError on fault-shaped responses."""
-    status, body = _post(build_envelope(op, params), op)
-    return _parse_return(_checked_text(status, body))
+def rest_call(payload, op):
+    """One accessendpoint round trip -> parsed JSON (dict or list).
+    Raises ScopeAuthError / ScopeTransportError on fault-shaped replies."""
+    return _parse_reply(_post(payload, op))
 
 
 # ------------------------------------------------------------------ session
 def login(netid, password=None):
-    """getStudentLogin -> {"studentid", "sid", "raw"}.
+    """methodnumber 1 -> {"studentid", "sid", "raw"}.
 
-    The endpoint does NOT validate a password: measured against the live
-    backend 2026-10-28, an EMPTY password field returns a valid 96-hex sid
-    while the account's real password, a wrong one, or the netid itself all
-    come back "Invalid NetID or Password". It authenticates on NetID alone
-    and treats any non-empty password as a credential check it fails.
+    The password field is deliberately sent EMPTY. The backend checks a
+    password only when it is non-empty: empty (or whitespace) returns a valid
+    96-hex sid, while the real password, a wrong one, or the netid itself all
+    come back "Invalid NetID or Password". A stale stored portal password must
+    therefore never be able to break the SCOPE session.
 
-    So the password is deliberately NOT sent. `password` is accepted and
-    ignored to keep every existing caller working (login/refresh pass the
-    portal password; the sync path passes the decrypted one).
+    `password` is accepted and ignored so every existing caller keeps working
+    (login/refresh pass the portal password; the sync path passes the
+    decrypted one).
     """
-    p = dict(FINGERPRINT)
-    p.update({"username": netid.upper(), "password": "", "accesstoken": ""})
-    res = soap_call("getStudentLogin", p)
+    p = {"methodnumber": 1, "username": netid.upper(), "password": "",
+         "accesstoken": "x"}
+    p.update(FINGERPRINT)
+    res = rest_call(p, "getStudentLogin")
     if not isinstance(res, dict):
-        raise ScopeAuthError(f"login response not JSON: {str(res)[:200]}")
+        raise ScopeAuthError(f"login response not an object: {str(res)[:200]}")
     sid = res.get("sid")
     if not sid:
-        msg = res.get("message") or res.get("Message") or res.get("error") or res
+        msg = res.get("Message") or res.get("message") or res
         raise ScopeAuthError(f"login rejected: {str(msg)[:200]}")
-    studentid = ""
-    for k in ("studentid", "Studentid", "studentID", "studentId"):
-        if res.get(k):
-            studentid = str(res[k])
-            break
-    return {"studentid": studentid, "sid": str(sid), "raw": res}
+    # The login payload carries studentid 0; the real numeric id is in method 6
+    # (`me`). Nothing reads scope_studentid today, so store "" rather than 0.
+    studentid = res.get("studentid")
+    return {"studentid": "" if not studentid else str(studentid),
+            "sid": str(sid), "raw": res}
 
 
 def data_op(op, sid, extra=None):
-    """Data op with the login-issued sid in the <studentid> slot (proven by
-    the FLOW 18 capture) + the device profile in app wire order."""
-    p = {"studentid": sid, **FINGERPRINT}
-    if extra:
-        p.update(extra)
-    return soap_call(op, p)
-
-
-def photo(numeric_studentid):
-    """getStudentPhoto(arg0=raw numeric id) -> jpeg bytes. arg0 bypasses the
-    credential decode, so no sid needed; fingerprint rides along exactly like
-    the reference CLI's proven raw call."""
-    status, body = _post(build_envelope("getStudentPhoto", {**FINGERPRINT, "arg0": str(numeric_studentid)}), "getStudentPhoto")
-    _checked_text(status, body)
-    m = re.search(rb"<return[^>]*>(.*?)</return>", body, re.S)
-    if not m:
-        raise ScopeTransportError("no <return> photo payload")
-    data = base64.b64decode(re.sub(rb"<[^>]+>", b"", m.group(1)).strip())
-    if not data:
-        raise ScopeTransportError("empty photo payload")
-    return data
+    """Data op: the login-issued sid in the `studentid` slot, the device block,
+    then any per-op params (`subjectid` for method 45)."""
+    method = OP_METHODS.get(op)
+    if method is None:
+        raise ScopeError(f"permanent: no methodnumber known for {op} on this transport")
+    p = {"methodnumber": method, "studentid": sid}
+    p.update(FINGERPRINT)
+    p.update(extra or {})
+    return rest_call(p, op)

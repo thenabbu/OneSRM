@@ -112,7 +112,7 @@ NODES = {
     # right: the two SRM systems this app reads
     "portal":   cell("D", "1", "external", "SRM student portal", ["HTML · captcha"]),
     "proxy":    cell("D", "2", "optional", "Egress proxy", ["when configured"]),
-    "scope":    cell("D", "4", "external", "SCOPE backend", ["SOAP · double AES"]),
+    "scope":    cell("D", "4", "external", "SCOPE backend", ["REST · double AES"]),
     # centre: the app, one vertical spine
     "edge":     cell("B", "1", "external", "Cloudflare edge", ["HTTPS"]),
     "routes":   cell("B", "2", "backend", "Flask routes + views",
@@ -147,7 +147,7 @@ EDGES = [
     ("e6",  "pipeline", "portal",   "solid",  "link",  "DIRECT",       "left",  True, 560),
     ("e7",  "pipeline", "proxy",    "dashed", "link",  "WHEN SET",     "left",  False, 560),
     ("e8",  "proxy",    "portal",   "dashed", "link",  None,           None,    False),
-    ("e9",  "scopec",   "scope",    "solid",  "link",  "SOAP",         "left",  True,  560),
+    ("e9",  "scopec",   "scope",    "solid",  "link",  "REST",         "left",  True,  560),
     ("e13", "access",   "store",    "solid",  "muted", "READ + WRITE", "above", True),
     ("e10", "routes",   "scopec",   "solid",  "muted", None,           None,    True),
     ("e11", "scopec",   "parsers",  "solid",  "muted", None,           None,    False),
@@ -474,7 +474,7 @@ DESC = ("Your browser reaches the OpenSRM container through the Cloudflare edge,
         "island bundle that hydrates one panel inside each server-rendered page. Inside the container, "
         "Flask routes hand work to two independent sources: the portal pipeline, which fetches the SRM "
         "student portal directly or through the optional egress proxy, and the SCOPE client, which "
-        "calls the SOAP backend behind SRM's mobile app. Both feed the parsers, everything is "
+        "calls the REST backend behind SRM's mobile app. Both feed the parsers, everything is "
         "written through one data-access layer into the SQLite store, and the routes render pages "
         "from that store.")
 

@@ -412,14 +412,14 @@ label reaches any observability asset):
 |---|---|
 | HTTP | `opensrm_http_requests_total`, `opensrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
 | Sync | `opensrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
-| SCOPE | `opensrm_scope_calls_total`, `opensrm_scope_call_duration_seconds` — per SOAP operation, three literal outcomes (ok / http_error / transport_error) |
+| SCOPE | `opensrm_scope_calls_total`, `opensrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
 | Push | `opensrm_push_send_total`, `opensrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `opensrm_push_tick_total`, `opensrm_push_tick_last_success_timestamp_seconds` |
 | Database | `opensrm_db_queries_total`, `opensrm_db_query_duration_seconds` (by leading SQL verb), `opensrm_db_size_bytes`, `opensrm_db_wal_bytes`, `opensrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
 | Users | `opensrm_events_total` (event, target, uid), `opensrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
 | Tabs | `opensrm_events_total{event="tab_view"}`, `opensrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
 | Sync cost | `opensrm_sync_phase_duration_seconds` (phase=portal|scope|persist), `opensrm_sync_phase_ops_total` — one sync split by data source |
 | Wait time | `opensrm_login_duration_seconds` (a cold first login), `opensrm_refresh_duration_seconds{kind}` (cache / joined / joined_timeout / synced / synced_failed) — a first login and a cache-hit refresh are different experiences, so they are never averaged together |
-| SCOPE per op | `opensrm_scope_op_duration_seconds{op}`, `opensrm_scope_op_total{op,outcome}` — which SOAP operation owns the seconds, and how each one ended |
+| SCOPE per op | `opensrm_scope_op_duration_seconds{op}`, `opensrm_scope_op_total{op,outcome}` — which SCOPE operation owns the seconds, and how each one ended |
 | Product | `opensrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
 | Visits & items | `opensrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `opensrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
 | Storage & freshness | `opensrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `opensrm_last_sync_age_seconds`, `opensrm_last_usage_event_age_seconds` |
@@ -648,7 +648,7 @@ wrong:
 - **Preflight fates** — ready / consumed / wasted / busy / failed in the
   captcha pre-warm path. High `wasted` = pre-warming sessions nobody uses.
 
-**SCOPE SOAP backend** (second data source; failures surface as empty tabs)
+**SCOPE backend** (second data source; failures surface as empty tabs)
 - **Calls/min by operation** and **Outcome split** — ok / http_error /
   transport_error. `transport_error` = host unreachable or timed out;
   `http_error` = it answered with a fault.
