@@ -150,7 +150,13 @@ def campus_view(scope, features):
 
     def op(name):
         entry = scope.get(name)
-        if isinstance(entry, dict) and "data" in entry:  # sync writes {data, ts}
+        if isinstance(entry, dict):
+            # sync writes {data, ts} on success and {err, err_ts} on a fault.
+            # A fault has no payload, and its text is ours, not the student's:
+            # returning the entry whole made the renderer read `err` as a row
+            # title and print "permanent: no methodnumber known…" on the Campus
+            # tab. Same rule as fees.py:data_of. Bare payloads (rows written
+            # before sync wrapped them) still pass through.
             return entry.get("data")
         return entry
 
