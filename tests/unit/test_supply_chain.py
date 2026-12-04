@@ -220,6 +220,23 @@ from pathlib import Path as _P
 _wf = sorted(p.name for p in (R / ".github/workflows").glob("*.yml"))
 check("only one workflow deploys (cd-production.yml)",
       "cd-production.yml" in _wf and "deploy.yml" not in _wf, str(_wf))
+# Prod and staging are two services in ONE compose project on ONE host. Separate
+# concurrency groups let `compose up -d --no-deps opensrm-dev` land in the middle
+# of a prod deploy's snapshot/pin/verify window. A shared group serialises them.
+cd_dev = rd(".github/workflows/cd-development.yml")
+check("both CD workflows share one concurrency group",
+      "  group: deploy\n" in cd_prod and "  group: deploy\n" in cd_dev,
+      "prod and staging mutate one compose project on one host")
+check("neither deploy workflow cancels a running deploy",
+      "cancel-in-progress: false" in cd_prod and "cancel-in-progress: false" in cd_dev,
+      "in a shared group cancel-in-progress would cancel a running prod deploy")
+# /healthz alone proves a process is up, not that the app renders or that the
+# edge secret still matches. The forced command owns those checks; pin them here
+# so a weakened host script is caught by the repo instead of by a student.
+deploy_script = rd("ops/oclab/opensrm-deploy.sh")
+check("the versioned deploy script checks /login and HSTS on staging",
+      "DEV_PUBLIC_URL" in deploy_script and "strict-transport-security" in deploy_script,
+      "a healthz-only staging check ships a broken login page")
 # Match the whole name: OCLAB_DEPLOY_SSH contains LAB_DEPLOY_SSH as a substring,
 # and a plain `in` check fails on the workflow that is supposed to keep working.
 import re as _re

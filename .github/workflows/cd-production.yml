@@ -17,11 +17,11 @@
 #
 # Two repository settings are required; the run fails loudly if either is
 # missing rather than silently skipping the deploy:
-#   secret   OCLAB_DEPLOY_SSH  private half of the deploy key whose public half
-#                              is installed on the box with a forced command.
-#   variable OCLAB_HOST        the box's address. Deliberately NOT in this file:
-#                              the repo is public, and the origin IP is what the
-#                              Cloudflare-only ingress exists to keep private.
+#   secret   DEPLOY_SSH_KEY  private half of the deploy key whose public half
+#                            is installed on the box with a forced command.
+#   variable DEPLOY_HOST     the box's address. Deliberately NOT in this file:
+#                            the repo is public, and the origin IP is what the
+#                            Cloudflare-only ingress exists to keep private.
 name: Deploy production (automatic)
 
 on:
@@ -39,10 +39,13 @@ on:
 permissions:
   contents: read
 
-# Never two deploys at once, and never cancel one mid-flight: a cancelled deploy
-# could leave a tag pinned to an image that was never verified.
+# Shared with cd-development.yml: prod and staging mutate ONE compose project on
+# one host, so they queue rather than overlap. Never cancel one mid-flight: a
+# cancelled prod deploy could leave a tag pinned to an image that was never
+# verified. GitHub keeps a single pending run per group and replaces it, so a
+# superseded staging build is dropped without touching the running deploy.
 concurrency:
-  group: deploy-production
+  group: deploy
   cancel-in-progress: false
 
 jobs:
@@ -60,22 +63,22 @@ jobs:
     steps:
       - name: Check the deploy target is provisioned
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
-          OCLAB_SSH: ${{ secrets.OCLAB_DEPLOY_SSH }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
           set -eu
           missing=0
-          if [ -z "${OCLAB_HOST:-}" ]; then
-            echo "::error::variable OCLAB_HOST is not set, so this deploy has nowhere to go."
-            echo "::error::  gh variable set OCLAB_HOST --repo $GITHUB_REPOSITORY --body <address>"
+          if [ -z "${DEPLOY_HOST:-}" ]; then
+            echo "::error::variable DEPLOY_HOST is not set, so this deploy has nowhere to go."
+            echo "::error::  gh variable set DEPLOY_HOST --repo $GITHUB_REPOSITORY --body <address>"
             missing=1
           fi
-          if [ -z "${OCLAB_SSH:-}" ]; then
-            echo "::error::secret OCLAB_DEPLOY_SSH is not set, so this deploy cannot authenticate."
+          if [ -z "${DEPLOY_SSH_KEY:-}" ]; then
+            echo "::error::secret DEPLOY_SSH_KEY is not set, so this deploy cannot authenticate."
             echo "::error::  On the box: ssh-keygen -t ed25519 -N '' -f /tmp/gha && cat /tmp/gha.pub"
             echo "::error::  Then add it to ubuntu's authorized_keys with the forced command:"
             echo "::error::    restrict,command=\"/usr/local/bin/opensrm-deploy\" <the pubkey>"
-            echo "::error::  Then: gh secret set OCLAB_DEPLOY_SSH --repo $GITHUB_REPOSITORY < /tmp/gha"
+            echo "::error::  Then: gh secret set DEPLOY_SSH_KEY --repo $GITHUB_REPOSITORY < /tmp/gha"
             missing=1
           fi
           [ "$missing" = 0 ] || exit 1
@@ -105,21 +108,21 @@ jobs:
 
       - name: Install the deploy key
         env:
-          OCLAB_SSH: ${{ secrets.OCLAB_DEPLOY_SSH }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
           set -eu
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$OCLAB_SSH" > ~/.ssh/oclab
-          chmod 600 ~/.ssh/oclab
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
 
       - name: What is running now?
         id: now
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
         run: |
           set -eu
-          OUT=$(ssh -i ~/.ssh/oclab -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
-                  "ubuntu@$OCLAB_HOST" status)
+          OUT=$(ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+                  "ubuntu@$DEPLOY_HOST" status)
           echo "$OUT"
           echo "$OUT" > /tmp/status.txt
           grep -q '^deployed=' /tmp/status.txt || { echo "::error::the box did not report a deployed tag"; exit 1; }
@@ -135,12 +138,12 @@ jobs:
       - name: Deploy
         if: steps.now.outputs.already == ''
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
         run: |
           set -eu
-          ssh -i ~/.ssh/oclab -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
               -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
-              "ubuntu@$OCLAB_HOST" "deploy ${{ steps.v.outputs.version }}"
+              "ubuntu@$DEPLOY_HOST" "deploy ${{ steps.v.outputs.version }}"
 
       # The live-edge check runs on the BOX, not here.
       #
@@ -154,11 +157,11 @@ jobs:
       # still cannot run arbitrary commands.
       - name: Verify the live edge
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
         run: |
           set -eu
-          ssh -i ~/.ssh/oclab -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
-              "ubuntu@$OCLAB_HOST" verify
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+              "ubuntu@$DEPLOY_HOST" verify
 
       # A restart is verified by the identity it reports, not by the clock, and
       # not by the deploy script's own exit code.
@@ -180,14 +183,14 @@ jobs:
       # the commit that built the tag, so it asserts the tag too.
       - name: Confirm the running image is the one we asked for
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           EVENT: ${{ github.event_name }}
           WANT: ${{ steps.v.outputs.version }}
           WANT_SHA: ${{ steps.v.outputs.expected_sha }}
           ALREADY: ${{ steps.now.outputs.already }}
         run: |
           set -eu
-          OUT=$(ssh -i ~/.ssh/oclab -o StrictHostKeyChecking=accept-new "ubuntu@$OCLAB_HOST" status)
+          OUT=$(ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new "ubuntu@$DEPLOY_HOST" status)
           echo "$OUT"
           DEPLOYED=$(echo "$OUT" | sed -n 's/^deployed=//p')
           REV=$(echo "$OUT" | sed -n 's/^revision=//p')

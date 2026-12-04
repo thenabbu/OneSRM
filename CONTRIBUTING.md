@@ -187,8 +187,10 @@ that catch people out first:
   `cd-production.yml` deploys `srm.200871.xyz` (production) after a green **Build & Push** on
   `main`. It never builds, it pulls the published `:<VERSION>` image, and it
   runs `scripts/deploy_gated.sh`, so a bad deploy still rolls itself back. The
-  key it uses exists only on the VPS and can run three verbs (`status`,
-  `verify`, `deploy <version>`). After a deploy the job checks the running tag
+  key it uses exists only on the VPS and can run five verbs (`status`,
+  `verify`, `tenants`, `deploy <version>`, `deploy-dev <sha>`). The job runs in
+  the `production` environment, so it waits for the required reviewer before the
+  box is touched. After a deploy the job checks the running tag
   and the image's revision label against the commit it built. After a skip, when
   the box already ran that tag, it checks the tag only: that image came from an
   earlier commit, so the revision cannot match this one.
@@ -213,7 +215,12 @@ A green `dev` push publishes `:dev-<shortsha>` and `:dev`, then
 `cd-development.yml` deploys `srm-dev.200871.xyz` through the box's
 `deploy-dev <sha>` verb. That verb recreates only `opensrm-dev` with
 `--no-deps`; prod and staging share one compose file and one `.env`, so a bare
-`docker compose up -d` would recreate production. `exp/<slug>` branches are
+`docker compose up -d` would recreate production. The verb then proves the
+deploy the same way prod does: `/healthz` 200, `/login` 200 and HSTS present on
+`srm-dev`. Both deploy workflows share the `deploy` concurrency group, so
+production and staging never overlap on the host that runs both; a superseded
+staging run is dropped while pending, never by cancelling a running deploy.
+`exp/<slug>` branches are
 created only by a human, and `exp-guard` fails a promotion carrying one.
 
 ## Portal rate limits

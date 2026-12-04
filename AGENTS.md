@@ -147,7 +147,9 @@ Fresh DB per boot: `DATA_DIR=$(mktemp -d)`. Pick a free port first —
   (`cd-production.yml` → the box's forced-command verb `deploy`; the GitHub
   environment `production` gates it). Staging is the same
   shape through `cd-development.yml` and the `deploy-dev <sha>` verb. Both verbs
-  live on the box, not in this repo. `scripts/pr_preflight.sh` is the pre-merge
+  live on the box, not in this repo, and both workflows share the `deploy`
+  concurrency group so prod and staging never overlap on that host.
+  `scripts/pr_preflight.sh` is the pre-merge
   verifier.
 
 ## Safety rules (non-negotiable)

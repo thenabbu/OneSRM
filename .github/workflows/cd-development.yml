@@ -20,10 +20,14 @@ on:
 permissions:
   contents: read
 
+# Shared with cd-production.yml: both mutate ONE compose project on one host, so
+# they queue instead of overlapping. cancel-in-progress must stay false here - in
+# a shared group it would cancel a running PRODUCTION deploy. GitHub keeps one
+# pending run per group and replaces it, so a superseded staging build is
+# dropped without touching the running deploy.
 concurrency:
-  group: deploy-development
-  # A superseded staging build has no rollback value, unlike prod.
-  cancel-in-progress: true
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -36,16 +40,16 @@ jobs:
     steps:
       - name: Check the development target is provisioned
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
-          OCLAB_SSH: ${{ secrets.OCLAB_DEPLOY_SSH }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
           set -eu
           missing=0
-          if [ -z "${OCLAB_HOST:-}" ]; then
-            echo "::error::variable OCLAB_HOST is not set"; missing=1
+          if [ -z "${DEPLOY_HOST:-}" ]; then
+            echo "::error::variable DEPLOY_HOST is not set"; missing=1
           fi
-          if [ -z "${OCLAB_SSH:-}" ]; then
-            echo "::error::secret OCLAB_DEPLOY_SSH is not set"; missing=1
+          if [ -z "${DEPLOY_SSH_KEY:-}" ]; then
+            echo "::error::secret DEPLOY_SSH_KEY is not set"; missing=1
           fi
           [ "$missing" = 0 ] || exit 1
 
@@ -81,23 +85,24 @@ jobs:
 
       - name: Deploy the dev service only
         env:
-          OCLAB_HOST: ${{ vars.OCLAB_HOST }}
-          OCLAB_DEPLOY_SSH: ${{ secrets.OCLAB_DEPLOY_SSH }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           SHA: ${{ steps.ref.outputs.sha }}
         run: |
           set -eu
           KEY="$(mktemp)"
           trap 'rm -f "$KEY"' EXIT
-          printf '%s\n' "$OCLAB_DEPLOY_SSH" > "$KEY"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY"
           chmod 600 "$KEY"
           # The verb takes ONE argument and recreates ONLY the opensrm-dev
           # service. A bare `docker compose up -d` would reconcile the whole
           # project and recreate PROD from OPENSRM_TAG - they share one compose
           # file and one .env on that box.
           #
-          # It already proves the deploy: it pulls :dev-<sha>, retags the local
-          # name the compose file uses, recreates the service, polls staging
-          # /healthz from the box until 200, and exits non-zero on any failure.
+          # It proves the deploy: it pulls :dev-<sha>, retags the local name the
+          # compose file uses, recreates ONLY this service, then checks /healthz,
+          # /login and HSTS from the box's egress - the same proof prod demands.
+          # A healthz-only check shipped a broken login page to staging once.
           #
           # The key is a FORCED COMMAND. It runs this one script and refuses
           # everything else ("refused: unknown verb 'docker'"), so a verification
@@ -105,11 +110,19 @@ jobs:
           # exactly that and went red 24/24 on a deploy that had worked. Verify
           # from the verb's own output instead.
           OUT="$(ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "ubuntu@$OCLAB_HOST" "deploy-dev $SHA")"
+            "ubuntu@$DEPLOY_HOST" "deploy-dev $SHA")"
           printf '%s\n' "$OUT"
           # The identity the box just deployed, in its own words.
           printf '%s\n' "$OUT" | grep -qx "deployed=$SHA" \
             || { echo "::error::the box deployed something other than dev-$SHA"; exit 1; }
           printf '%s\n' "$OUT" | grep -q "^healthz 200" \
             || { echo "::error::staging never answered /healthz with 200"; exit 1; }
-          echo "staging is on dev-$SHA and healthy"
+          # /healthz proves a process is up. It does not prove the app renders a
+          # page or that CF_EDGE_SECRET still matches what Caddy injects (HSTS is
+          # emitted only when it does). Both are checked by the verb; assert
+          # them here so a silently weakened verb cannot pass.
+          printf '%s\n' "$OUT" | grep -q "^/login -> 200" \
+            || { echo "::error::staging /login did not return 200"; exit 1; }
+          printf '%s\n' "$OUT" | grep -q "^HSTS present" \
+            || { echo "::error::staging is missing HSTS - the edge secret no longer matches"; exit 1; }
+          echo "staging is on dev-$SHA, /login and HSTS verified"
