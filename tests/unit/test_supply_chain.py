@@ -197,10 +197,10 @@ check("pnpm audit runs the same Node pin as the web job",
 # Both halves are pinned below - a skip must NOT compare the revision, and a
 # real deploy MUST. A "fix" that drops the comparison entirely is the weaker
 # version of this test and fails the second check.
-oclab = rd(".github/workflows/cd-oclab.yml")
-_skip = oclab.find('if [ -n "$ALREADY" ]; then')      # -1 when the guard is gone
-_rev = oclab.find('[ "$REV" = "$WANT_SHA" ]')          # -1 when the compare is gone
-_tag = oclab.find('[ "$DEPLOYED" = "$WANT" ]')
+cd_prod = rd(".github/workflows/cd-production.yml")
+_skip = cd_prod.find('if [ -n "$ALREADY" ]; then')      # -1 when the guard is gone
+_rev = cd_prod.find('[ "$REV" = "$WANT_SHA" ]')          # -1 when the compare is gone
+_tag = cd_prod.find('[ "$DEPLOYED" = "$WANT" ]')
 check("the revision is only compared after a real deploy",
       _skip != -1 and _rev > _skip,
       "on the skip path the image predates this commit by design")
@@ -210,16 +210,16 @@ check("the deployed tag is asserted on both paths",
       _tag != -1 and _tag < _skip,
       "the skip path asserts the tag instead of nothing")
 check("a missing revision label fails the run",
-      '[ -n "$REV" ] || {' in oclab,
+      '[ -n "$REV" ] || {' in cd_prod,
       "an unlabelled image cannot be verified at all")
 check("the identity step prints what it compared",
-      "echo \"compared: deployed=" in oclab)
+      "echo \"compared: deployed=" in cd_prod)
 # One deploy path. Lab CI deploy was deploy.yml: no secrets ever configured, so
 # it never ran. Pinning the absence stops a second path growing back by habit.
 from pathlib import Path as _P
 _wf = sorted(p.name for p in (R / ".github/workflows").glob("*.yml"))
-check("only one workflow deploys (cd-oclab.yml)",
-      "cd-oclab.yml" in _wf and "deploy.yml" not in _wf, str(_wf))
+check("only one workflow deploys (cd-production.yml)",
+      "cd-production.yml" in _wf and "deploy.yml" not in _wf, str(_wf))
 # Match the whole name: OCLAB_DEPLOY_SSH contains LAB_DEPLOY_SSH as a substring,
 # and a plain `in` check fails on the workflow that is supposed to keep working.
 import re as _re

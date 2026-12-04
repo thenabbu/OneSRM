@@ -144,8 +144,9 @@ Fresh DB per boot: `DATA_DIR=$(mktemp -d)`. Pick a free port first —
   already exist); versions that exist as tags but not as Releases need the same treatment
   or `CHANGELOG.md` silently misses them.
 - Deploy is one path, to the oclab VPS, and it runs itself after a green build
-  (`cd-oclab.yml` → the box's forced-command verb `deploy`). Staging is the same
-  shape through `cd-oclab-dev.yml` and the `deploy-dev <sha>` verb. Both verbs
+  (`cd-production.yml` → the box's forced-command verb `deploy`; the GitHub
+  environment `production` gates it). Staging is the same
+  shape through `cd-development.yml` and the `deploy-dev <sha>` verb. Both verbs
   live on the box, not in this repo. `scripts/pr_preflight.sh` is the pre-merge
   verifier.
 

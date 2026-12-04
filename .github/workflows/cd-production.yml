@@ -1,5 +1,6 @@
-# The ONLY deployment path: the oclab box (the Oracle VPS), which serves
-# production at srm.200871.xyz.
+# Production deploy: the oclab box (the Oracle VPS) serves srm.200871.xyz.
+# GitHub environment `production` carries the required-reviewer gate, so an
+# automatic run from main waits for a human before the box is touched.
 #
 # There were two paths until this one. The gated lab workflow (deploy.yml) is
 # gone: the repo had zero secrets for it, `ssh lab` resolves to nothing on a
@@ -21,7 +22,7 @@
 #   variable OCLAB_HOST        the box's address. Deliberately NOT in this file:
 #                              the repo is public, and the origin IP is what the
 #                              Cloudflare-only ingress exists to keep private.
-name: Deploy oclab (automatic)
+name: Deploy production (automatic)
 
 on:
   workflow_run:
@@ -41,7 +42,7 @@ permissions:
 # Never two deploys at once, and never cancel one mid-flight: a cancelled deploy
 # could leave a tag pinned to an image that was never verified.
 concurrency:
-  group: deploy-oclab
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
@@ -51,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment:
-      name: oclab
+      name: production
       url: https://srm.200871.xyz
     env:
       HEALTH_URL: https://srm.200871.xyz/healthz
