@@ -69,14 +69,15 @@ services:
       # ntfy topic, rate-limited 1/min (app/logging_setup.py NtfyHandler).
       - NTFY_ALERT_URL=${NTFY_ALERT_URL:-}
       # Hostname(s) this deployment is served under, comma-separated
-      # (e.g. srm.200871.xyz). The Cloudflare tunnel dials the origin by IP, so
-      # request.host is the internal address and the cross-site Origin check
-      # can never match a real browser without this allowlist. Unset = the
-      # guard stays exactly as strict as before.
+      # (e.g. srm.200871.xyz). Caddy preserves Host, but a proxy in front would
+      # rewrite it, and the cross-site Origin check can then never match a real
+      # browser without this allowlist. Unset = the guard stays exactly as
+      # strict as before.
       - PUBLIC_HOSTNAMES=${PUBLIC_HOSTNAMES:-}
-      # Hostname(s) the Worker dials to reach the tunnel (e.g.
-      # srm-origin.200871.xyz). Requests to these are refused unless they carry
-      # the edge secret, so the public CNAME cannot be used to bypass the edge.
+      # Hostname(s) a proxy dials to reach the app. The maintenance Worker and
+      # srm-origin.200871.xyz were retired on 2026-12-05, so this is unset in
+      # practice; it stays for any future proxied origin. Requests to a listed
+      # host are refused unless they carry the edge secret.
       - ORIGIN_HOSTNAMES=${ORIGIN_HOSTNAMES:-}
       # audit run-1 #18: edge provenance secret — set in /docker/opensrm/.env
       # AND inject the same value as X-Edge-Secret from the tunnel config
