@@ -71,7 +71,6 @@ app/templates|static/ # daisyUI v5, pre-compiled dist CSS (app/static/dist/), th
 tests/unit/           # no-server suites
 tests/e2e/            # Playwright DUTs
 egress/               # CF Worker egress proxy + PoCs — NOT in the image (.dockerignore)
-edge/maintenance/     # CF Worker: branded maintenance page, survives a total lab outage
 ops/observability/    # OPTIONAL metrics stack beside the app (never in the image)
 docs/                 # runbook.md · audit/ · push.md · SCANS.md · perf/ · screenshots/
 scripts/              # gates.sh · check_docs.py · check_architecture.py ·
