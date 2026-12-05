@@ -189,8 +189,9 @@ that catch people out first:
   runs `scripts/deploy_gated.sh`, so a bad deploy still rolls itself back. The
   key it uses exists only on the VPS and can run five verbs (`status`,
   `verify`, `tenants`, `deploy <version>`, `deploy-dev <sha>`). The job runs in
-  the `production` environment, so it waits for the required reviewer before the
-  box is touched. After a deploy the job checks the running tag
+  the `production` environment, which restricts the job to `main`. There is no
+  reviewer gate: a promotion merged from `dev` is the approval. After a deploy
+  the job checks the running tag
   and the image's revision label against the commit it built. After a skip, when
   the box already ran that tag, it checks the tag only: that image came from an
   earlier commit, so the revision cannot match this one.
