@@ -69,6 +69,11 @@ SDK_OPS = {
     "getStudentExamProvisionalResult": "results",
     "getStudentExamRevaluationResult": "revaluation",
     "getInternalMarkBreakupDetails": "mark-breakup",
+    # Fallback sources for the portal-owned timetable page: 48 is the weekly
+    # grid (rowname + h1..h8 + timeformat), 50 is the subjectcode -> name
+    # legend. 46/47/49 are empty for normal accounts.
+    "getTimetableGrid": "timetable-grid",
+    "getTimetableLegend": "timetable-legend",
 }
 OP_METHODS = {soap: _registry.OPS[sdk].method for soap, sdk in SDK_OPS.items()}
 _registry.check()   # a corrupted vendored drop fails at import, not at an op

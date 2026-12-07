@@ -156,7 +156,8 @@ def _marks_view(marks, tags=None):
                 ie = {"role": role, "confirmed": bool(tag), "max_disp": _fmt_max(raw),
                       "score_disp": _fmt_score(scored * raw / maximum) if maximum else _fmt_score(0)}
             comps.append({"name": name, "date_disp": _fmt_date(cpt.get("entered", "")),
-                          "score_disp": _fmt_score(scored), "max_disp": _fmt_max(maximum),
+                          "score_disp": _fmt_score(scored),
+                          "max_disp": _fmt_max(maximum) if maximum else "",
                           "derived": derived or "", "confirmed": tag["role"] if tag else None,
                           "ie": ie})
         st, mt = s.get("scored_total", 0.0), s.get("max_total", 0.0)
@@ -211,4 +212,63 @@ def _marks_summary(marks):
     for r in out:
         if r["stale"]:
             r["recent"], r["entered"] = False, ""
+    return out
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _split_mark(v):
+    """'93.90 / 100.00' -> (93.9, 100.0); a bare number -> (n, 0.0).
+
+    Both getInternalMarkDetails totals and method-45 component marks arrive as
+    one "scored / max" string (measured live 2026-12-07) — the only place the
+    component maxima exist, since method 45 publishes no separate max field.
+    """
+    parts = str(v or "").split("/")
+    scored = _num(parts[0].strip())
+    maximum = _num(parts[1].strip()) if len(parts) > 1 else 0.0
+    return scored, maximum
+
+
+def _scope_marks(scope_json):
+    """Portal-shaped marks rows from the SCOPE fallback blob, [] when absent.
+
+    Used ONLY when the portal's `marks_json` is empty (a failed scrape), so the
+    portal stays the primary source. Two stored pieces: `getInternalMarkDetails`
+    (per-subject totals) and `getMarksBreakup` (method 45, {subjectid: envelope}).
+    """
+    blob = scope_json if isinstance(scope_json, dict) else {}
+
+    def rows(payload):
+        if isinstance(payload, dict):
+            data = payload.get("Data")
+            return data if isinstance(data, list) else []
+        return payload if isinstance(payload, list) else []
+
+    totals_entry = blob.get("getInternalMarkDetails")
+    totals = rows(totals_entry.get("data") if isinstance(totals_entry, dict) else None)
+    breakup_entry = blob.get("getMarksBreakup")
+    breakup = breakup_entry.get("data") if isinstance(breakup_entry, dict) else None
+    breakup = breakup if isinstance(breakup, dict) else {}
+    out = []
+    for s in totals:
+        subject_id = str(s.get("subjectid") or "")
+        comps = []
+        for c in rows(breakup.get(subject_id)):
+            scored, maximum = _split_mark(c.get("mark"))
+            comps.append({"name": c.get("testcomponent") or "",
+                          "entered": c.get("markentrydate") or "",
+                          "scored": scored, "max": maximum})
+        scored_total, max_total = _split_mark(s.get("sumofmarks"))
+        out.append({"code": s.get("subjectcode") or "",
+                    "title": s.get("subjectdesc") or "",
+                    "components": comps,
+                    "scored_total": scored_total,
+                    "max_total": max_total,
+                    "scope": True})
     return out

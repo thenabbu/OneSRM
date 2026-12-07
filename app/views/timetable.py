@@ -291,7 +291,58 @@ def _tt_empty(title, sub):
             "</div></div>").format(t=title, s=sub)
 
 
-def timetable_html(group_key, attendance=None, exams=None):
+def _scope_timetable(scope_json):
+    """Read-only weekly grid from the SCOPE fallback blob, "" when absent.
+
+    Method 48 is the grid (rowname + h1..h8 + timeformat), method 50 the
+    subjectcode -> name legend. Shown ONLY when the portal's own timetable is
+    missing, so the portal stays the primary source.
+    """
+    def rows(payload):
+        if isinstance(payload, dict):
+            data = payload.get("Data")
+            return data if isinstance(data, list) else []
+        return payload if isinstance(payload, list) else []
+
+    blob = scope_json if isinstance(scope_json, dict) else {}
+    grid_entry = blob.get("getTimetableGrid")
+    grid = rows(grid_entry.get("data") if isinstance(grid_entry, dict) else None)
+    if not grid:
+        return ""
+    legend_entry = blob.get("getTimetableLegend")
+    legend = {r.get("subjectcode"): r.get("subjectdesc")
+              for r in rows(legend_entry.get("data") if isinstance(legend_entry, dict) else None)
+              if r.get("subjectcode")}
+    times = [t for t in str(grid[0].get("timeformat") or "").split("$") if t][:8]
+    blocks = []
+    for row in grid:
+        cells = [str(row.get(f"h{i}") or "") for i in range(1, 9)]
+        lines = []
+        for i, code in enumerate(cells):
+            if not code or code == "-":
+                continue
+            label = times[i] if i < len(times) else f"h{i + 1}"
+            lines.append(
+                '<div class="flex items-baseline gap-2 py-0.5">'
+                f'<span class="font-mono text-xs text-base-content/50 w-24 shrink-0">{_hesc(label)}</span>'
+                f'<span class="font-mono text-xs font-semibold">{_hesc(code)}</span>'
+                f'<span class="text-xs text-base-content/70 truncate min-w-0" '
+                f'title="{_hesc(legend.get(code, ""))}">'
+                f'{_hesc(legend.get(code, ""))}</span></div>')
+        if lines:
+            blocks.append(
+                '<div><div class="text-[11px] font-semibold uppercase tracking-wide '
+                'text-base-content/50 mb-1">' + _hesc(row.get("rowname") or "") + "</div>"
+                + "".join(lines) + "</div>")
+    if not blocks:
+        return ""
+    return ('<div class="tt-card mb-3"><div class="tt-empty"><strong>Timetable backup</strong>'
+            '<div class="tt-hero-sub">The portal timetable is unavailable — showing the '
+            'SCOPE copy. A successful portal sync replaces this.</div></div></div>'
+            '<div class="tt-card"><div class="space-y-4">' + "".join(blocks) + "</div></div>")
+
+
+def timetable_html(group_key, attendance=None, exams=None, scope=None):
     """Render the Timetable tab.
 
     Layout follows the approved reference design: one solid hero card, a
@@ -300,15 +351,25 @@ def timetable_html(group_key, attendance=None, exams=None):
     Breaks are dashed rules BETWEEN rendered classes, never a card.
 
     `exams` is the exams card view model (_exams_view output): a paper dated
-    today replaces the class hero with its own metadata.
+    today replaces the class hero with its own metadata. `scope` is the stored
+    SCOPE blob: its 48/50 timetable is a READ-ONLY fallback, rendered only when
+    the portal has no timetable to show.
 
     Every slot value is user-writable through /api/timetable, so all of it is
     escaped at the single choke point below (audit 2026-09-27)."""
+    backup = None
+
+    def _backup():
+        nonlocal backup
+        if backup is None:
+            backup = _scope_timetable(scope)
+        return backup
+
     if not group_key:
-        return _tt_empty("No timetable found", "No timetable exists for your group yet.")
+        return _backup() or _tt_empty("No timetable found", "No timetable exists for your group yet.")
     gid = group_id(group_key)
     if gid is None:
-        return _tt_empty("No timetable set", "Your group has no timetable yet.")
+        return _backup() or _tt_empty("No timetable set", "Your group has no timetable yet.")
     day_slots = {}
     # attendance join (spec §4): custom short-circuits BEFORE any name match —
     # a custom subject typed with a portal-matching name must never join.
@@ -331,7 +392,7 @@ def timetable_html(group_key, attendance=None, exams=None):
         day_slots[r[0]][r[1]]["_att"] = _join_attendance(
             attendance, custom_codes, str(r[2] or ""), str(r[3] or ""))
     if not any(day_slots.get(d) for d in DAY_ORDER):
-        return _tt_empty("Timetable empty", "No classes are mapped for your section.")
+        return _backup() or _tt_empty("Timetable empty", "No classes are mapped for your section.")
     today = _now().strftime("%A")
     grid = _tt_grid(group_key)
 
