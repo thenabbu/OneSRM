@@ -240,10 +240,15 @@ def t_features_off_is_empty():
 
 
 def t_ops_for_dedup():
-    """Dedup across features + every FEATURES op must exist in the catalog."""
+    """Dedup across features + every FEATURES op resolves to a real method.
+
+    The WSDL catalog predates the 14.6.9 timetable family, so the transport
+    registry (OP_METHODS) is an equally valid authority for a feature op.
+    """
+    known = set(OPS.OPS) | set(C.OP_METHODS)
     for feat, feat_ops in OPS.FEATURES.items():
         for op in feat_ops:
-            assert op in OPS.OPS, f"FEATURES[{feat}] op {op} missing from the 46-op OPS catalog"
+            assert op in known, f"FEATURES[{feat}] op {op} is in neither the WSDL catalog nor OP_METHODS"
     all_ops = OPS.ops_for(set(OPS.FEATURES))
     assert len(all_ops) == len(set(all_ops)), "ops_for leaked duplicates"
     orig = OPS.FEATURES
@@ -675,7 +680,7 @@ def t_dead_op_backs_off_instead_of_looping():
     calls = []
     orig = SYNC.data_op
 
-    def fake(op, sid):
+    def fake(op, sid, extra=None):
         calls.append(op)
         if op == "getStudentExamFeesDetails":
             raise C.ScopeError("permanent: no methodnumber known for getStudentExamFeesDetails")
@@ -700,6 +705,64 @@ def t_dead_op_backs_off_instead_of_looping():
         os.environ.pop("SCOPE_FEATURES", None)
     assert "getStudentExamFeesDetails" not in calls, f"dead op retried next run: {calls}"
     assert res2["ok"] == 0, res2
+
+
+def t_sync_breakup_fallback():
+    """Method 45 runs once per subject after marks lands, stored under its own key.
+
+    Dependent pass: the component breakdown needs a subjectid, so it cannot ride
+    the flat op list. Second run inside the TTL must not call it again.
+    """
+    _seed_user()
+    os.environ["SCOPE_FEATURES"] = "marks"
+    marks = [{"subjectid": 11, "subjectcode": "A"}, {"subjectid": 22, "subjectcode": "B"}]
+    calls = []
+    orig = SYNC.data_op
+
+    def fake(op, sid, extra=None):
+        calls.append((op, extra))
+        if op == "getInternalMarkDetails":
+            return {"Data": marks}
+        return {"Data": [{"testcomponent": "FT-I", "mark": "5"}]}
+
+    SYNC.data_op = fake
+    try:
+        res = SYNC.scope_cold_sync(NETID, "pw")
+        stored = json.loads(_scope_row()[1])
+        first = list(calls)
+        calls.clear()
+        res2 = SYNC.scope_cold_sync(NETID, "pw")
+    finally:
+        SYNC.data_op = orig
+        os.environ.pop("SCOPE_FEATURES", None)
+    assert res["ok"] == 1, res
+    got = [c for c in first if c[0] == "getInternalMarkBreakupDetails"]
+    assert got == [("getInternalMarkBreakupDetails", {"subjectid": "11"}),
+                   ("getInternalMarkBreakupDetails", {"subjectid": "22"})], first
+    assert set(stored["getMarksBreakup"]["data"]) == {"11", "22"}, stored
+    assert calls == [], f"fresh breakup re-fetched: {calls}"
+    assert res2["ok"] == 0, res2
+
+
+def t_scope_timetable_fallback():
+    """Portal-empty timetable renders the stored SCOPE grid, escaped, or nothing."""
+    from app.views.timetable import _scope_timetable
+    blob = {
+        "getTimetableGrid": {"data": [
+            {"rowname": "Monday", "h1": "21CSC201J", "h2": "-", "h3": "-", "h4": "-",
+             "h5": "-", "h6": "-", "h7": "-", "h8": "-",
+             "timeformat": "08:30-09:20$09:20-10:10"}]},
+        "getTimetableLegend": {"data": [
+            {"subjectcode": "21CSC201J", "subjectdesc": "Computer Organization"}]},
+    }
+    html = _scope_timetable(blob)
+    assert "Timetable backup" in html and "21CSC201J" in html, html
+    assert "Computer Organization" in html, "legend name missing"
+    assert "Monday" in html
+    assert _scope_timetable({}) == "" and _scope_timetable(None) == ""
+    # a grid with no filled cells is an empty answer, not a table of dashes
+    empty = {"getTimetableGrid": {"data": [{"rowname": "Monday", "h1": "-"}]}}
+    assert _scope_timetable(empty) == ""
 
 
 TESTS = [
@@ -732,6 +795,8 @@ TESTS = [
     ("every synced op has a methodnumber (or is pinned unmapped)", t_every_synced_op_has_a_methodnumber),
     ("credit/completion ops are not swapped (payload-shaped pin)", t_credit_op_numbers_follow_payload_shape),
     ("dead op backs off instead of looping", t_dead_op_backs_off_instead_of_looping),
+    ("breakup fallback: one method-45 call per subject, daily", t_sync_breakup_fallback),
+    ("timetable fallback: stored 48/50 grid renders, escaped", t_scope_timetable_fallback),
 ]
 
 if __name__ == "__main__":

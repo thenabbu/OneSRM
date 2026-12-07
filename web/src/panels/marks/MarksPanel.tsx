@@ -67,7 +67,7 @@ function Component({ s, cpt }: { s: MarksSubject; cpt: MarksComponent }) {
       <div class="flex items-center gap-2">
         <span class={CHIP} title={cpt.name}><span class="truncate">{cpt.name}</span></span>
         {cpt.date_disp ? <span class="text-xs font-mono text-base-content/50">{cpt.date_disp}</span> : null}
-        <span class="font-mono text-xs tabular-nums ml-auto">{cpt.score_disp}/{cpt.max_disp}</span>
+        <span class="font-mono text-xs tabular-nums ml-auto">{cpt.score_disp}{cpt.max_disp ? `/${cpt.max_disp}` : ''}</span>
         <TagForm s={s} cpt={cpt} />
       </div>
       {cpt.ie ? (
