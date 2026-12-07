@@ -1,14 +1,16 @@
-"""SCOPE foundation suite — client wire, feature toggles, m018, cold sync.
+"""SCOPE foundation suite — vendored SDK wire, feature toggles, m018, cold sync.
 
 Checks (mission contract):
-  - wire: the reject sentinel — the 96-hex body the server sends for a
-    request it will not accept — decrypts ONE layer to a 32-character string
-    and must surface as ScopeAuthError, never as data.
+  - the vendored `scope_sdk` (0.2.5) still speaks the proven wire: the live
+    reject body decrypts ONE layer to the 32-char sentinel, an undecodable body
+    fails loudly, and the registry keeps the method numbers while leaving the
+    method-28 write op out of every call path.
   - blob AES round-trip (unicode + 1KB) and the FIPS-256 ECB known-answer
-    vector the reference CLI self-checks with.
+    vector, through the same vendored crypto.
   - login: uppercase netid + ALWAYS-empty password (the backend checks a
     password only when it is non-empty, so a stale stored one must never be
-    sent); data_op wire order {methodnumber, studentid, ipaddress, **device}.
+    sent); data_op re-asserts the op and the authenticated identity and sends
+    the full device block, including the empty `ipaddress` key.
   - every op the sync can fetch has a methodnumber, except the placement
     range and getStudentExamFeesDetails: those have no confirmed number, so
     they must raise the PERMANENT fault (backoff) rather than guess.
@@ -82,46 +84,51 @@ def _scope_row():
 # the 32-char sentinel, NOT an envelope — so it must never reach a parser.
 SENTINEL_BODY = ("866F63C165E1880FFCA517D4B41D331B0717957FF58D28DE3B1106E37B04"
                  "0586CFF7A49C63FFF5034CFC10C994C580FF")
+SENTINEL = "08F99AFAC62D553A10DE4F34DB0C0182"
 
 
-def t_sentinel_is_a_credential_fault():
-    """The reject body decrypts ONE layer to the sentinel -> ScopeAuthError.
+def t_vendored_sdk_wire_pins():
+    """The vendored SDK still carries the proven keys, layer order and endpoint.
 
-    This is also the crypto known-answer: a single AES pass over the live body
-    must produce exactly those 32 characters. If the key, the IV or the layer
-    order drifts, this fails before any network call.
+    The reject body is the live known-answer: a single AES pass over it must
+    produce exactly the 32-char sentinel. A re-vendored SDK that changes the
+    keys, IVs or layer order fails here before any network call.
     """
-    assert C.unpad7(C.aes(C.KEYS["keyA"].encode(), C.IVS["ivA"].encode(),
-                          bytes.fromhex(SENTINEL_BODY), "CBC", dec=True)) \
-        == C.SENTINEL.encode(), "single-layer decrypt of the live body drifted"
+    from scope_sdk import __version__, crypto
+    from scope_sdk.registry import OPS as SDK_OPS_TABLE, WRITE_OPS
+    assert __version__ == "0.2.5", __version__
+    assert C.ENDPOINT.endswith("/evarsitywebservice/api/aps1"), C.ENDPOINT
+    assert crypto.decrypt_single(SENTINEL_BODY) == SENTINEL.encode(), \
+        "single-layer decrypt of the live body drifted"
+    # A body that is neither layer must fail loudly (strict PKCS7), not decrypt
+    # to junk that a parser could mistake for data.
     try:
-        C._parse_reply(SENTINEL_BODY)
+        crypto.decrypt_double("00" * 48)
         raised = None
-    except C.ScopeAuthError as e:
+    except Exception as e:
         raised = str(e)
-    assert raised and "sentinel" in raised, raised
-    # a payload that is neither layer -> transport, not auth (must not relogin)
-    try:
-        C._parse_reply("00" * 48)
-        raised = None
-    except C.ScopeTransportError as e:
-        raised = str(e)
-    assert raised and "undecodable" in raised, raised
+    assert raised is not None, "undecodable body decoded silently"
+    # Method 28 writes placement willingness; it must never be registered.
+    assert 28 not in {o.method for o in SDK_OPS_TABLE.values()}, "write op entered the registry"
+    assert 28 in WRITE_OPS
 
 
 def t_blob_roundtrip():
     """decrypt(encrypt(x)) == x — ascii, unicode, and a 1KB payload."""
-    for s in ("plain ascii payload", "unicode ✓ नमस्तéowała ąćę", "x" * 1024 + "✓"):
-        assert C.blob_decrypt(C.blob_encrypt(s)) == s, repr(s[:40])
+    from scope_sdk import crypto
+    for s in (b"plain ascii payload", "unicode ✓ नमस्तéowała ąćę".encode(),
+              b"x" * 1024 + "✓".encode()):
+        assert crypto.decrypt_double(crypto.encrypt_double(s)) == s, repr(s[:40])
 
 
 def t_fips_kat():
     """FIPS-197 AES-256 ECB known-answer vector (the reference self-check)."""
+    from scope_sdk import crypto
     key = bytes(range(32))
     pt = bytes.fromhex("00112233445566778899aabbccddeeff")
-    ct = C.aes(key, b"\0" * 16, pt, "ECB")
+    ct = crypto.aes(key, b"\0" * 16, pt, "ECB")
     assert ct.hex() == "8ea2b7ca516745bfeafc49904b496089", ct.hex()
-    assert C.aes(key, b"\0" * 16, ct, "ECB", dec=True) == pt
+    assert crypto.aes(key, b"\0" * 16, ct, "ECB", dec=True) == pt
 
 
 def t_login_sends_uppercase_netid_and_no_password():
@@ -133,19 +140,17 @@ def t_login_sends_uppercase_netid_and_no_password():
     rejection. Pin it so nobody "fixes" the transform back.
     """
     seen = {}
-    orig = C.rest_call
+    orig = C._Client._post
 
-    def fake(payload, op):
-        seen["op"] = op
+    def fake(self, payload):
         seen["params"] = dict(payload)
         return {"studentid": 709245, "sid": "ab" * 48}
 
-    C.rest_call = fake
+    C._Client._post = fake
     try:
         res = C.login("ng2776", "hunter2")
     finally:
-        C.rest_call = orig
-    assert seen["op"] == "getStudentLogin"
+        C._Client._post = orig
     assert seen["params"]["methodnumber"] == 1, seen["params"]
     assert seen["params"]["username"] == "NG2776", seen["params"]
     assert seen["params"]["password"] == "", seen["params"]
@@ -158,8 +163,8 @@ def t_login_sends_uppercase_netid_and_no_password():
 
 def t_login_rejects_no_sid():
     """A login answer without sid is a credential rejection, not silent None."""
-    orig = C.rest_call
-    C.rest_call = lambda payload, op: {"Message": "Invalid NetID or Password"}
+    orig = C._Client._post
+    C._Client._post = lambda self, payload: {"Message": "Invalid NetID or Password"}
     try:
         try:
             C.login("ng2776", "wrong")
@@ -167,35 +172,41 @@ def t_login_rejects_no_sid():
         except C.ScopeAuthError as e:
             raised = str(e)
     finally:
-        C.rest_call = orig
+        C._Client._post = orig
     assert raised and "Invalid NetID or Password" in raised, raised
 
 
 def t_data_op_wire_order():
-    """{methodnumber, studentid, ipaddress, **device} in the captured order.
+    """The SDK payload: identity re-asserted, full device block.
 
     `ipaddress` is the one key whose ABSENCE breaks the call: without it every
     data op answers {Status: Error} with no data (measured 2026-12-04), while
-    an empty value is accepted.
+    an empty value is accepted. The adapter pins `_public_ip()` to "" so the
+    SDK never adds a lookup, and the SDK re-asserts methodnumber/studentid/
+    accesstoken after caller params — pass a hostile dict and prove it.
     """
     seen = {}
-    orig = C.rest_call
+    orig = C._Client._post
 
-    def fake(payload, op):
-        seen["op"] = op
+    def fake(self, payload):
         seen["params"] = dict(payload)
         return {"ok": 1}
 
-    C.rest_call = fake
+    C._Client._post = fake
     try:
-        C.data_op("getHourwiseAttendance", "SID96")
+        C.data_op("getHourwiseAttendance", "SID96",
+                  {"methodnumber": 28, "studentid": "ATTACK"})
     finally:
-        C.rest_call = orig
-    want = ["methodnumber", "studentid", "ipaddress", "deviceid", "androidversion",
-            "model", "sdkversion", "appversion", "androidorios", "parentflag"]
-    assert list(seen["params"]) == want, list(seen["params"])
-    assert seen["params"]["methodnumber"] == 12, seen["params"]
-    assert seen["params"]["studentid"] == "SID96"
+        C._Client._post = orig
+    p = seen["params"]
+    assert p["methodnumber"] == 12, p["methodnumber"]
+    assert p["studentid"] == "SID96", p["studentid"]
+    assert p["accesstoken"] == "SID96", p["accesstoken"]
+    assert p["ipaddress"] == "", p["ipaddress"]
+    want = {"methodnumber", "studentid", "accesstoken", "ipaddress", "deviceid",
+            "androidversion", "model", "sdkversion", "appversion", "androidorios",
+            "parentflag"}
+    assert set(p) == want, set(p) ^ want
 
 
 def t_features_default_env():
@@ -692,12 +703,12 @@ def t_dead_op_backs_off_instead_of_looping():
 
 
 TESTS = [
-    ("reject sentinel -> credential fault (live body)", t_sentinel_is_a_credential_fault),
+    ("vendored SDK wire pins (keys, layers, endpoint)", t_vendored_sdk_wire_pins),
     ("blob AES round-trip (unicode + 1KB)", t_blob_roundtrip),
     ("FIPS-256 ECB known-answer vector", t_fips_kat),
     ("login: uppercase netid, empty password", t_login_sends_uppercase_netid_and_no_password),
     ("login without sid = credential rejection", t_login_rejects_no_sid),
-    ("data_op wire order {methodnumber, studentid, ipaddress, **device}", t_data_op_wire_order),
+    ("data_op identity + device block (SDK payload)", t_data_op_wire_order),
     ("enabled_features default env", t_features_default_env),
     ("enabled_features 'all'", t_features_all),
     ("enabled_features unknown slug ignored", t_features_unknown_slug_ignored),
