@@ -8,9 +8,9 @@
        measured as /marks painting zero rows offline while attendance,
        timetable, campus, academics and fees all painted from Dexie. #}
     {{ marks_props|safe }}
-    {% if marks_backup %}
+    {%- if marks_backup %}
     <p class="mb-3 px-1 text-xs text-base-content/60">Portal unavailable — showing the last SCOPE backup. A successful portal sync replaces this.</p>
-    {% endif %}
+    {%- endif %}
     <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3" data-island="marks" data-props="#island-marks">
       {% for s in marks %}
       <div class="bg-base-200 border border-base-300 rounded-box p-4">
