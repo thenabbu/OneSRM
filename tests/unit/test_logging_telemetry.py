@@ -58,7 +58,7 @@ def t_access_log():
             records.append(r)
 
     cap = Cap()
-    logging.getLogger("opensrm.http").addHandler(cap)
+    logging.getLogger("onesrm.http").addHandler(cap)
     cl = A.app.test_client()
     try:
         r1 = cl.post("/api/login", data="not json", content_type="text/plain")
@@ -67,7 +67,7 @@ def t_access_log():
         assert r2.status_code == 404
         hc = cl.get("/", headers={"User-Agent": "Python-urllib/3.12"})
     finally:
-        logging.getLogger("opensrm.http").removeHandler(cap)
+        logging.getLogger("onesrm.http").removeHandler(cap)
     warns = [r for r in records if r.levelno == logging.WARNING and r.getMessage() == "request"]
     kv_err = [r for r in warns if getattr(r, "kv", {}).get("error")]
     assert kv_err, f">=400 request lines must carry error=: {[getattr(r, 'kv', {}) for r in warns]}"
@@ -75,7 +75,7 @@ def t_access_log():
     # healthcheck's DEBUG-demoted lines still wrote at LOG_LEVEL=INFO.
     deb = [r for r in records if r.levelno == logging.DEBUG]
     assert not deb, f"healthcheck kv lines must be suppressed at INFO: {[getattr(r, 'kv', {}) for r in deb]}"
-    assert logging.getLogger("opensrm.portal").getEffectiveLevel() == logging.DEBUG, \
+    assert logging.getLogger("onesrm.portal").getEffectiveLevel() == logging.DEBUG, \
         "opensrm.portal must stay DEBUG at prod INFO (incident recipes read it)"
 
 
@@ -87,7 +87,7 @@ def t_rate_limit_logged():
             records.append(r)
 
     cap = Cap()
-    logging.getLogger("opensrm.auth").addHandler(cap)
+    logging.getLogger("onesrm.auth").addHandler(cap)
     cl = A.app.test_client()
     orig = A.fetch_attendance
     A.fetch_attendance = lambda n, p, **kw: {"ok": False, "error": "x"}
@@ -98,7 +98,7 @@ def t_rate_limit_logged():
                     content_type="application/json")
     finally:
         A.fetch_attendance = orig
-        logging.getLogger("opensrm.auth").removeHandler(cap)
+        logging.getLogger("onesrm.auth").removeHandler(cap)
     hits = [r for r in records if getattr(r, "kv", {}).get("ip") is not None
             and "ip limited" in r.getMessage()]
     assert hits, "per-IP 429 must log a cause line with the ip"
@@ -113,13 +113,13 @@ def t_tick_auth_logged():
             records.append(r)
 
     cap = Cap()
-    logging.getLogger("opensrm.push").addHandler(cap)
+    logging.getLogger("onesrm.push").addHandler(cap)
     cl = A.app.test_client()
     try:
         r = cl.post("/internal/push/tick", headers={"X-Push-Tick": "wrong"})
         assert r.status_code == 401, r.status_code
     finally:
-        logging.getLogger("opensrm.push").removeHandler(cap)
+        logging.getLogger("onesrm.push").removeHandler(cap)
     hits = [r for r in records if "tick auth failed" in r.getMessage()]
     assert hits, "tick-secret 401 must log a WARNING (7 prod hits were invisible)"
 
@@ -128,7 +128,7 @@ def t_tick_auth_logged():
 def t_root_level():
     src = (REPO / "app" / "logging_setup.py").read_text()
     assert "root.setLevel(logging.INFO)" in src, "root must stay INFO (library DEBUG chatter)"
-    assert 'logging.getLogger("opensrm").setLevel' in src, "opensrm.* must obey LOG_LEVEL"
+    assert 'logging.getLogger("onesrm").setLevel' in src, "opensrm.* must obey LOG_LEVEL"
 
 
 def t_rotation():
@@ -150,7 +150,7 @@ def t_ntfy():
             time.sleep(0.01)
 
     h = LS.NtfyHandler("http://127.0.0.1:1/nonexistent")
-    rec = logging.LogRecord("opensrm.test", logging.ERROR, "x", 1, "request", None, None)
+    rec = logging.LogRecord("onesrm.test", logging.ERROR, "x", 1, "request", None, None)
     rec.kv = {"path": "/api/push/receipt", "status": 401, "error": "not logged in"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
@@ -163,7 +163,7 @@ def t_ntfy():
     assert "error=not logged in" in body and "status=401" in body, body
     # alert-fatigue gate: a routine 4xx (WARNING, status<500) must NOT page
     h3 = LS.NtfyHandler("http://127.0.0.1:1/nonexistent")
-    rec_w = logging.LogRecord("opensrm.test", logging.WARNING, "x", 1, "request", None, None)
+    rec_w = logging.LogRecord("onesrm.test", logging.WARNING, "x", 1, "request", None, None)
     rec_w.kv = {"path": "/login", "status": 401, "error": "invalid credentials"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
@@ -171,7 +171,7 @@ def t_ntfy():
         _wait_for(2, timeout=0.1)
     assert len(posts) == 1, f"routine 4xx WARNING must not page (got {len(posts)} posts)"
     # ...but the same WARNING with status=500 (access-log line) pages
-    rec_5 = logging.LogRecord("opensrm.test", logging.WARNING, "x", 1, "request", None, None)
+    rec_5 = logging.LogRecord("onesrm.test", logging.WARNING, "x", 1, "request", None, None)
     rec_5.kv = {"path": "/", "status": 500, "error": "boom"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
@@ -219,7 +219,7 @@ def t_usage_env_passthrough():
 
 # ── control chars never reach the log line or the ntfy body (audit #16) ──
 def t_control_scrub():
-    lg = logging.getLogger("opensrm.scrubtest")
+    lg = logging.getLogger("onesrm.scrubtest")
     rec = lg.makeRecord(lg.name, logging.INFO, "x", 1,
                         "GET path=/%sFORGED", ("\n0a",), None)
     rec.kv = {"path": "/api/x\r\x00\x07evil"}
@@ -230,7 +230,7 @@ def t_control_scrub():
     # ntfy body: same scrub, asserted on the actual POST payload
     posts = []
     h = LS.NtfyHandler("http://127.0.0.1:1/nonexistent")
-    rec2 = logging.LogRecord("opensrm.test", logging.ERROR, "x", 1, "request", None, None)
+    rec2 = logging.LogRecord("onesrm.test", logging.ERROR, "x", 1, "request", None, None)
     rec2.kv = {"path": "/p\nFAKE status=200"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):

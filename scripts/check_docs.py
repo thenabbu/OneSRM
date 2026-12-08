@@ -82,7 +82,7 @@ chk("D4", "AGENTS.md lists each [unit] suite once", not _dupes, f"dupes={_dupes}
 # and a doc gate should fail on the same input.
 _ver = rd("VERSION").strip()
 _py = re.search(r'^version\s*=\s*"([^"]+)"', rd("pyproject.toml"), re.M)
-_uv = re.search(r'^name = "opensrm"\nversion = "([^"]+)"', rd("uv.lock"), re.M)
+_uv = re.search(r'^name = "onesrm"\nversion = "([^"]+)"', rd("uv.lock"), re.M)
 chk("D5", "VERSION == pyproject.toml == uv.lock",
     _py and _uv and _ver == _py.group(1) == _uv.group(1),
     f"VERSION={_ver} pyproject={_py.group(1) if _py else '?'} uv.lock={_uv.group(1) if _uv else '?'}")

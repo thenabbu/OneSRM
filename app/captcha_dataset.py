@@ -36,7 +36,7 @@ import logging
 import os
 import threading
 
-log = logging.getLogger("opensrm.captcha_dataset")
+log = logging.getLogger("onesrm.captcha_dataset")
 
 MAX_FILES = 100_000          # ~1.2 KB each -> ~120 MB per folder ceiling
 _EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif",

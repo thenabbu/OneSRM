@@ -17,7 +17,7 @@ Fix: keep sibling sessions alive (expiry still bounds them), and make
 v1.20.3 (migration 17) adds: cookies.token stores sha256(token) — the
 browser keeps the raw token, the DB never does, so a leaked srm.db cannot
 be replayed as a live session — and a before_request guard refuses
-cross-site POST/PUT/PATCH/DELETE (403 + error= on the opensrm.http line).
+cross-site POST/PUT/PATCH/DELETE (403 + error= on the onesrm.http line).
 """
 import atexit
 import hashlib
@@ -308,9 +308,9 @@ def _capture(logger_name):
 
 
 def t_guard_403_logged_with_error():
-    """A refusal must be countable from logs: the opensrm.http request line
+    """A refusal must be countable from logs: the onesrm.http request line
     carries status=403 and error= (v1.15.x 4xx-on-one-line contract)."""
-    h, detach = _capture("opensrm.http")
+    h, detach = _capture("onesrm.http")
     try:
         A.app.test_client().post("/api/refresh", headers=_CROSS)
     finally:
@@ -319,16 +319,16 @@ def t_guard_403_logged_with_error():
     # `status=403 … error=…`); getMessage() alone is just "request".
     seen = [(r.getMessage(), getattr(r, "kv", {})) for r in h.records]
     hit = [(m, kv) for m, kv in seen if str(kv.get("status")) == "403"]
-    assert hit, f"no status=403 record on opensrm.http for the refusal; got: {seen!r}"
+    assert hit, f"no status=403 record on onesrm.http for the refusal; got: {seen!r}"
     assert hit[0][1].get("error"), \
         f"403 record must carry error=, got kv={hit[0][1]!r}"
 
 
 def t_logout_emits_auth_line():
-    """Session mutations keep emitting their opensrm.auth line: a real
+    """Session mutations keep emitting their onesrm.auth line: a real
     logout logs 'logout ok' with the netid (incident 2026-10-10 contract)."""
     tok = A.make_session_token("zz9999")
-    h, detach = _capture("opensrm.auth")
+    h, detach = _capture("onesrm.auth")
     try:
         cl = A.app.test_client()
         cl.set_cookie("srm_session", tok)
@@ -338,7 +338,7 @@ def t_logout_emits_auth_line():
     assert r.status_code in (302, 303), f"logout must redirect, got {r.status_code}"
     seen = [(r.getMessage(), getattr(r, "kv", {})) for r in h.records]
     hit = [(m, kv) for m, kv in seen if m == "logout ok"]
-    assert hit, f"no opensrm.auth 'logout ok' record on real logout; got: {seen!r}"
+    assert hit, f"no onesrm.auth 'logout ok' record on real logout; got: {seen!r}"
     assert hit[0][1].get("netid") == "zz9999", \
         f"logout auth record must name the netid, got kv={hit[0][1]!r}"
 
@@ -358,8 +358,8 @@ TESTS = [
     ("guard covers PUT/PATCH/DELETE (403, not 405)", t_guard_covers_put_patch_delete),
     ("guard exempts /internal/push/tick", t_guard_exempts_push_tick),
     ("guard exempts /marks/tag (tunnel rewrites fetch metadata)", t_guard_exempts_marks_tag),
-    ("refusal logged on opensrm.http with error=", t_guard_403_logged_with_error),
-    ("real logout emits opensrm.auth line", t_logout_emits_auth_line),
+    ("refusal logged on onesrm.http with error=", t_guard_403_logged_with_error),
+    ("real logout emits onesrm.auth line", t_logout_emits_auth_line),
 ]
 
 if __name__ == "__main__":

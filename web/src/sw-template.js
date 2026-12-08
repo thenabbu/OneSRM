@@ -94,8 +94,8 @@ self.addEventListener('activate', (event) => {
     }
     // Drop every cache from an earlier generation. Precache entries are
     // repopulated by precacheAndRoute's install step, which ran before this.
-    // The OFFLINE caches must survive: `opensrm-snap` holds the real rendered
-    // pages warmShells() (web/src/session/shell.ts) writes, and `opensrm-shell`
+    // The OFFLINE caches must survive: `onesrm-snap` holds the real rendered
+    // pages warmShells() (web/src/session/shell.ts) writes, and `onesrm-shell`
     // holds the legacy PII-free copies older builds warmed. An allow-list of
     // "CACHE_NAME or workbox-precache" deleted them on every activation, which
     // presented as "offline never works" while __shellWarm still said stored=8.
@@ -103,7 +103,7 @@ self.addEventListener('activate', (event) => {
     // workbox-precache, with zero shell keys.
     const keys = await caches.keys();
     const keep = (k) =>
-      k === CACHE_NAME || k.startsWith('workbox-precache') || k === 'opensrm-snap' || k === 'opensrm-shell';
+      k === CACHE_NAME || k.startsWith('workbox-precache') || k === 'onesrm-snap' || k === 'onesrm-shell';
     await Promise.all(keys.filter((k) => !keep(k)).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
@@ -122,7 +122,7 @@ registerRoute(
       return await fetch(request);
     } finally {
       // Drop every cache this origin wrote, not just CACHE_NAME. The shells live
-      // in 'opensrm-shell' (web/src/session/shell.ts:30) and the precache in a
+      // in 'onesrm-shell' (web/src/session/shell.ts:30) and the precache in a
       // workbox-precache-* key — deleting only CACHE_NAME left a logged-out
       // device able to load the app's panels offline. The shells carry no PII
       // (shell() renders them for every user identically, settings excluded),
@@ -143,7 +143,7 @@ registerRoute(
 // On store, older ?v= generations of the same pathname are dropped so the
 // cache never piles up deploy generations.
 const versioned = new CacheFirst({
-  cacheName: 'opensrm-versioned',
+  cacheName: 'onesrm-versioned',
   matchOptions: { ignoreSearch: false },
   plugins: [
     {
@@ -174,7 +174,7 @@ registerRoute(
 // dynamically imported module".
 const HASHLESS = /-[A-Za-z0-9_-]{8,}\.(js|css)$/;
 const hashed = new CacheFirst({
-  cacheName: 'opensrm-hashed',
+  cacheName: 'onesrm-hashed',
   plugins: [
     {
       // Same policy as the ?v= assets: on store, drop older hashes of the same
@@ -204,13 +204,13 @@ registerRoute(
 // the cache still serves offline. Workbox only caches 2xx by default.
 registerRoute(
   ({ url }) => url.pathname.startsWith('/static/'),
-  new NetworkFirst({ cacheName: 'opensrm-static' }),
+  new NetworkFirst({ cacheName: 'onesrm-static' }),
   'GET',
 );
 
 // ── HTML: network-first; offline gets the SNAPSHOT, then the legacy shell ──
 // The snapshot is the real page warmShells() captured while online
-// (`opensrm-snap`, keyed by netid), so an offline navigation returns the same
+// (`onesrm-snap`, keyed by netid), so an offline navigation returns the same
 // document the server would have sent: identity box, avatar well, island props.
 // An older device that only has PII-free `/shell/<panel>` copies still works —
 // that ladder is the second rung.
@@ -291,7 +291,7 @@ async function offlineDoc(url) {
 // Nothing paints in the meantime, so every launch on a bad link opens to a blank
 // screen for ~10 s and THEN shows the dashboard. NetworkFirst alone cannot fix
 // that: it had no networkTimeoutSeconds, and even with one, its timeout path
-// matches 'opensrm-html' — a cache this route deliberately never writes.
+// matches 'onesrm-html' — a cache this route deliberately never writes.
 //
 // So the cached document becomes a real first-paint candidate, not only the
 // offline fallback: if this device has one, race the network against it and
@@ -301,7 +301,7 @@ async function offlineDoc(url) {
 const SHELL_RACE_MS = 2000;
 
 const html = new NetworkFirst({
-  cacheName: 'opensrm-html',
+  cacheName: 'onesrm-html',
   // Offline must reach the snapshot/shell ladder, not a cached rendered page:
   // nothing here is ever written to the cache, so a cached response cannot be
   // served.
@@ -391,7 +391,7 @@ async function handlePush(event) {
   }
   const opts = {
     body: data.body || '',
-    tag: data.tag || 'opensrm-reminder',
+    tag: data.tag || 'onesrm-reminder',
     renotify: true,                       // updated reminder re-alerts (Android)
     icon: '/static/icon-192.png',         // large icon (brand tile)
     badge: '/static/icon-badge.png',      // Android small icon: white mark,

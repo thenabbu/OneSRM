@@ -135,7 +135,7 @@ export class OneSRMDB extends Dexie {
   /** `name` is a parameter only so a test can build an ISOLATED database that
    *  still goes through this exact class: the upgrade fixture must exercise the
    *  real version list, not a hand-copied one. */
-  constructor(name = 'opensrm') {
+  constructor(name = 'onesrm') {
     super(name);
     SCHEMAS.forEach((stores, i) => { this.version(i + 1).stores(stores); });
     // Every record stamped before SCHEMA_VERSION was derived carries the old,
@@ -159,6 +159,50 @@ export const PANELS = Object.keys(RECORD_SCHEMA) as Panel[];
 const table = (p: Panel) => db.table<Row>(p);
 const log = (what: string, err?: unknown) =>
   logWarn('db', what, err instanceof Error ? err.message : (err ?? ''));
+
+// ── One-time rename of the database itself ──────────────────────────────────
+// The product was called OpenSRM when every existing device first wrote this
+// database. Copy the old rows into the new name once, then delete the old
+// database; a fresh install has neither and pays one Dexie.exists call.
+// This is the ONLY place the old name is allowed to appear: removing it is a
+// later cleanup, after no device can still hold the old database.
+const LEGACY_DB_NAME = 'opensrm';
+
+function declareSchema(d: Dexie): Dexie {
+  SCHEMAS.forEach((stores, i) => { d.version(i + 1).stores(stores); });
+  return d;
+}
+
+/** Copy every store from `from` into `to` when `from` exists. Never throws:
+ *  on any failure the old database is left untouched and the caller continues
+ *  with an empty new one (a cache miss, never data loss). */
+export async function copyLegacyDb(from: string, to: string): Promise<boolean> {
+  if (from === to || !(await Dexie.exists(from))) return false;
+  const old = declareSchema(new Dexie(from));
+  const target = declareSchema(new Dexie(to));
+  try {
+    await old.open();
+    await target.open();
+    for (const t of old.tables) {
+      const rows = await t.toArray();
+      if (rows.length) await target.table(t.name).bulkPut(rows);
+    }
+    old.close();
+    await Dexie.delete(from);
+    return true;
+  } catch (e) {
+    log('legacy database copy failed; old database left untouched', e);
+    old.close();
+    return false;
+  } finally {
+    target.close();
+  }
+}
+
+/** Resolves once the one-time copy has finished (or been skipped/failed).
+ *  Entry points await it so no read or outbox drain races the copy. */
+export const dbReady: Promise<unknown> = copyLegacyDb(LEGACY_DB_NAME, db.name)
+  .catch((e) => log('database migration error', e));
 
 const isQuotaError = (e: unknown) =>
   e instanceof DOMException
@@ -203,6 +247,7 @@ export async function writePanel<P extends Panel>(
   panel: P,
   rec: { netid: string; groupKey?: string; payload: PanelData<P>; fetchedAt?: number },
 ): Promise<boolean> {
+  await dbReady;
   const row: Row = {
     netid: rec.netid,
     groupKey: PER_STUDENT.has(panel) ? '' : (rec.groupKey ?? ''),
@@ -249,6 +294,7 @@ export async function readPanel<P extends Panel>(
   netid: string,
   groupKey = '',
 ): Promise<PanelData<P> | undefined> {
+  await dbReady;
   const key: string | [string, string] = PER_STUDENT.has(panel) ? netid : [netid, groupKey];
   try {
     const row = await table(panel).get(key);

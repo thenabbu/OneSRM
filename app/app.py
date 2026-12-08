@@ -202,12 +202,12 @@ DB_PATH = _default_config.db_path
 
 
 setup_logging()
-log = logging.getLogger("opensrm")
-log_http = logging.getLogger("opensrm.http")
-log_auth = logging.getLogger("opensrm.auth")
-log_portal = logging.getLogger("opensrm.portal")
-log_db = logging.getLogger("opensrm.db")
-log_metrics = logging.getLogger("opensrm.metrics")
+log = logging.getLogger("onesrm")
+log_http = logging.getLogger("onesrm.http")
+log_auth = logging.getLogger("onesrm.auth")
+log_portal = logging.getLogger("onesrm.portal")
+log_db = logging.getLogger("onesrm.db")
+log_metrics = logging.getLogger("onesrm.metrics")
 
 # ── Crypto: passwords at rest ──────────────────────────────────────
 # Moved to app/crypto.py (leaf module: it imports nothing from app.py), so

@@ -231,7 +231,7 @@ def t_parse_empty():
 # ── /internal/metrics auth: unset = off, bare 401, secret works ──────────
 def t_metrics_auth():
     cap = _Cap()
-    logging.getLogger("opensrm.metrics").addHandler(cap)
+    logging.getLogger("onesrm.metrics").addHandler(cap)
     cl = A.app.test_client()
     old = os.environ.pop("METRICS_SECRET", None)
     try:
@@ -262,7 +262,7 @@ def t_metrics_auth():
             os.environ.pop("METRICS_SECRET", None)
         else:
             os.environ["METRICS_SECRET"] = old
-        logging.getLogger("opensrm.metrics").removeHandler(cap)
+        logging.getLogger("onesrm.metrics").removeHandler(cap)
     hits = [r for r in cap.records if "metrics auth failed" in r.getMessage()]
     assert hits, "every metrics auth failure must log a WARNING with its reason"
 
@@ -282,7 +282,7 @@ def t_usage_retention():
     c.commit(); c.close()
 
     cap = _Cap()
-    logging.getLogger("opensrm").addHandler(cap)
+    logging.getLogger("onesrm").addHandler(cap)
     try:
         A._usage_prune_last = 0.0
         A._track("retention_probe")
@@ -330,14 +330,14 @@ def t_usage_retention():
             f"USAGE_EVENTS_RETENTION_DAYS=30 must keep 10d and drop 40d: {rows}"
     finally:
         os.environ.pop("USAGE_EVENTS_RETENTION_DAYS", None)
-        logging.getLogger("opensrm").removeHandler(cap)
+        logging.getLogger("onesrm").removeHandler(cap)
         A._usage_prune_last = 0.0
 
 
 # ── every >=400 status line carries error= (the logging-gap rule) ────────
 def t_status_line_reasons():
     cap = _Cap()
-    logging.getLogger("opensrm.http").addHandler(cap)
+    logging.getLogger("onesrm.http").addHandler(cap)
     cl = A.app.test_client()
     try:
         r404 = cl.get("/definitely-not-a-route")
@@ -350,7 +350,7 @@ def t_status_line_reasons():
         assert rtick.status_code == 401 and rtick.data == b"", \
             (rtick.status_code, rtick.data)
     finally:
-        logging.getLogger("opensrm.http").removeHandler(cap)
+        logging.getLogger("onesrm.http").removeHandler(cap)
     lines = [r for r in cap.records if r.getMessage() == "request"
              and getattr(r, "kv", {}).get("status", 0) >= 400]
     assert len(lines) >= 4, f"expected >=4 status lines, got {len(lines)}"

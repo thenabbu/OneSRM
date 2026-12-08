@@ -64,7 +64,7 @@ def _with_http_records(fn, level=logging.DEBUG):
     """Run fn(test_client) with every opensrm.http record captured, at `level`
     so DEBUG lines are not suppressed by LOG_LEVEL=INFO (log_with_kv gates on
     isEnabledFor). Restores the logger level afterwards."""
-    lg = logging.getLogger("opensrm.http")
+    lg = logging.getLogger("onesrm.http")
     cap = Cap()
     prev = lg.level
     lg.addHandler(cap)
