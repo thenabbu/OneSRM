@@ -2,6 +2,22 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.1.3
+
+### What changed
+
+- **scope**: speak the scope_sdk 0.2.5 aps1 transport
+- **scope**: keep /marks and /timetable alive when the portal is down
+
+### Internal
+
+- name the CD workflows and environments after their target
+- **ci**: serialise the two deploys, verify staging fully, retarget the credential
+- production has no reviewer gate - a promotion is the approval
+- retire the maintenance Worker and srm-origin
+- rebaseline the sw manifest; trim fallback-caption whitespace
+- SCOPE_FEATURES default now includes the timetable fallback
+
 ## v3.1.2
 
 ### Internal
