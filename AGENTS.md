@@ -57,11 +57,14 @@ app/state.py          # RateLimiter · ProgressTracker · PortalHealth — every
 app/portal/parsers/   # pure portal-HTML parsers: attendance, marks, timetable, exams,
                       # personal, feedback
 app/scope/            # SECOND data source — SRM's SCOPE mobile backend over REST:
-                      #   client.py (one encrypted endpoint, methodnumber dispatch,
-                      #              stdlib AES, typed faults)
+                      #   client.py (thin adapter over the vendored scope_sdk:
+                      #              session shape, method registry, typed faults)
                       #   ops.py    (46-operation catalogue + FEATURES: slug → ops)
                       #   sync.py   (session, hot/cold TTLs, connection pool,
                       #              preserve-if-empty; writes users.scope_json)
+scope_sdk/            # vendored scope-sdk 0.2.5 (stdlib-only, copied verbatim —
+                      # never fork it): aps1 endpoint, double-AES crypto, method
+                      # registry, typed models
 app/views/            # dashboard view models: attendance budgets, marks derivation,
                       # ticker, academics/fees/campus, LAYOUT+WIDGETS registries
 app/http_scraper.py   # pure-HTTP portal pipeline (archived Playwright fallback)

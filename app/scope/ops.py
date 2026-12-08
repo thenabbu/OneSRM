@@ -2128,11 +2128,18 @@ FEATURES = {
     "profile": ["getPersonalDetails"],
     "attendance": ["getCummulativeAttendance", "getSubjectwiseAttendance"],
     "marks": ["getInternalMarkDetails"],
+    # Fallback sources for portal-owned pages. The portal stays primary; these
+    # blobs render only when the portal answer is missing. 48 (weekly grid) +
+    # 50 (subject legend) carry the timetable (46/47/49 are empty for normal
+    # accounts). The marks component breakdown is a dependent pass in sync.py
+    # (method 45 needs one subjectid per subject), not a flat op, so it is not
+    # listed here.
+    "timetable": ["getTimetableGrid", "getTimetableLegend"],
 }
 
 # opt-in slugs (see FEATURES above): enable with SCOPE_FEATURES=all or an
 # explicit list, e.g. SCOPE_FEATURES=placement,library,campus
-DEFAULT_FEATURES = "hourwise,academics,fees,profile,attendance,marks"
+DEFAULT_FEATURES = "hourwise,academics,fees,profile,attendance,marks,timetable"
 
 
 def enabled_features() -> set[str]:

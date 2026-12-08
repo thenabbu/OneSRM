@@ -1,6 +1,11 @@
 target-version = "py314"   # must match .python-version + the image
 line-length = 200
 
+# Vendored verbatim from scope-sdk 0.2.5: reformatting it would turn the next
+# upstream drop into a manual merge. Gates lint `app/` only; this keeps a
+# hand-run `ruff check .` honest too.
+extend-exclude = ["scope_sdk"]
+
 [lint]
 select = [
     "F",     # Pyflakes (undefined names, unused imports)

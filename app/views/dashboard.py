@@ -53,7 +53,7 @@ from .dashboard_island import block as _island_block
 from .dashboard_island import props as _island_props
 from .fees import _fees_view
 from .layout import LAYOUT, WIDGETS, session_netid
-from .marks import _marks_summary, _marks_view
+from .marks import _marks_summary, _marks_view, _scope_marks
 from .marks_island import block as _marks_block
 from .profile import merge_personal, scope_profile
 from .sync_age import caption as _sync_age_caption
@@ -308,7 +308,7 @@ def presentation(vm):
         # needs JS; with it blocked the page is unchanged.
         marks_props=_shell_off(vm, _marks_block(vm["marks_view"])),
         student_name=vm["student_name"], dash=vm["dash"], marks=vm["marks_view"],
-        marks_summary=vm["marks_summary"],
+        marks_summary=vm["marks_summary"], marks_backup=vm.get("marks_backup", False),
         academics=vm["academics"],
         fees=vm["fees"],
         academics_props=_shell_off(vm, academics_island.block(academics_island.props(vm["academics"]))
@@ -321,7 +321,8 @@ def presentation(vm):
         ticker=_today_ticker(vm["group_key"], vm["exams"]), budgets=vm["wctx"]["budgets"],
         teach_groups=vm["wctx"]["teach_groups"],
         version=APP_VERSION,
-        timetable=timetable_html(vm["group_key"], vm["attendance"], vm["exams"]),
+        timetable=timetable_html(vm["group_key"], vm["attendance"], vm["exams"],
+                                 vm.get("scope")),
         tt_fetched_at=_tt_fetched_at(vm["group_key"]),
         tt_editor_enabled=_tt_editor_enabled(),
         # scope-filled copy of personal (portal values win, scope gaps only);
@@ -412,6 +413,15 @@ def panel_data(netid, active_panel="dashboard"):
 
     # Marks: server-rendered (tab + dashboard widget). Re-synced hot data.
     marks_raw = _jload(row["marks_json"] if row else None, [])
+    # Portal-down fallback: /marks keeps painting from the stored SCOPE copy.
+    # Portal data always wins; this branch fires only when the scrape left
+    # marks_json empty (the R1 failure mode) and a SCOPE blob exists.
+    scope_blob = _jload(row["scope_json"] if row else None, {})
+    marks_backup = False
+    if not marks_raw:
+        fallback = _scope_marks(scope_blob)
+        if fallback:
+            marks_raw, marks_backup = fallback, True
     marks_view = _marks_view(marks_raw,
                              _load_component_tags(_class_key(personal_data, netid), marks_raw))
     marks_summary = _marks_summary(marks_raw)
@@ -513,6 +523,7 @@ def panel_data(netid, active_panel="dashboard"):
         netid=netid, panel=active_panel, data=data, personal_data=personal_data,
         scope_fields=_scope_fields, student_name=student_name,
         marks_view=marks_view, marks_summary=marks_summary, exams=exams,
+        marks_backup=marks_backup, scope=scope_blob,
         faculty_view=faculty_view, fb_plan=fb_plan, group_key=group_key,
         attendance=attendance, has_budgets=has_budgets, dash=dash,
         layout=layout, wctx=_wctx, last=last, last_epoch=last_epoch,
