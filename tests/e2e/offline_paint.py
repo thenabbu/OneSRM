@@ -174,7 +174,7 @@ def main():
         # the full set, because webkit reached the cut earlier in the burst.
         for _ in range(160):
             if page.evaluate(
-                    "async()=>{const c=await caches.open('opensrm-snap');"
+                    "async()=>{const c=await caches.open('onesrm-snap');"
                     "const o=await c.match('/__snap/__owner');if(!o)return false;"
                     "const n=(await o.text()).trim();"
                     "return (await c.keys()).filter(r=>"

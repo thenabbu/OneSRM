@@ -13,7 +13,7 @@ import time
 from .crypto import decrypt_pw
 from .db import user_password
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 _scope_sync_lock = threading.Lock()

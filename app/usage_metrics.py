@@ -16,7 +16,7 @@ import time
 from . import metrics
 from .db import insert_usage_event, prune_usage_events
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 _usage_prune_lock = threading.Lock()

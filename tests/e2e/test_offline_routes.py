@@ -179,9 +179,9 @@ ALL_STORES_EMPTY_JS = """async () => {
   const names = (await indexedDB.databases()).map(d => d.name).filter(Boolean);
   // Open the APP database by name. `indexedDB.databases()` also lists
   // workbox-expiration, whose rows are cache bookkeeping, not a student's data.
-  if (!names.includes('opensrm')) return {db: null, counts: {}};
+  if (!names.includes('onesrm')) return {db: null, counts: {}};
   const db = await new Promise((res, rej) => {
-    const rq = indexedDB.open('opensrm');
+    const rq = indexedDB.open('onesrm');
     rq.onsuccess = () => res(rq.result);
     rq.onerror = () => rej(rq.error);
   });
@@ -195,7 +195,7 @@ ALL_STORES_EMPTY_JS = """async () => {
     });
   }
   db.close();
-  return {db: "opensrm", counts};
+  return {db: "onesrm", counts};
 }"""
 
 
@@ -247,7 +247,7 @@ def wait_snapshot(page, panel="attendance", timeout_s=45):
     for _ in range(int(timeout_s / 0.4)):
         ok = page.evaluate(
             """async (p) => {
-                const c = await caches.open('opensrm-snap');
+                const c = await caches.open('onesrm-snap');
                 const o = await c.match('/__snap/__owner');
                 if (!o) return false;
                 const n = (await o.text()).trim();
@@ -308,7 +308,7 @@ def run(ctx, pw):
     for _ in range(80):
         shell_keys = page.evaluate(
             """async () => { const ks = await caches.keys();
-                 const k = ks.find(n => n === 'opensrm-snap'); if (!k) return [];
+                 const k = ks.find(n => n === 'onesrm-snap'); if (!k) return [];
                  const c = await caches.open(k);
                  return (await c.keys()).map(r => new URL(r.url).pathname)
                           .filter(p => p.startsWith('/__snap/') && !p.endsWith('/__owner')).sort(); }""")
@@ -435,7 +435,7 @@ def run(ctx, pw):
 
     idb = page.evaluate("""async () => {
       const open = () => new Promise((res, rej) => {
-        const rq = indexedDB.open('opensrm'); rq.onsuccess = () => res(rq.result);
+        const rq = indexedDB.open('onesrm'); rq.onsuccess = () => res(rq.result);
         rq.onerror = () => rej(rq.error); });
       const db = await open();
       const out = {};
@@ -625,7 +625,7 @@ def run(ctx, pw):
     for _ in range(80):
         warmed = page.evaluate(
             """async () => { const ks = await caches.keys();
-                 const k = ks.find(n => n === 'opensrm-snap'); if (!k) return [];
+                 const k = ks.find(n => n === 'onesrm-snap'); if (!k) return [];
                  const c = await caches.open(k);
                  return (await c.keys()).map(r => new URL(r.url).pathname)
                           .filter(p => p.startsWith('/__snap/') && !p.endsWith('/__owner')).sort(); }""")
@@ -638,7 +638,7 @@ def run(ctx, pw):
     # What a deploy changes, from the worker's point of view: a new precache
     # manifest (a renamed dist chunk) and a new activate, which drops every cache
     # outside its allow-list (sw-template.js:86 -- CACHE_NAME, workbox-precache*,
-    # opensrm-shell). The CACHE_NAME constant alone is NOT the lever: it appears
+    # onesrm-shell). The CACHE_NAME constant alone is NOT the lever: it appears
     # only in that allow-list, so bumping it renames nothing. warmShells()
     # (shell.ts:117) is the second lever: it puts every shell unconditionally, so
     # the first online load after a deploy overwrites a stale shell rather than
@@ -663,7 +663,7 @@ def run(ctx, pw):
     def snapshot_body(name):
         return page.evaluate(
             """async (n) => {
-                const c = await caches.open('opensrm-snap');
+                const c = await caches.open('onesrm-snap');
                 const o = await c.match('/__snap/__owner');
                 if (!o) return null;
                 const r = await c.match('/__snap/' + (await o.text()).trim() + '/' + n);
@@ -673,7 +673,7 @@ def run(ctx, pw):
     def poison_snapshot(name, mark):
         return page.evaluate(
             """async ([n, mark]) => {
-                const c = await caches.open('opensrm-snap');
+                const c = await caches.open('onesrm-snap');
                 const o = await c.match('/__snap/__owner');
                 if (!o) return false;
                 const key = '/__snap/' + (await o.text()).trim() + '/' + n;
@@ -688,8 +688,8 @@ def run(ctx, pw):
 
     def keep(k):
         # mirrors the sw-template.js activate allow-list
-        return (k.startswith("workbox-precache") or k == "opensrm-shell"
-                or k == "opensrm-snap" or k.startswith("opensrm-v"))
+        return (k.startswith("workbox-precache") or k == "onesrm-shell"
+                or k == "onesrm-snap" or k.startswith("opensrm-v"))
 
     v1_entries = precache_entries()
     entry = next((u for u in v1_entries
@@ -713,14 +713,14 @@ def run(ctx, pw):
 
     # Seed a cache the new worker's activate MUST drop. Measuring only what the
     # page happened to create makes this test hostage to routing: once every
-    # asset URL carries ?v=, the opensrm-static handler never fires, nothing
+    # asset URL carries ?v=, the onesrm-static handler never fires, nothing
     # sits outside the allow-list, and D5 below passes against an empty list -
     # vacuously green, proving nothing. Seed it instead of hoping for it.
-    page.evaluate("async () => { await caches.open('opensrm-e2e-droppable'); }")
+    page.evaluate("async () => { await caches.open('onesrm-e2e-droppable'); }")
     v1_keys = cache_keys()
     droppable = [k for k in v1_keys if not keep(k)]
     check("D3: a cache outside the activate allow-list exists before the deploy",
-          'opensrm-e2e-droppable' in droppable, f"{droppable} of {v1_keys}")
+          'onesrm-e2e-droppable' in droppable, f"{droppable} of {v1_keys}")
 
     # ── the deploy: the entry chunk is renamed, the version marker bumps ─────
     v1_sw = SW_PATH.read_text(encoding="utf-8")
@@ -735,7 +735,7 @@ def run(ctx, pw):
 
     shutil.copy2(REPO / "app" / entry.lstrip("/"), probe_abs)
     v2_sw = v1_sw.replace('"url":"%s"' % entry, '"url":"%s"' % PROBE, 1)
-    v2_sw = v2_sw.replace("opensrm-v69-", "opensrm-v75-")
+    v2_sw = v2_sw.replace("onesrm-v69-", "onesrm-v75-")
     if PROBE not in v2_sw or v2_sw == v1_sw:
         raise SystemExit("FAIL[setup]: the deploy simulation changed nothing in sw.js")
     SW_PATH.write_text(v2_sw, encoding="utf-8")
@@ -876,7 +876,7 @@ def run(ctx, pw):
     page.evaluate(
         """async () => {
             const ks = await caches.keys();
-            await Promise.all(ks.filter(k => k === 'opensrm-snap' || k === 'opensrm-shell')
+            await Promise.all(ks.filter(k => k === 'onesrm-snap' || k === 'onesrm-shell')
                                  .map(k => caches.delete(k)));
         }""")
     st2, _ = cold_offline("/attendance")

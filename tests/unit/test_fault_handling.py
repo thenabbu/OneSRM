@@ -236,7 +236,7 @@ def t_refresh_preserves_subjects():
             records.append(r)
 
     cap = Cap(level=logging.INFO)
-    lg = logging.getLogger("opensrm.auth")
+    lg = logging.getLogger("onesrm.auth")
     lg.addHandler(cap)
     try:
         cl = A.app.test_client()

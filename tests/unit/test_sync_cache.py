@@ -95,7 +95,7 @@ class _Cap(logging.Handler):
 
 def _with_auth_log(fn):
     cap = _Cap()
-    lg = logging.getLogger("opensrm.auth")
+    lg = logging.getLogger("onesrm.auth")
     lg.addHandler(cap)
     try:
         return fn(), cap
@@ -197,7 +197,7 @@ def t_single_flight_one_portal_call():
     NJOIN = 5
     results = {}
     cap = _Cap()
-    lg = logging.getLogger("opensrm.auth")
+    lg = logging.getLogger("onesrm.auth")
     lg.addHandler(cap)
 
     def post(tag):

@@ -88,9 +88,9 @@ def fetch_attendance(netid, password, **kw):
     return _s.fetch_attendance(netid, password, **kw)
 
 
-log = logging.getLogger("opensrm")
-log_auth = logging.getLogger("opensrm.auth")
-log_push = logging.getLogger("opensrm.push")
+log = logging.getLogger("onesrm")
+log_auth = logging.getLogger("onesrm.auth")
+log_push = logging.getLogger("onesrm.push")
 NETID_RE = re.compile(r"^[a-z0-9]{2,20}$")  # audit: SRM NetIDs are lowercase alnum
 
 

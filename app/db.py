@@ -35,8 +35,8 @@ from contextlib import contextmanager
 
 from flask import current_app, g, has_app_context, has_request_context
 
-# opensrm.db — setup_logging's "opensrm" handler catches it by propagation
-log = logging.getLogger("opensrm.db")
+# onesrm.db — setup_logging's "onesrm" handler catches it by propagation
+log = logging.getLogger("onesrm.db")
 
 # sqlite: every connection in the app funnels through connect() (migrations and
 # push_store.get_conn() both call it). One knob pair here therefore covers

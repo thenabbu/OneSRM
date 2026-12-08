@@ -52,7 +52,7 @@ fi
 # ---- 4. version: trio equality (VERSION/pyproject/uv.lock) + number race across refs
 CUR=$(tr -d '[:space:]' < VERSION)
 PYV=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
-LOCKV=$(grep -A1 '^name = "opensrm"' uv.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+LOCKV=$(grep -A1 '^name = "onesrm"' uv.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
 if [ "$CUR" = "$PYV" ] && [ "$CUR" = "$LOCKV" ]; then
   res PASS version-trio "VERSION = pyproject = uv.lock = $CUR"
 else

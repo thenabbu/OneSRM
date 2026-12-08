@@ -40,7 +40,7 @@ const PANEL_ROUTES: Record<string, string> = {
   settings: '/settings',
 };
 
-const SNAP_CACHE = 'opensrm-snap';
+const SNAP_CACHE = 'onesrm-snap';
 const SNAP_PREFIX = '/__snap/';
 const OWNER_KEY = SNAP_PREFIX + '__owner';
 
@@ -169,7 +169,7 @@ export async function clearShells(): Promise<void> {
   if (typeof caches === 'undefined') return;
   try {
     await caches.delete(SNAP_CACHE);
-    await caches.delete('opensrm-shell');
+    await caches.delete('onesrm-shell');
   } catch (err) {
     log('could not clear shells', err);
   }
