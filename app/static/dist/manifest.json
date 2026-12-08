@@ -3,15 +3,15 @@
     "file": "assets/design-m1uS3-4X.js",
     "name": "design"
   },
-  "_jsxRuntime.module-DIlwfIEB.js": {
-    "file": "assets/jsxRuntime.module-DIlwfIEB.js",
+  "_jsxRuntime.module-DaoB23rC.js": {
+    "file": "assets/jsxRuntime.module-DaoB23rC.js",
     "name": "jsxRuntime.module",
     "imports": [
       "src/main.ts"
     ]
   },
   "src/islands/sync-age.tsx": {
-    "file": "assets/sync-age-CKJ35Bja.js",
+    "file": "assets/sync-age-BrnD9Mg6.js",
     "name": "sync-age",
     "src": "src/islands/sync-age.tsx",
     "isDynamicEntry": true,
@@ -20,7 +20,7 @@
     ]
   },
   "src/main.ts": {
-    "file": "assets/app-JJE_bSjQ.js",
+    "file": "assets/app-Duemru-A.js",
     "name": "app",
     "src": "src/main.ts",
     "isEntry": true,
@@ -36,93 +36,93 @@
       "src/panels/timetable/TimetablePanel.tsx"
     ],
     "css": [
-      "assets/app-Zdv1MucY.css"
+      "assets/app-CzIigtP6.css"
     ]
   },
   "src/panels/academics/AcademicsPanel.tsx": {
-    "file": "assets/AcademicsPanel-VyOjnnjt.js",
+    "file": "assets/AcademicsPanel-CQo9cs9i.js",
     "name": "AcademicsPanel",
     "src": "src/panels/academics/AcademicsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   },
   "src/panels/attendance/AttendancePanel.tsx": {
-    "file": "assets/AttendancePanel-DA-W0WYe.js",
+    "file": "assets/AttendancePanel-BI3m3bJO.js",
     "name": "AttendancePanel",
     "src": "src/panels/attendance/AttendancePanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   },
   "src/panels/campus/CampusPanel.tsx": {
-    "file": "assets/CampusPanel-CUWdZMUi.js",
+    "file": "assets/CampusPanel-DXP6MS8Q.js",
     "name": "CampusPanel",
     "src": "src/panels/campus/CampusPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   },
   "src/panels/dashboard/DashboardPanel.tsx": {
-    "file": "assets/DashboardPanel-CFNfEklV.js",
+    "file": "assets/DashboardPanel-CEHZdgmm.js",
     "name": "DashboardPanel",
     "src": "src/panels/dashboard/DashboardPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js",
+      "_jsxRuntime.module-DaoB23rC.js",
       "_design-m1uS3-4X.js"
     ]
   },
   "src/panels/fees/FeesPanel.tsx": {
-    "file": "assets/FeesPanel-D27WPCuV.js",
+    "file": "assets/FeesPanel-CN9iTTnO.js",
     "name": "FeesPanel",
     "src": "src/panels/fees/FeesPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   },
   "src/panels/marks/MarksPanel.tsx": {
-    "file": "assets/MarksPanel-D0hvWWyu.js",
+    "file": "assets/MarksPanel-B2WkEVPV.js",
     "name": "MarksPanel",
     "src": "src/panels/marks/MarksPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   },
   "src/panels/settings/SettingsPanel.tsx": {
-    "file": "assets/SettingsPanel-BqnCcQX4.js",
+    "file": "assets/SettingsPanel-9DqcZc2x.js",
     "name": "SettingsPanel",
     "src": "src/panels/settings/SettingsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   },
   "src/panels/timetable/TimetablePanel.tsx": {
-    "file": "assets/TimetablePanel-CAh2aDHc.js",
+    "file": "assets/TimetablePanel-Dth_xBTx.js",
     "name": "TimetablePanel",
     "src": "src/panels/timetable/TimetablePanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-DIlwfIEB.js"
+      "_jsxRuntime.module-DaoB23rC.js"
     ]
   }
 }
