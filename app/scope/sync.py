@@ -81,6 +81,14 @@ COLD_OPS = frozenset({
 SCOPE_TTL_S = 1800          # hot: 30 min, matches the app's sync cadence
 SCOPE_COLD_TTL_S = 24 * 3600  # cold: 24h, same number the portal pipeline uses
 
+# Fallback-only ops: they back a portal-owned page, so they are useless on a
+# 30-minute cadence but must already be stored when the portal scrape fails.
+COLD_FALLBACK_OPS = frozenset({"getTimetableGrid", "getTimetableLegend"})
+# Dependent pass (method 45, one subjectid per subject) — not an op name that
+# ops_for() can emit, so it has its own storage key and TTL.
+BREAKUP_KEY = "getMarksBreakup"
+BREAKUP_TTL_S = SCOPE_COLD_TTL_S
+
 # Ops a student actually sees on first paint. Fetched FIRST so the dashboard
 # is complete while the long tail (academics/fees/placement) is still landing.
 # This is ordering only — every enabled op is still fetched, so no feature
@@ -96,7 +104,7 @@ FIRST_PAINT_OPS = (
 
 def ttl_for(op):
     """Per-op freshness window: hot 30min, cold 24h, unknown 30min."""
-    if op in COLD_OPS:
+    if op in COLD_OPS or op in COLD_FALLBACK_OPS:
         return SCOPE_COLD_TTL_S
     return SCOPE_TTL_S
 
@@ -244,6 +252,37 @@ def _fetch_pending(pending, sid):
     return out
 
 
+def _data_rows(payload):
+    """Data list from a SCOPE envelope, else the payload itself when a list."""
+    if isinstance(payload, dict):
+        data = payload.get("Data")
+        return data if isinstance(data, list) else []
+    return payload if isinstance(payload, list) else []
+
+
+def _fallback_due(stored, key, now, force):
+    entry = stored.get(key) if isinstance(stored, dict) else None
+    ts = entry.get("ts") if isinstance(entry, dict) else None
+    return force or not (isinstance(ts, (int, float)) and ts
+                         and now - int(ts) < BREAKUP_TTL_S)
+
+
+def _fetch_breakups(sid, marks_payload):
+    """{subjectid: envelope} from method 45, one call per subject in the marks rows.
+
+    Dependent: 45 requires a subjectid, so it cannot ride the flat op list. A
+    fault propagates so the caller keeps the previous blob instead of storing a
+    half answer — a missing backup must not cost the primary ops that landed.
+    """
+    out = {}
+    for row in _data_rows(marks_payload):
+        subject_id = str(row.get("subjectid") or "")
+        if subject_id:
+            out[subject_id] = data_op("getInternalMarkBreakupDetails", sid,
+                                      {"subjectid": subject_id})
+    return out
+
+
 def scope_cold_sync(netid, password, force=False):
     """Fetch the MISSING/STALE enabled ops into users.scope_json[<op>] =
     {"data": <parsed response>, "ts": <epoch>}; scope_fetched_at stamped at
@@ -315,6 +354,22 @@ def scope_cold_sync(netid, password, force=False):
                             op, ttl_for(op), val)
                 skipped += 1
                 continue
+        # Dependent fallback pass for /marks: the component breakdown (method 45)
+        # needs a subjectid per subject, so it cannot ride the flat op list.
+        # Runs only when marks is enabled and a marks payload is stored, at most
+        # once a day, and never on an aborted run (the sid may already be dead).
+        now = int(time.time())
+        if (not aborted and "marks" in enabled_features()
+                and _fallback_due(stored, BREAKUP_KEY, now, force)):
+            entry = stored.get("getInternalMarkDetails")
+            marks_payload = entry.get("data") if isinstance(entry, dict) else None
+            if marks_payload:
+                try:
+                    rows = _fetch_breakups(session["sid"], marks_payload)
+                except ScopeError as e:
+                    log.warning("scope.sync breakup fallback failed, keeping stored blob: %s", e)
+                else:
+                    stored[BREAKUP_KEY] = {"data": rows, "ts": now}
         # an aborted run must NOT claim freshness — keep whatever stamp the row
         # already had. (user_scope_data SELECTs scope_fetched_at, not the row.)
         prev = user_scope_data(netid)
