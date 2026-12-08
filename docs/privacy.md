@@ -1,4 +1,4 @@
-# Privacy — what OpenSRM stores, and what "Delete my data" erases
+# Privacy — what OneSRM stores, and what "Delete my data" erases
 
 Plain language, verified against the live schema (every table and column
 listed below comes from `app/migrations.py`'s registry, applied at startup).

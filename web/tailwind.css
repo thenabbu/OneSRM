@@ -1,7 +1,7 @@
 /* Vite entry (web/) — verbatim mirror of app/static/src.css with ONLY the
    @source/@import paths rewritten to ../app/... Keep in lockstep with the
    legacy entry (scripts/build-css.sh) until that pipeline retires. */
-/* OpenSRM compiled-CSS entry (DESIGN §10.1 / §10.16).
+/* OneSRM compiled-CSS entry (DESIGN §10.1 / §10.16).
    Build: scripts/build-css.sh — pinned Tailwind standalone CLI + daisyUI,
    output committed as app/static/app.css, CI re-builds and fails if stale.
    source(none) + explicit @source keeps the output DETERMINISTIC: editing
@@ -13,12 +13,12 @@
 
 /* The theme, where daisyUI 5 wants it: a real custom theme in the plugin
    config (DESIGN Appendix A). Tokens live here once; daisyUI emits the
-   `[data-theme=openSRM]` variable block AND wires it into every component
+   `[data-theme=oneSRM]` variable block AND wires it into every component
    layer. It used to be a hand-written `html[data-theme]` block in
    partials/theme.html, which meant the components and the tokens were
    maintained in two places. */
 @plugin "daisyui/theme" {
-  name: "openSRM";
+  name: "oneSRM";
   default: true;
   prefersdark: true;
   color-scheme: "dark";

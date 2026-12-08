@@ -1,6 +1,6 @@
 # Architecture
 
-How OpenSRM is put together: the server, the client, the data path, and the
+How OneSRM is put together: the server, the client, the data path, and the
 rules that keep it from leaking data between students. Read this before you
 change the client. `DESIGN.md` governs how it looks; this file governs how it
 works.

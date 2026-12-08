@@ -1,6 +1,6 @@
 # Class reminders (Web Push)
 
-Students install OpenSRM as a PWA and get a push notification a few minutes
+Students install OneSRM as a PWA and get a push notification a few minutes
 before each class (default 10): subject, start time, and room when the
 timetable has one. Works with the app closed. Zero ongoing cost: no Firebase,
 no paid services — only a scheduled job calling one endpoint every minute.

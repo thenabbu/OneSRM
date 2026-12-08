@@ -1,4 +1,4 @@
-// Workbox build config for the OpenSRM service worker.
+// Workbox build config for the OneSRM service worker.
 //
 // Parity swap only (P8.2): the emitted worker must do exactly what the
 // hand-written one did. Nothing here adds caching behaviour.
