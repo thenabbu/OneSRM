@@ -7,21 +7,21 @@ report what you see. Estimated time: 5 minutes + a class period of waiting.
 
 - iPhone or iPad on **iOS 16.4 or newer** (Settings → General → About →
   Software Version).
-- OpenSRM already logged in on the phone's browser (ask for the link).
+- OneSRM already logged in on the phone's browser (ask for the link).
 
 ## Step 1 — install the app to your Home Screen
 
-1. Open the OpenSRM page in **Safari**.
+1. Open the OneSRM page in **Safari**.
 2. Tap the **Share** button (square with an arrow).
 3. Scroll and tap **Add to Home Screen** → **Add**.
-4. A small OpenSRM icon appears on your Home Screen.
+4. A small OneSRM icon appears on your Home Screen.
 
 > Reminders only work from this installed app — a normal Safari tab cannot
 > receive them. This is an iOS rule, not an app bug.
 
 ## Step 2 — open and enable reminders
 
-1. Tap the **new OpenSRM icon** (not Safari — the icon on the Home Screen).
+1. Tap the **new OneSRM icon** (not Safari — the icon on the Home Screen).
 2. Go to the **Settings** tab.
 3. Scroll to the **Notifications** card.
 4. Tap **Enable reminders** → accept the notification permission prompt.
@@ -36,7 +36,7 @@ report what you see. Estimated time: 5 minutes + a class period of waiting.
 3. Note the exact time it appeared.
 
 If the card says permission is blocked (you tapped "Don't allow" earlier):
-iOS will never re-ask. Fix: touch and hold the OpenSRM icon → Remove App →
+iOS will never re-ask. Fix: touch and hold the OneSRM icon → Remove App →
 **Remove Bookmark**, then repeat Step 1 and Step 2.
 
 ## What to report back

@@ -118,7 +118,7 @@
     }
     if (isIOS && !inStandalone()) {
       stateEl.textContent = 'On iPhone/iPad, reminders work only in the installed app.';
-      showHint('Tap Share → Add to Home Screen, then open OpenSRM from the new icon. iOS 16.4 or newer required. (iOS unverified so far.)');
+      showHint('Tap Share → Add to Home Screen, then open OneSRM from the new icon. iOS 16.4 or newer required. (iOS unverified so far.)');
       controlsEl.hidden = true;
       enableBtn.hidden = true;
       return;

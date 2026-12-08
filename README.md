@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo-rect.png" alt="OpenSRM" width="360">
+  <img src="docs/logo-rect.png" alt="OneSRM" width="360">
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/readme/dashboard-1440.png" alt="OpenSRM dashboard with attendance, timetable, marks and academic cards" width="100%">
+  <img src="docs/screenshots/readme/dashboard-1440.png" alt="OneSRM dashboard with attendance, timetable, marks and academic cards" width="100%">
 </p>
 <p align="center"><i>Captured from the seeded harness. Cards with no data stay hidden.</i></p>
 
@@ -120,7 +120,7 @@ Threat model and key-rotation runbook: [SECURITY.md](SECURITY.md). Stored data a
 - [SECURITY.md](SECURITY.md) — threat model, protections and key rotation
 - [docs/runbook.md](docs/runbook.md) — configuration, build, deploy, rollback, restore and observability
 - [docs/push.md](docs/push.md) — class reminder design, keys and rollout
-- [DESIGN.md](DESIGN.md) — `openSRM` daisyUI theme, tokens, components and house rules
+- [DESIGN.md](DESIGN.md) — `oneSRM` daisyUI theme, tokens, components and house rules
 - [docs/diagrams.md](docs/diagrams.md) — diagram build and verification
 - [AGENTS.md](AGENTS.md) — coding-agent map, development loop, test matrix and gotchas
 - [docs/audit/](docs/audit/) — incident and audit records
@@ -131,4 +131,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). OpenSRM is not affiliated with SRM Institute.
+MIT. See [LICENSE](LICENSE). OneSRM is not affiliated with SRM Institute.

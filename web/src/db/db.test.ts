@@ -5,7 +5,7 @@ import fees from '../contracts/fixtures/fees.json';
 import { FeesData } from '../contracts';
 import { attendanceProps } from '../panels/attendance/contract';
 import Dexie from 'dexie';
-import { db, io, OpenSRMDB, PANELS, SCHEMAS, SCHEMA_VERSION, readMeta, readPanel, wipeAll, writeMeta, writePanel } from './db';
+import { db, io, OneSRMDB, PANELS, SCHEMAS, SCHEMA_VERSION, readMeta, readPanel, wipeAll, writeMeta, writePanel } from './db';
 import type { OutboxRow } from './db';
 
 const A = 'zz1111';
@@ -135,7 +135,7 @@ describe('upgrade path', () => {
       before.close();
 
       // Open it through the app's own class: this runs the real upgrade.
-      const after = new OpenSRMDB(name);
+      const after = new OneSRMDB(name);
       await after.open();
       expect(after.verno).toBe(SCHEMA_VERSION); // the number Dexie actually uses
       expect(after.tables.map((t) => t.name).sort()).toEqual(storesAt(SCHEMA_VERSION).sort());

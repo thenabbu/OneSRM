@@ -96,7 +96,7 @@ describe('syncChrome', () => {
     live.head.innerHTML = '<title>old</title>';
     live.body.insertAdjacentHTML('beforeend', '<div class="dock"><a data-tab="marks" href="/marks">M</a></div>');
     const next = document.implementation.createHTMLDocument('n');
-    next.head.innerHTML = '<title>OpenSRM - marks</title>';
+    next.head.innerHTML = '<title>OneSRM - marks</title>';
 
     syncChrome(live, next, new URL('https://srm.example/marks'));
 
@@ -108,7 +108,7 @@ describe('syncChrome', () => {
     // class each navbar actually draws its bar with (DESIGN §10.11)
     expect(marks.getAttribute('aria-current')).toBe('page');
     expect(marks.classList.contains('dock-active')).toBe(true);
-    expect(live.title).toBe('OpenSRM - marks');
+    expect(live.title).toBe('OneSRM - marks');
   });
 
   it('maps the root path to the dashboard tab', () => {

@@ -1,4 +1,4 @@
-"""Versioned database migration system for OpenSRM.
+"""Versioned database migration system for OneSRM.
 
 Usage:
     from migrations import migrate_db
