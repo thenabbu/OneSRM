@@ -1,3 +1,6 @@
+# Pinned so moving this directory can never remount an empty volume.
+name: opensrm
+
 services:
   opensrm:
     # OPENSRM_TAG pins the deployed image tag; unset = latest (the only tag
