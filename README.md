@@ -45,8 +45,8 @@
 SCOPE is the mobile backend behind SRM's Android app. SRM does not document it, and every request is encrypted.
 
 - **Protocol recovered from the app.** One endpoint, one POST, and the operation is an integer field instead of a URL. The body is a Dart map string encrypted with AES-CBC, hex-encoded, encrypted under a second key, then hex-encoded again, and it carries the app's device fingerprint. A capture of the real app supplied the keys, the layer order, the field order and the body the server answers when it refuses a request.
-- **Read operations with no added dependency.** The client uses `urllib` and an embedded AES in `app/scope/client.py`. Enabling SCOPE adds no dependency to the image.
-- **Typed fault handling.** The refusal body means the session or the request shape was rejected: the client logs in once and retries that operation once. Network errors and undecodable replies stop the run. An operation with no known method number backs off instead of being retried forever. Data already stored remains available.
+- **Read operations with no added dependency.** The wire lives in the vendored `scope_sdk/` package (stdlib `urllib` and its own AES), and `app/scope/client.py` is a thin adapter over it. Enabling SCOPE adds no dependency to the image.
+- **Typed fault handling.** A credential fault makes the client log in once and retry that operation once. Network errors and undecodable replies stop the run. An operation with no known method number backs off instead of being retried forever. Data already stored remains available.
 - **Portal login without a browser.** Login uses HTTP. A self-contained OCR model solves the captcha and preflights it while the student types the password. The portal's alert text identifies a wrong password on the first attempt, before captcha retries or the three-attempts-per-NetID lockout.
 
 ## Two sources, deliberately

@@ -164,4 +164,24 @@ assert _class_key({"Batch": "2025"}, "xx0001") == "net:xx0001"   # never a share
 # refactor guard: _group_key output unchanged by the _program_short extraction
 assert _group_key({**PROG, "Semester": "III SEMESTER"}) == \
     "Computer Science and Engineering Cloud Computing_2025_3_A"
+# ── SCOPE fallback (a failed portal scrape leaves marks_json empty) ─────
+from app.views.marks import _scope_marks
+_BLOB = {
+    "getInternalMarkDetails": {"data": [
+        {"subjectid": 41532, "subjectcode": "21CSC201J", "subjectdesc": "DATA STRUCTURES",
+         "sumofmarks": "23.00 / 30.00"}]},
+    "getMarksBreakup": {"data": {"41532": {"Data": [
+        {"testcomponent": "FT-I", "markentrydate": "04/Sep/2026", "mark": "8.50 / 15.00"}]}}},
+}
+_fb = _scope_marks(_BLOB)
+assert _fb and _fb[0]["code"] == "21CSC201J" and _fb[0]["scored_total"] == 23.0
+assert _fb[0]["max_total"] == 30.0, _fb[0]
+_fbv = _marks_view(_fb)
+assert _fbv[0]["components"][0]["score_disp"] == "8.5"
+assert _fbv[0]["components"][0]["max_disp"] == "15", _fbv[0]["components"][0]
+# a bare mark (older payloads) must still render score-only, not crash
+_bare = {"getMarksBreakup": {"data": {"1": [{"testcomponent": "X", "mark": "7"}]}},
+         "getInternalMarkDetails": {"data": [{"subjectid": 1, "sumofmarks": "7"}]}}
+assert _marks_view(_scope_marks(_bare))[0]["components"][0]["max_disp"] == ""
+assert _scope_marks({}) == [] and _scope_marks(None) == []
 print("ok  marks view model")
