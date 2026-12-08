@@ -36,7 +36,7 @@ def chk(cid, desc, ok, ev=""):
 # The doc quotes a literal; the code derives it. Anything else is a stale quote.
 _sw = re.search(r"CACHE_NAME\s*=\s*['\"]([^'\"]+)['\"]", rd("app/static/sw.js"))
 _ag = rd("AGENTS.md")
-_ag_sw = re.search(r"current value (opensrm-v\d+)", _ag)
+_ag_sw = re.search(r"current value (onesrm-v\d+)", _ag)
 # Quoting the value is allowed ONLY if it is still correct; quoting a stale one
 # is the failure this gate exists for. Not quoting it at all is best practice.
 if _ag_sw:

@@ -173,29 +173,50 @@ function declareSchema(d: Dexie): Dexie {
   return d;
 }
 
-/** Copy every store from `from` into `to` when `from` exists. Never throws:
- *  on any failure the old database is left untouched and the caller continues
- *  with an empty new one (a cache miss, never data loss). */
-export async function copyLegacyDb(from: string, to: string): Promise<boolean> {
+/** Copy every store from `from` into `to` when `from` exists. Never throws.
+ *
+ *  The whole copy is bounded by COPY_BUDGET_MS: Dexie's deleteDatabase waits on
+ *  any connection that refuses to close, and an unbounded await here would leave
+ *  dbReady pending forever, hanging every readPanel/writePanel/startOutbox.
+ *  A copy that overruns keeps running in the background; callers proceed on a
+ *  possibly partial new cache, and the old database is left for the next load.
+ *  shortcut: one 5s budget; upgrade to a per-store resume if a real device is
+ *  ever seen hitting it (every store is a cache, so a retry costs a refetch). */
+const COPY_BUDGET_MS = 5000;
+
+export async function copyLegacyDb(from: string, to: string, budgetMs = COPY_BUDGET_MS): Promise<boolean> {
   if (from === to || !(await Dexie.exists(from))) return false;
   const old = declareSchema(new Dexie(from));
   const target = declareSchema(new Dexie(to));
-  try {
-    await old.open();
-    await target.open();
-    for (const t of old.tables) {
-      const rows = await t.toArray();
-      if (rows.length) await target.table(t.name).bulkPut(rows);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = (async (): Promise<boolean> => {
+    try {
+      await old.open();
+      await target.open();
+      for (const t of old.tables) {
+        const rows = await t.toArray();
+        if (rows.length) await target.table(t.name).bulkPut(rows);
+      }
+      old.close();
+      await Dexie.delete(from);
+      return true;
+    } catch (e) {
+      log('legacy database copy failed; old database left untouched', e);
+      old.close();
+      return false;
+    } finally {
+      target.close();
     }
-    old.close();
-    await Dexie.delete(from);
-    return true;
-  } catch (e) {
-    log('legacy database copy failed; old database left untouched', e);
-    old.close();
-    return false;
+  })();
+  const budget = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), budgetMs);
+  });
+  try {
+    const done = await Promise.race([work, budget]);
+    if (!done) log(`legacy database copy exceeded ${budgetMs}ms; old database kept`);
+    return done;
   } finally {
-    target.close();
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -313,6 +334,7 @@ export async function readPanel<P extends Panel>(
 }
 
 export async function writeMeta(meta: MetaRecord): Promise<void> {
+  await dbReady;
   try {
     await db.meta.put({ ...meta, schemaVersion: SCHEMA_VERSION });
   } catch (e) {
@@ -321,6 +343,7 @@ export async function writeMeta(meta: MetaRecord): Promise<void> {
 }
 
 export async function readMeta(netid: string): Promise<MetaRecord | undefined> {
+  await dbReady;
   try {
     return await db.meta.get(netid);
   } catch (e) {
@@ -367,6 +390,9 @@ export async function wipeAll(netid?: string): Promise<void> {
     log('no usable IndexedDB — nothing to wipe');
     return;
   }
+  // A logout during the one-time copy must wipe AFTER the copy; otherwise the
+  // copy re-inserts the previous account's rows the moment it finishes.
+  await dbReady;
   try {
     // ONE transaction over every store. These used to be a bare Promise.all of
     // independent deletes: each one committed on its own, so a failure part-way

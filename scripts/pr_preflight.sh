@@ -80,7 +80,7 @@ fi
 V76=$("$PY" tests/unit/test_audit_findings.py 2>&1)
 L37=$(printf '%s\n' "$V76" | grep -E '^L37' | head -1)
 D58=$(printf '%s\n' "$V76" | grep -E '^D58' | head -1)
-CACHE=$(grep -oE 'opensrm-v[0-9]+' app/static/sw.js | head -1)
+CACHE=$(grep -oE 'onesrm-v[0-9]+' app/static/sw.js | head -1)
 if [ -n "$L37" ] && [ -n "$D58" ] \
    && printf '%s\n%s\n' "$L37" "$D58" | grep -q 'PASS' \
    && ! printf '%s\n%s\n' "$L37" "$D58" | grep -q 'FAIL'; then

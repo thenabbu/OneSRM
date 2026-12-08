@@ -344,7 +344,7 @@ def users_group_keys(netids):
 
 def delete_account_rows(netid):
     """Erase every stored row keyed by this account (docs/privacy.md) — one
-    transaction, counts returned for the opensrm.auth line.
+    transaction, counts returned for the onesrm.auth line.
 
     cookies: EVERY session of this account (all devices). Rows hold
     sha256(token) since migration 17, so the key is the netid — never the

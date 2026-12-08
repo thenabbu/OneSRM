@@ -1119,7 +1119,7 @@ def _check_delete_rate(netid):
 @require_login
 def account_delete():
     """Erase everything this app stores about the signed-in account
-    (docs/privacy.md). One opensrm.auth line with per-table counts.
+    (docs/privacy.md). One onesrm.auth line with per-table counts.
 
     No portal contact: sessions die locally, the SRM portal is never told
     anything, and no portal attempt is spent. Schema coverage (every column

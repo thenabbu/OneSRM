@@ -57,7 +57,7 @@ Do not reuse your SRM password anywhere else.
   that sends neither header (curl, cron, tests) is not a browser and is
   allowed. `POST /internal/push/tick` is exempt — it authenticates with its
   own secret header. Every refusal logs `status=403` with its `error=` on
-  the `opensrm.http` line.
+  the `onesrm.http` line.
 - No CSRF token is needed: the cross-site 403 guard above + `SameSite=Lax`
   + the strict-JSON requirement cover it.
 

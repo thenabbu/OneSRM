@@ -5,7 +5,7 @@ Call once at startup:
     setup_logging()
 
 Log format:
-    2026-09-22T16:00:00 INFO opensrm.http method=GET path=/api/marks status=200 duration_ms=45
+    2026-09-22T16:00:00 INFO onesrm.http method=GET path=/api/marks status=200 duration_ms=45
 """
 import logging
 import os
@@ -113,7 +113,7 @@ def setup_logging():
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     logging.getLogger("onesrm").setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
-    # opensrm.portal stays DEBUG even at prod INFO: the incident recipes
+    # onesrm.portal stays DEBUG even at prod INFO: the incident recipes
     # (invalid_captcha, step=post, silent_rejection, preflight detail) read
     # this namespace — its volume is ~190 lines/day, keep the forensics.
     logging.getLogger("onesrm.portal").setLevel(logging.DEBUG)
