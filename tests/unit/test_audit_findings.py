@@ -264,8 +264,8 @@ chk('L47', "compiled CSS: one compiled sheet linked, no CDN, deps pinned, output
     and not pathlib.Path('app/static/app.css').exists()
     and not pathlib.Path('scripts/build-css.sh').exists()
     and len(_l47_dist) == 1
-    and has('web/package.json', r'"tailwindcss": "4\.3\.3"')
-    and has('web/package.json', r'"daisyui": "5\.7\.46"')
+    and has('web/package.json', r'"tailwindcss": "4\.3\.5"')
+    and has('web/package.json', r'"daisyui": "5\.8\.3"')
     and has(_l47_dist[0].as_posix(), r'lg\\:col-span-8'),
     ev=f"dist={[p.name for p in _l47_dist]}")
 chk('L48', "entrypoint fails fast (set -eu)", has('entrypoint.sh', r'^set -eu', re.M))
