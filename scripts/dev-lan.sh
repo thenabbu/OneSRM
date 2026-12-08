@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dev-lan.sh — LAN-accessible dev build of OpenSRM for testing from a laptop/phone.
+# dev-lan.sh — LAN-accessible dev build of OneSRM for testing from a laptop/phone.
 #
 #   scripts/dev-lan.sh start    # boot the container (fresh seeded data dir)
 #   scripts/dev-lan.sh status   # running? + URLs
