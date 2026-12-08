@@ -236,7 +236,7 @@ def _merge_fetch_result(existing, res, netid=None):
     the same absent/empty-equals-preserve contract (audit run-1), with daily_absent
     merged per month. Any column kept because the fresh payload was empty/absent
     is logged once as `preserve kept stored data netid=… columns=…` (INFO) so
-    keeps are visible in opensrm.auth instead of silent.
+    keeps are visible in onesrm.auth instead of silent.
     """
     preserved = []  # columns kept from `existing` because fresh was empty/absent
 
@@ -619,7 +619,7 @@ def _cached_sync_answer(netid, window):
     window, else None. Single emit point: every cached answer logs one
     key=value line, bumps opensrm_sync_cached_total and records a
     sync_cached usage event, so the portal traffic actually saved stays
-    observable (/internal/metrics + usage_events + opensrm.auth)."""
+    observable (/internal/metrics + usage_events + onesrm.auth)."""
     if window <= 0:
         return None
     age = _last_sync_age(netid)

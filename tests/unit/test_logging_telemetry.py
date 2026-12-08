@@ -76,7 +76,7 @@ def t_access_log():
     deb = [r for r in records if r.levelno == logging.DEBUG]
     assert not deb, f"healthcheck kv lines must be suppressed at INFO: {[getattr(r, 'kv', {}) for r in deb]}"
     assert logging.getLogger("onesrm.portal").getEffectiveLevel() == logging.DEBUG, \
-        "opensrm.portal must stay DEBUG at prod INFO (incident recipes read it)"
+        "onesrm.portal must stay DEBUG at prod INFO (incident recipes read it)"
 
 
 def t_rate_limit_logged():

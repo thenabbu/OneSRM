@@ -1,5 +1,5 @@
 {
-  "name": "opensrm-web",
+  "name": "onesrm-web",
   "private": true,
   "type": "module",
   "pnpm": {

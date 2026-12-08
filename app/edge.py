@@ -126,7 +126,7 @@ def _origin_host_guard():
 
 # ── Cross-site request guard ───────────────────────────────────────────────
 # v1.20.3: state-changing methods arriving from another site are refused
-# (403 + error= on the opensrm.http line) instead of trusting SameSite=Lax
+# (403 + error= on the onesrm.http line) instead of trusting SameSite=Lax
 # alone. Sec-Fetch-Site is a forbidden header — a cross-site page can neither
 # strip nor forge it — so it leads; Origin covers older browsers. Neither
 # header present = non-browser client (curl, cron, tests) -> allowed.

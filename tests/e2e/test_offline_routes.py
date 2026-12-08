@@ -689,7 +689,7 @@ def run(ctx, pw):
     def keep(k):
         # mirrors the sw-template.js activate allow-list
         return (k.startswith("workbox-precache") or k == "onesrm-shell"
-                or k == "onesrm-snap" or k.startswith("opensrm-v"))
+                or k == "onesrm-snap" or k.startswith("onesrm-v"))
 
     v1_entries = precache_entries()
     entry = next((u for u in v1_entries
