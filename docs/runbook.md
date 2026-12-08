@@ -61,7 +61,7 @@ Defaults are chosen for the live instance; every one is overridable.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `DATA_DIR` | `/app/data` | SQLite data directory (`srm.db`, `fernet.key`, `secret`) |
-| `SCOPE_FEATURES` | `hourwise,academics,fees,profile,attendance,marks` | Which SCOPE feature slugs are on; each slug maps to the operations it enables (`FEATURES` in `app/scope/ops.py`). `all` turns on everything, `off`/empty disables SCOPE entirely, an unknown slug logs a warning and is ignored |
+| `SCOPE_FEATURES` | `hourwise,academics,fees,profile,attendance,marks,timetable` | Which SCOPE feature slugs are on; each slug maps to the operations it enables (`FEATURES` in `app/scope/ops.py`). `all` turns on everything, `off`/empty disables SCOPE entirely, an unknown slug logs a warning and is ignored |
 | `FERNET_KEYS` | unset | Comma-separated encryption keys at rest — **first key encrypts, every key decrypts** (rotation without data loss). Unset → `DATA_DIR/fernet.key`. Runbook: [SECURITY.md](../SECURITY.md#key-rotation) |
 | `SQLITE_JOURNAL_MODE` | `delete` | `delete` or `wal`. With `wal` a raw file copy is not a safe backup — copy the `-wal`/`-shm` sidecars too or use `sqlite3 ".backup"` |
 | `LOG_LEVEL` | `INFO` | DEBUG / INFO / WARNING / ERROR |
