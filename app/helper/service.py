@@ -1,0 +1,353 @@
+"""Helper service — the only module the web layer calls.
+
+Payloads live in the SQLite `helper_cache` table (migration 21). Reads reuse
+app.db._read (it closes the connection only when it opened one); writes run
+inside app.db.transaction, so a background thread with no Flask context still
+gets a valid connection. Every network fetch happens in a daemon thread behind
+a per-key non-blocking lock: a second request returns the cached or pending
+state immediately instead of queueing another fetch.
+
+Cache identity is the course code when there is one, else `<semester>|<name>`.
+Subject identity is deliberately NOT part of the key (a code is unique per
+programme); the semester is passed through everywhere so a code-less subject
+lands on the same key from the prewarm and from the detail page.
+"""
+import json
+import logging
+import re
+import threading
+import time
+
+from ..db import _read, group_id, group_subjects, transaction
+from . import dspace, thehelpers
+from .search import rank
+
+log = logging.getLogger("onesrm.helper")
+
+CATALOG_KEY = "catalog:thehelpers"
+CATALOG_TTL = 7 * 86400
+CATALOG_RETRY_TTL = 3600     # a partial build retries in an hour, not next week
+SUBJECT_TTL = 3 * 86400
+ERROR_TTL = 5 * 60           # an upstream failure is retried in minutes
+SOURCES = ("dspace", "thehelpers")
+_ADAPTERS = {"dspace": dspace, "thehelpers": thehelpers}
+_PENDING = {"status": "pending", "error": "", "fetched_at": 0, "groups": []}
+
+_locks = {}
+_locks_guard = threading.Lock()
+
+
+def _now():
+    return int(time.time())
+
+
+def _slug(value):
+    return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-") or "unknown"
+
+
+def _subject_id(subject):
+    code = (subject.get("code") or "").strip().upper()
+    if code not in ("", "-"):
+        return code
+    return f"{subject.get('semester')}|{_slug(subject.get('name'))}"
+
+
+def _key(source, subject):
+    return f"subject:{source}:{_subject_id(subject)}"
+
+
+def _load(key):
+    """(payload, cached_at) or (None, 0). A missing table is not fatal."""
+    try:
+        row = _read("SELECT data, fetched_at FROM helper_cache WHERE key=?",
+                    (key,), one=True)
+    except Exception as e:
+        log.warning("helper cache read failed: %s", e)
+        return None, 0
+    if not row:
+        return None, 0
+    try:
+        payload = json.loads(row["data"])
+    except (TypeError, ValueError):
+        return None, 0
+    fetched = row["fetched_at"]
+    return (payload, int(fetched or 0)) if isinstance(payload, dict) else (None, 0)
+
+
+def _store(key, payload):
+    cached_at = int(payload.get("fetched_at") or _now())
+    try:
+        with transaction() as c:
+            c.execute("INSERT INTO helper_cache(key,data,fetched_at) VALUES(?,?,?) "
+                      "ON CONFLICT(key) DO UPDATE SET data=excluded.data, "
+                      "fetched_at=excluded.fetched_at",
+                      (key, json.dumps(payload), cached_at))
+    except Exception as e:
+        log.warning("helper cache write failed: %s", e)
+
+
+def _stale(cached_at, ttl):
+    return _now() - int(cached_at) > ttl
+
+
+def _lock_for(key):
+    with _locks_guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def _release(key, lock):
+    """Release and drop an idle lock; a held lock is left for its owner.
+
+    A tiny race can hand two threads one extra fetch; the dedupe is
+    best-effort (the cache write is idempotent), while the unbounded dict this
+    replaces was a permanent leak.
+    """
+    lock.release()
+    with _locks_guard:
+        if _locks.get(key) is lock and not lock.locked():
+            _locks.pop(key, None)
+
+
+def _run_in_thread(fn):
+    threading.Thread(target=fn, daemon=True).start()
+
+
+def _current_app():
+    try:
+        from flask import current_app, has_app_context
+        return current_app._get_current_object() if has_app_context() else None
+    except Exception:
+        return None
+
+
+def _spawn(key, fn, app=None):
+    """Start fn once per key; False when another thread already owns it."""
+    lock = _lock_for(key)
+    if not lock.acquire(blocking=False):
+        return False
+
+    def run():
+        try:
+            if app is not None:
+                with app.app_context():   # daemon threads have no request context
+                    fn()
+            else:
+                fn()
+        except Exception as e:
+            log.warning("helper background fetch failed: %s", e)
+        finally:
+            _release(key, lock)
+
+    try:
+        _run_in_thread(run)
+    except Exception:          # thread creation failed: never leak the lock
+        _release(key, lock)
+        raise
+    return True
+
+
+def _guarded(key, fn):
+    """Run fn inline if no other thread holds the key (prewarm's own thread)."""
+    lock = _lock_for(key)
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        fn()
+    finally:
+        _release(key, lock)
+
+
+def _catalog_ttl(payload):
+    return CATALOG_RETRY_TTL if (payload or {}).get("partial") else CATALOG_TTL
+
+
+def _refresh_catalog():
+    payload = thehelpers.build_catalog()
+    # An all-sources-down build returns no subjects; caching that would hide the
+    # tab for a week, so leave the key pending and let the next kick retry.
+    if isinstance(payload, dict) and payload.get("subjects"):
+        _store(CATALOG_KEY, payload)
+    else:
+        log.warning("helper catalog build returned no subjects — not cached")
+
+
+def _lookup(source, subject):
+    if source == "thehelpers" and not subject.get("href"):
+        entry = find_subject(subject.get("code", ""), subject.get("name", ""),
+                             subject.get("semester"))
+        if entry is None and catalog() is None:
+            # The catalog is still building, so this subject has no href yet.
+            # None = "not fetchable yet": caching an empty here would stick for
+            # SUBJECT_TTL and hide the real answer long after the catalog lands.
+            return None
+        return thehelpers.lookup(subject, entry=entry)
+    return _ADAPTERS[source].lookup(subject)
+
+
+def _error_payload():
+    return {"status": "error", "error": "Helper source is not responding",
+            "fetched_at": _now(), "groups": []}
+
+
+def _fetch_subject(source, subject):
+    key = _key(source, subject)
+    try:
+        payload = _lookup(source, subject)
+    except Exception as e:
+        log.warning("helper %s fetch failed: %s", source, e)
+        payload = _error_payload()
+    if payload is None:
+        return                    # dependency not ready — leave the key pending
+    payload["source"] = source
+    if payload.get("status") == "error":
+        # A failed REFRESH must not destroy a usable cached answer. Keep it and
+        # let the next visit retry; only a first-ever failure is stored (with
+        # the short ERROR_TTL) so a dead source is not hit on every reload.
+        previous, _cached_at = _load(key)
+        if previous is not None and previous.get("status") in ("ok", "empty"):
+            return
+    payload.setdefault("fetched_at", _now())
+    _store(key, payload)
+
+
+def _group_semester(gid):
+    try:
+        row = _read("SELECT semester FROM timetable_groups WHERE id=?", (gid,), one=True)
+        return int(row["semester"]) if row and row["semester"] is not None else None
+    except Exception:
+        return None
+
+
+def _prewarm(group_key):
+    """At most 10 subjects of this timetable group that miss any cache."""
+    gid = group_id(group_key)
+    if not gid:
+        return
+    semester = _group_semester(gid)
+    warmed = 0
+    for row in group_subjects(gid):
+        subject = {"code": row["code"] or "", "name": row["name"] or "",
+                   "semester": semester, "href": None}
+        entry = find_subject(subject["code"], subject["name"], semester)
+        if entry is not None:
+            subject["href"] = entry.get("href")
+            if subject["semester"] is None and isinstance(entry.get("semester"), int):
+                subject["semester"] = entry["semester"]
+        for source in SOURCES:
+            if source == "thehelpers" and not subject["href"]:
+                continue      # catalog has not resolved it yet; a later kick retries
+            key = _key(source, subject)
+            if _load(key)[0] is not None:
+                continue
+            _guarded(key, lambda s=source, sub=dict(subject): _fetch_subject(s, sub))
+        warmed += 1
+        if warmed >= 10:
+            break
+
+
+def catalog():
+    payload, _cached_at = _load(CATALOG_KEY)
+    if isinstance(payload, dict) and isinstance(payload.get("subjects"), list):
+        return dict(payload)
+    return None
+
+
+def catalog_pending():
+    payload, cached_at = _load(CATALOG_KEY)
+    return payload is None or _stale(cached_at, _catalog_ttl(payload))
+
+
+def search(q, limit=20):
+    cat = catalog()
+    return rank(cat["subjects"], q, limit) if cat else []
+
+
+def find_subject(code="", name="", semester=None):
+    """Exact code first (semester breaks ties), else the normalised name."""
+    cat = catalog()
+    if not cat:
+        return None
+    code = (code or "").strip().upper()
+    if code not in ("", "-"):
+        hits = [e for e in cat["subjects"] if (e.get("code") or "").upper() == code]
+        if hits:
+            if semester is not None:
+                for entry in hits:
+                    if entry.get("semester") == semester:
+                        return dict(entry)
+            return dict(hits[0])
+    if not (name or "").strip():
+        return None
+    want = _slug(name)
+    hits = [e for e in cat["subjects"] if _slug(e.get("name")) == want]
+    if not hits:
+        return None
+    if semester is not None:
+        for entry in hits:
+            if entry.get("semester") == semester:
+                return dict(entry)
+    return dict(hits[0])
+
+
+def subject_payloads(subject, *, kick=True, kick_stale=True):
+    """One source dict per adapter, in [dspace, thehelpers] order.
+
+    `kick_stale=False` is for the poll endpoint: it may start a FIRST fetch
+    (missing key) but never a refresh, so a dead source is not retried every
+    2.5 s by an open page.
+    """
+    app = _current_app() if kick else None
+    out = []
+    for source in SOURCES:
+        key = _key(source, subject)
+        payload, cached_at = _load(key)
+        if payload is None:
+            pending = dict(_PENDING)
+            pending["source"] = source
+            out.append(pending)
+            if kick:
+                _spawn(key, lambda s=source, sub=dict(subject): _fetch_subject(s, sub), app)
+            continue
+        entry = dict(payload)
+        entry["source"] = source
+        ttl = ERROR_TTL if entry.get("status") == "error" else SUBJECT_TTL
+        entry["stale"] = _stale(cached_at, ttl)
+        if entry["stale"] and kick and kick_stale:
+            _spawn(key, lambda s=source, sub=dict(subject): _fetch_subject(s, sub), app)
+        out.append(entry)
+    return out
+
+
+def source_status(subject):
+    """ready only when every source has a FRESH payload (stale means polling)."""
+    for source in SOURCES:
+        payload, cached_at = _load(_key(source, subject))
+        if payload is None:
+            return {"ready": False}
+        ttl = ERROR_TTL if payload.get("status") == "error" else SUBJECT_TTL
+        if _stale(cached_at, ttl):
+            return {"ready": False}
+    return {"ready": True}
+
+
+def kick(netid, group_key):
+    """Request-path safe: only starts daemon threads, never fetches inline."""
+    app = _current_app()
+    if catalog_pending():
+        _spawn(CATALOG_KEY, _refresh_catalog, app)
+    if group_key:
+        _spawn("prewarm", lambda: _prewarm(group_key), app)
+
+
+def status(catalog_only=False):
+    payload, cached_at = _load(CATALOG_KEY)
+    out = {"catalog": payload is not None and not _stale(cached_at, _catalog_ttl(payload)),
+           "subject": False}
+    if not catalog_only:
+        try:
+            out["subject"] = bool(_read(
+                "SELECT 1 FROM helper_cache WHERE key LIKE 'subject:%' LIMIT 1",
+                (), one=True))
+        except Exception:
+            out["subject"] = False
+    return out
