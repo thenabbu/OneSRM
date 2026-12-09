@@ -106,7 +106,11 @@ def t_selected_fresh_no_poll():
 
 
 def t_view_shape_and_polls():
-    rows = [("21CSC201J", "Data Structures And Algorithm", 4, 0)]
+    # column 3 of the portal's course table is the SEMESTER (verified against a
+    # live account: sem-1 courses carry 1, sem-2 carry 2). A previous-semester
+    # row must not reach the list.
+    rows = [("21CSC201J", "Data Structures And Algorithm", 3, 0),
+            ("21CSS101J", "Programming for Problem Solving", 1, 0)]
     with mock.patch.object(V.service, "kick", lambda *a: None), \
          mock.patch.object(V.service, "catalog_pending", lambda: True), \
          mock.patch.object(V.service, "catalog", lambda: None), \

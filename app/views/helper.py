@@ -75,12 +75,20 @@ def _counts(subject, kick=False):
 
 
 def _subjects(group_key, semester):
-    """The student's current-semester subjects, with a cached-count stat each."""
+    """The student's current-semester subjects, with a cached-count stat each.
+
+    The portal publishes the WHOLE curriculum for a group — 23 subjects for a
+    7-subject semester — and `timetable_subjects.credits` carries each row's
+    semester number (measured: 1/2/3, not credits). Keep the current semester
+    plus anything the student added by hand (is_custom / credits 0).
+    """
     gid = group_id(group_key) if group_key else None
     if gid is None:
         return []
     out = []
-    for code, name, _credits, _custom in group_subjects(gid):
+    for code, name, credits, is_custom in group_subjects(gid):
+        if semester and not is_custom and credits not in (0, semester):
+            continue
         code, name = (code or "").strip(), (name or "").strip()
         if not (code or name):
             continue
@@ -119,13 +127,24 @@ def _resolve(args):
 
 
 def _selected(subject):
-    """The detail view: one section per source, all shaped identically."""
+    """The detail view: one section per source, all shaped identically.
+
+    Thehelpers' single-file `syllabus` group is lifted to the header as a
+    button (one file does not deserve a whole card) and left out of `groups`.
+    """
     sources = []
+    syllabus = None
+    zip_base = _href(subject).replace("/helper?", "/helper/zip?", 1)
     for payload in service.subject_payloads(subject):
         ts = payload.get("fetched_at") or 0
         note = ("updated " + _age(ts)) if ts else ""
         if payload.get("stale"):
             note = (note + " \u00b7 refreshing") if note else "refreshing"
+        groups = payload.get("groups") or []
+        for g in groups:
+            if g.get("key") == "syllabus" and g.get("items") and syllabus is None:
+                syllabus = g["items"][0]
+        shown = [g for g in groups if g.get("key") != "syllabus"]
         sources.append({
             "source": payload.get("source") or "",
             "label": SOURCE_LABELS.get(payload.get("source"), payload.get("source") or ""),
@@ -133,7 +152,9 @@ def _selected(subject):
             "error": payload.get("error") or "",
             "stale": bool(payload.get("stale")),
             "note": note,
-            "groups": payload.get("groups") or [],
+            "groups": shown,
+            "has_files": any(g.get("items") for g in shown),
+            "zip_url": zip_base + "&src=" + (payload.get("source") or ""),
         })
     pending = any(s["status"] == "pending" or s.get("stale") for s in sources)
     poll = ""
@@ -141,7 +162,7 @@ def _selected(subject):
         poll = "/api/helper/subject?" + urlencode(
             {"code": subject.get("code") or "", "name": subject.get("name") or "",
              "sem": subject.get("semester") or ""})
-    return {**subject, "sources": sources, "poll_url": poll}
+    return {**subject, "sources": sources, "poll_url": poll, "syllabus": syllabus}
 
 
 def helper_view(netid, group_key, personal_data, args):

@@ -60,11 +60,11 @@ def t_code_search_parse():
     g = r["groups"][0]
     assert (g["key"], g["label"]) == ("papers", "Question papers"), g
     assert len(g["items"]) == 10, len(g["items"])
-    first = g["items"][0]
-    assert first["title"] == "Data Structures And Algorithms", first
-    assert first["url"] == D.BASE + "/handle/123456789/9706", first
-    assert first["meta"] == "Jun-2025", first
-    assert first["kind"] == "", first
+    # order is covered by t_papers_sort_newest_first; this one proves the row shape
+    row = next(i for i in g["items"] if i["url"].endswith("/9706"))
+    assert row["title"] == "Data Structures And Algorithms", row
+    assert row["meta"] == "Jun-2025", row
+    assert row["kind"] == "", row
 
 
 def t_code_filter_drops_other_codes():
@@ -95,6 +95,27 @@ def t_empty_page():
         r = D.lookup({"code": "21CSC201J", "name": ""})
     assert r["status"] == "empty", r
     assert r["error"] == "" and r["groups"] == [], r
+
+
+def t_papers_sort_newest_first():
+    """DSpace returns relevance order; the chip grid reads best newest-first."""
+    page = open(os.path.join(FIX, "dspace_search_code.html"), encoding="utf-8",
+                errors="replace").read()
+    with mock.patch.object(H, "fetch", lambda *a, **k: page):
+        r = D.lookup({"code": "21CSC201J", "name": ""})
+    metas = [i["meta"] for i in r["groups"][0]["items"]]
+    keys = [D._session_key({"meta": m}) for m in metas]
+    assert keys == sorted(keys, reverse=True), metas
+
+
+def t_direct_reads_the_bitstream():
+    """A handle page links the PDF one level down; the zip needs that link."""
+    page = '<html><a href="/bitstream/123456789/9915/1/21MAB101T%2030.05.2025%20AN.pdf">PDF</a></html>'
+    with mock.patch.object(H, "fetch", lambda *a, **k: page):
+        assert D.direct("http://dspace.srmist.edu.in/handle/123456789/9915") == \
+            "http://dspace.srmist.edu.in/bitstream/123456789/9915/1/21MAB101T%2030.05.2025%20AN.pdf"
+    with mock.patch.object(H, "fetch", lambda *a, **k: "<html>no files</html>"):
+        assert D.direct("http://dspace.srmist.edu.in/handle/1") is None
 
 
 def t_network_error():
@@ -178,6 +199,8 @@ for name, fn in [
     ("non-ASCII name still filters rows", t_unicode_name_filter),
     ("&nbsp; in the no-results marker -> empty", t_nbsp_no_results_is_empty),
     ("a matched row without a link -> error", t_malformed_row_is_error),
+    ("direct() reads the bitstream behind a handle", t_direct_reads_the_bitstream),
+    ("papers are ordered newest session first", t_papers_sort_newest_first),
 ]:
     check(name, fn)
 

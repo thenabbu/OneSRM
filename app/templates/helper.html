@@ -39,22 +39,27 @@
       </div>
       {% endif %}
 
-      <form action="/helper" method="get" role="search" class="flex gap-2 items-stretch">
-        <label class="sr-only" for="helper-q">Search subjects by name or code</label>
-        <input id="helper-q" name="q" type="search" value="{{ helper.q or '' }}"
-               placeholder="Subject name or code"
-               class="input input-lg text-base min-h-11 h-11 sm:h-12 flex-1 min-w-0"
-               autocomplete="off" autocapitalize="off" spellcheck="false">
-        <button type="submit" class="btn btn-primary hover:bg-base-300 focus-visible:outline-accent min-h-11 h-11 sm:h-12 w-auto shrink-0 px-4">Search</button>
-      </form>
+      <div class="flex items-center gap-2">
+        {% if helper.selected %}
+        <a href="/helper" class="btn btn-sm min-h-11 h-11 sm:h-12 shrink-0 px-3"
+           aria-label="Back to all subjects" title="Back to all subjects">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"/></svg>
+          <span class="hidden sm:inline">All subjects</span>
+        </a>
+        {% endif %}
+        <form action="/helper" method="get" role="search" class="flex gap-2 items-stretch flex-1 min-w-0">
+          <label class="sr-only" for="helper-q">Search subjects by name or code</label>
+          <input id="helper-q" name="q" type="search" value="{{ helper.q or '' }}"
+                 placeholder="Subject name or code"
+                 class="input input-lg text-base min-h-11 h-11 sm:h-12 flex-1 min-w-0"
+                 autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="submit" class="btn btn-primary hover:bg-base-300 focus-visible:outline-accent min-h-11 h-11 sm:h-12 w-auto shrink-0 px-4">Search</button>
+        </form>
+      </div>
 
       {% if helper.selected %}
       {# ── one subject: papers + notes, one card per source ───────────── #}
-      <div><a href="/helper" class="btn btn-sm min-h-11">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"/></svg>
-        All subjects</a></div>
-
-      <div class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-2">
+      <div class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-3">
         {% if (helper.selected.code and helper.selected.code != '-') or helper.selected.semester %}
         <div class="flex items-baseline justify-between gap-2">
           {% if helper.selected.code and helper.selected.code != '-' %}
@@ -68,13 +73,33 @@
         </div>
         {% endif %}
         <h1 class="text-base font-semibold leading-snug break-words">{{ helper.selected.name }}</h1>
+        <div class="flex flex-wrap items-center gap-2">
+          {% if helper.selected.syllabus %}
+          <a href="{{ helper.selected.syllabus.url }}" target="_blank" rel="noopener noreferrer"
+             class="btn btn-sm min-h-11 gap-2">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+            Download syllabus
+          </a>
+          {% endif %}
+        </div>
       </div>
 
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
       {% for s in helper.selected.sources %}
       <section class="wbox p-4 flex flex-col gap-3">
-        <div class="flex items-baseline justify-between gap-2">
-          <div class="wlabel !mb-0">{{ s.label }}</div>
-          {% if s.note %}<span class="text-xs text-base-content/50 text-right">{{ s.note }}</span>{% endif %}
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="wlabel !mb-0">{{ s.label }}</div>
+            {% if s.note %}<div class="text-xs text-base-content/50">{{ s.note }}</div>{% endif %}
+          </div>
+          {% if s.has_files %}
+          <a href="{{ s.zip_url }}" class="btn btn-sm min-h-11 shrink-0 gap-1 px-2"
+             title="Download everything in this card as one zip">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+            <span class="font-mono text-xs">.zip</span>
+            <span class="sr-only">Download {{ s.label }} as a zip</span>
+          </a>
+          {% endif %}
         </div>
 
         {% if s.status == 'pending' %}
@@ -89,6 +114,17 @@
             <span class="text-xs uppercase tracking-wide font-semibold text-base-content/70">{{ g.label }}</span>
             <span class="font-mono text-xs text-base-content/60 tabular-nums">{{ g['items']|length }}</span>
           </div>
+          {% if g.key == 'papers' %}
+          {# DSpace repeats the subject name in every title; the only useful
+             difference is the session, so each paper is a month-year chip. #}
+          <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
+            {% for i in g['items'] %}
+            <a href="{{ i.url }}" target="_blank" rel="noopener noreferrer"
+               title="{{ i.title }}"
+               class="btn btn-sm min-h-11 bg-base-200 border border-base-300 font-mono text-xs tabular-nums hover:bg-base-300">{{ i.meta|replace('-', ' ') }}</a>
+            {% endfor %}
+          </div>
+          {% else %}
           {# the house scroll box: long lists scroll inside the card, never stretch the page.
              The mask fades the cut row so it reads as "more below", not a clipped bug. #}
           <div class="relative">
@@ -109,6 +145,7 @@
             {% endfor %}
           </ul>
           </div>
+          {% endif %}
         </div>
         {% endfor %}
         {% else %}
@@ -117,6 +154,7 @@
         {% endif %}
       </section>
       {% endfor %}
+      </div>
 
       {% else %}
       {# ── the list: optional search results, then the student's subjects ── #}

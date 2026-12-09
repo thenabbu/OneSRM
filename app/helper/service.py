@@ -12,14 +12,20 @@ Subject identity is deliberately NOT part of the key (a code is unique per
 programme); the semester is passed through everywhere so a code-less subject
 lands on the same key from the prewarm and from the detail page.
 """
+import io
 import json
 import logging
+import queue
 import re
 import threading
 import time
+import zipfile
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import unquote
 
 from ..db import _read, group_id, group_subjects, transaction
-from . import dspace, thehelpers
+from . import dspace, http, thehelpers
 from .search import rank
 
 log = logging.getLogger("onesrm.helper")
@@ -30,6 +36,10 @@ CATALOG_RETRY_TTL = 3600     # a partial build retries in an hour, not next week
 SUBJECT_TTL = 3 * 86400
 ERROR_TTL = 5 * 60           # an upstream failure is retried in minutes
 SOURCES = ("dspace", "thehelpers")
+BUNDLE_LIMIT = 120           # a subject's whole file set is ~90; stop there
+ZIP_WORKERS = 8              # downloads in flight while the zip is written
+MAX_DOWNLOAD = 64 * 1024 * 1024
+_UNSAFE = re.compile(r"[^\w\-. ()]+")
 _ADAPTERS = {"dspace": dspace, "thehelpers": thehelpers}
 _PENDING = {"status": "pending", "error": "", "fetched_at": 0, "groups": []}
 
@@ -328,6 +338,131 @@ def source_status(subject):
         if _stale(cached_at, ttl):
             return {"ready": False}
     return {"ready": True}
+
+
+def _filename(title, url, kind):
+    """A safe zip member name carrying the real extension."""
+    base = _UNSAFE.sub("", (title or "").strip()).strip() or "file"
+    ext = (kind or "").strip().lower().lstrip(".")
+    if not ext:
+        tail = unquote((url or "").rsplit("/", 1)[-1])
+        ext = tail.rsplit(".", 1)[-1].lower() if "." in tail else "bin"
+    ext = re.sub(r"[^a-z0-9]", "", ext)[:6] or "bin"
+    if not base.lower().endswith("." + ext):
+        base = f"{base}.{ext}"
+    return base[:120]
+
+
+def bundle(subject, source=None, limit=BUNDLE_LIMIT):
+    """[(member_name, direct_url)] for a subject's files, resolved in parallel.
+
+    Both sources link to a viewer page, so each item costs one extra request;
+    12 workers keep a 90-file subject near ten seconds. Items whose page does
+    not yield a direct link are dropped (the zip would otherwise carry HTML).
+    `source` narrows it to one card: a whole subject measured ~100 MB.
+    """
+    rows = []
+    for payload in subject_payloads(subject, kick=False):
+        src = payload.get("source") or ""
+        if source and src != source:
+            continue
+        for g in payload.get("groups") or []:
+            for i in g.get("items") or []:
+                if i.get("url"):
+                    rows.append((src, i))
+    rows = rows[:limit]
+
+    def resolve(row):
+        source, i = row
+        adapter = _ADAPTERS.get(source)
+        try:
+            direct = adapter.direct(i["url"]) if adapter else None
+        except Exception as e:
+            log.warning("helper zip resolve failed %s: %s", i.get("url"), e)
+            direct = None
+        if not direct:
+            return None
+        label = " ".join(x for x in ((i.get("title") or "").strip(),
+                                     (i.get("meta") or "").strip()) if x)
+        return _filename(label, direct, i.get("kind")), direct
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        resolved = [r for r in ex.map(resolve, rows) if r]
+
+    seen, out = set(), []
+    for name, url in resolved:
+        stem, dot, ext = name.rpartition(".")
+        n = 2
+        while name.lower() in seen:     # two papers can share a title
+            name = f"{stem} ({n}).{ext}"
+            n += 1
+        seen.add(name.lower())
+        out.append((name, url))
+    return out
+
+
+class _Sink(io.RawIOBase):
+    """Write-only sink zipfile can stream into (it never seeks)."""
+
+    def __init__(self, q):
+        self._q = q
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self._q.put(bytes(b))
+        return len(b)
+
+
+def zip_iter(entries):
+    """Yield the zip while it is built, one file at a time.
+
+    Streamed, not buffered: a 90-file subject is tens of MB and the box is
+    small. ZIP_STORED because PDFs are already compressed — deflating them
+    burns CPU for ~2% and makes the wait worse. Eight downloads run ahead of
+    the writer so a slow origin (DSpace answers at ~20 KB/s) does not serialise
+    the whole archive; writes stay in submission order for a stable member list.
+    """
+    q = queue.Queue(maxsize=32)
+
+    def get(item):
+        name, url = item
+        try:
+            return name, http.fetch(url, binary=True, timeout=45,
+                                    max_bytes=MAX_DOWNLOAD)
+        except Exception as e:
+            log.warning("helper zip skipped %s: %s", url, e)
+            return name, None
+
+    def pump():
+        try:
+            it = iter(entries)
+            with ThreadPoolExecutor(max_workers=ZIP_WORKERS) as ex:
+                window = deque()
+                for _ in range(ZIP_WORKERS):
+                    nxt = next(it, None)
+                    if nxt:
+                        window.append(ex.submit(get, nxt))
+                with zipfile.ZipFile(_Sink(q), "w", zipfile.ZIP_STORED) as z:
+                    while window:
+                        name, data = window.popleft().result()
+                        nxt = next(it, None)
+                        if nxt:
+                            window.append(ex.submit(get, nxt))
+                        if data:
+                            z.writestr(name, data)
+        except Exception as e:
+            log.warning("helper zip failed: %s", e)
+        finally:
+            q.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    while True:
+        chunk = q.get()
+        if chunk is None:
+            return
+        yield chunk
 
 
 def kick(netid, group_key):
