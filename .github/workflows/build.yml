@@ -90,7 +90,7 @@ jobs:
             # an explicit request, never a side effect.
             RELEASED="${{ inputs.republish }}"
             echo "dispatch: republish=${RELEASED} (VERSION $V)"
-          elif docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$V" >/dev/null 2>&1; then
+          elif docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$V" >/dev/null 2>&1; then
             RELEASED=false
             echo "VERSION unchanged (:$V is already published): nothing is published"
           else
@@ -359,7 +359,7 @@ jobs:
         run: |
           set -eu
           REF="${{ needs.meta.outputs.version }}"
-          docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$REF" \
+          docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$REF" \
             --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' \
             | tee /tmp/platforms.txt
           grep -q amd64 /tmp/platforms.txt || { echo "::error::amd64 missing from :$REF"; exit 1; }
@@ -423,7 +423,7 @@ jobs:
           SHA_TAG: ${{ needs.meta-dev.outputs.sha_tag }}
         run: |
           set -eu
-          docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$SHA_TAG" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' | tee /tmp/platforms.txt
+          docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$SHA_TAG" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' | tee /tmp/platforms.txt
           grep -q amd64 /tmp/platforms.txt || { echo "::error::amd64 missing from :$SHA_TAG"; exit 1; }
           grep -q arm64 /tmp/platforms.txt || { echo "::error::arm64 missing from :$SHA_TAG"; exit 1; }
 
