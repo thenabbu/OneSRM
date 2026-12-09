@@ -739,11 +739,10 @@ Verified 2026-11-27: ticks at 07:46, 07:47, 07:48, 07:49 and 07:50 IST, each
 `onesrm_push_tick_last_success_timestamp_seconds` appeared in the same
 window, so the dead-man rule below has a series to watch.
 
-**Live caveat (2026-12-09):** prod still runs pre-rename `main` code, which
-emits `opensrm_*` series. `onesrm_push_tick_last_success_timestamp_seconds`
-therefore has **zero series** until a `dev`→`main` promotion ships the
-rename, and `OneSRMPushTickStale` cannot fire. `OneSRMAppDown` (which uses
-`up{job="onesrm"}`) is the only alert that works today.
+**Resolved (2026-12-09):** prod ran pre-rename `main` code until 3.1.5, which
+emitted `opensrm_*` and left `onesrm_push_tick_last_success_timestamp_seconds`
+without series. After the `dev`→`main` promotion, prod emits `onesrm_*` and
+all 11 `OneSRM*` rules evaluate `ok`.
 
 The two earlier schedulers are gone from the live path:
 
