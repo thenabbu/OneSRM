@@ -359,3 +359,13 @@ def m020_portal_fees(conn):
     except sqlite3.OperationalError as e:
         if "duplicate column name" not in str(e):
             raise
+
+@migration(version=21, description="helper_cache (shared Helper-tab resources: thehelpers catalog + per-subject payloads)")
+def m021_helper_cache(conn):
+    # Shared, NOT per-student: the catalog and the per-subject payloads are the
+    # same for every user, so one cache serves all. `key` namespaces the rows
+    # ("catalog:thehelpers" / "subject:<source>:<id>").
+    conn.execute("""CREATE TABLE IF NOT EXISTS helper_cache (
+        key TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL DEFAULT 0)""")
