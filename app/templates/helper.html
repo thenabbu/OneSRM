@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% set active_tab = "helper" %}
+{% block main %}<main class="px-2 pt-[84px] pb-24 lg:pt-[79px] lg:pb-[15px] edge-x">
+  {% if helper %}
+  {# Everything on this tab is a link out or a plain GET form: it reads the
+     same with JavaScript off. The only script (helper.js) exists to reload
+     the page once a background fetch lands — the pending alerts carry the
+     URL it should ask. #}
+  <div id="tab-helper" role="tabpanel" aria-labelledby="tab-helper-tab" data-tabpanel class="max-w-3xl mx-auto">
+    <div class="flex flex-col gap-3">
+      {% if not helper.selected %}
+      <div>
+        <h1 class="text-base font-semibold">Helper</h1>
+        <p class="text-xs text-base-content/60 mt-1">Question papers, notes and syllabus for your subjects.</p>
+      </div>
+      {% endif %}
+
+      <form action="/helper" method="get" role="search" class="flex flex-col sm:flex-row gap-2">
+        <label class="sr-only" for="helper-q">Search subjects by name or code</label>
+        <input id="helper-q" name="q" type="search" value="{{ helper.q or '' }}"
+               placeholder="Subject name or code"
+               class="input input-lg text-base w-full min-h-11 flex-1 min-w-0"
+               autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="submit" class="btn btn-primary hover:bg-base-300 focus-visible:outline-accent min-h-11 sm:h-12 w-full sm:w-24 shrink-0">Search</button>
+      </form>
+
+      {% if helper.selected %}
+      {# ── one subject: papers + notes, one card per source ───────────── #}
+      <div><a href="/helper" class="btn btn-ghost btn-sm min-h-11">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18"/></svg>
+        All subjects</a></div>
+
+      <div class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-2">
+        {% if (helper.selected.code and helper.selected.code != '-') or helper.selected.semester %}
+        <div class="flex items-baseline justify-between gap-2">
+          {% if helper.selected.code and helper.selected.code != '-' %}
+          <span class="badge badge-sm badge-soft font-mono">{{ helper.selected.code }}</span>
+          {% else %}
+          <span></span>
+          {% endif %}
+          {% if helper.selected.semester %}
+          <span class="font-mono text-xs text-base-content/50 tabular-nums">Semester {{ helper.selected.semester }}</span>
+          {% endif %}
+        </div>
+        {% endif %}
+        <h1 class="text-base font-semibold leading-snug break-words">{{ helper.selected.name }}</h1>
+      </div>
+
+      {% for s in helper.selected.sources %}
+      <section class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-3 mb-5">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-sm font-semibold">{{ s.label }}</h2>
+          {% if s.note %}<span class="text-xs text-base-content/50 text-right">{{ s.note }}</span>{% endif %}
+        </div>
+
+        {% if s.status == 'pending' %}
+        <div class="alert alert-soft alert-info text-sm" role="status" data-helper-poll="{{ helper.selected.poll_url }}">Fetching {{ s.label }} — this page updates itself when it lands.</div>
+        {% elif s.status == 'error' %}
+        <div class="alert alert-soft alert-error text-sm" role="status">{{ s.error or (s.label ~ ' did not answer.') }} Try again in a few minutes.</div>
+        {% else %}
+        {% if s.groups %}
+        {% for g in s.groups %}
+        <div class="flex flex-col gap-2{% if not loop.first %} pt-3 border-t border-base-300{% endif %}">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-xs uppercase tracking-wide font-semibold text-base-content/70">{{ g.label }}</span>
+            <span class="font-mono text-xs text-base-content/60 tabular-nums">{{ g['items']|length }}</span>
+          </div>
+          <ul class="flex flex-col">
+            {% for i in g['items'] %}
+            <li>
+              <a href="{{ i.url }}" target="_blank" rel="noopener noreferrer"
+                 class="flex items-center gap-2 min-h-11 py-2 hover:bg-base-300 rounded-md px-2">
+                <span class="min-w-0 flex-1 break-words text-sm pr-2">{{ i.title }}</span>
+                <span class="shrink-0 w-[40%] text-right font-mono text-xs text-base-content/50 tabular-nums break-words">{% if i.meta or i.kind %}{{ i.meta }}{% if i.meta and i.kind %} · {% endif %}{{ i.kind|upper }}{% endif %}</span>
+                <svg class="w-4 h-4 shrink-0 text-base-content/50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
+                <span class="sr-only">Opens in a new tab</span>
+              </a>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endfor %}
+        {% else %}
+        <div class="alert alert-soft alert-info text-sm">Nothing from {{ s.label }} for this subject yet — try again in a few minutes.</div>
+        {% endif %}
+        {% endif %}
+      </section>
+      {% endfor %}
+
+      {% else %}
+      {# ── the list: optional search results, then the student's subjects ── #}
+      {% if helper.catalog_pending %}
+      <div class="alert alert-soft alert-info text-sm" role="status" data-helper-poll="{{ helper.poll_url }}">Building the subject index — this page updates itself when it's ready.</div>
+      {% endif %}
+
+      {% if helper.q and (helper.query_hits or not helper.catalog_pending) %}
+      <section class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-2">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-sm font-semibold">Search results</h2>
+          {% if helper.query_hits %}<span class="font-mono text-xs text-base-content/50 tabular-nums">{{ helper.query_hits|length }}</span>{% endif %}
+        </div>
+        {% if helper.query_hits %}
+        <ul class="flex flex-col">
+          {% for h in helper.query_hits %}
+          <li>
+            <a href="{{ h.href }}" class="flex items-center gap-2 min-h-11 py-2 hover:bg-base-300">
+              <span class="min-w-0 flex-1 break-words">
+                {% if h.code and h.code != '-' %}<span class="font-mono text-xs text-base-content/60">{{ h.code }}</span>{% endif %}
+                <span class="block text-sm leading-snug">{{ h.name }}</span>
+              </span>
+              {% if h.semester %}<span class="shrink-0 font-mono text-xs text-base-content/50 tabular-nums">Sem {{ h.semester }}</span>{% endif %}
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% elif not helper.catalog_pending %}
+        <div class="alert alert-soft alert-info text-sm">No subject matches “{{ helper.q }}”. Try a course code like 21CSC201J, or part of the subject name.</div>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      {% if helper.subjects %}
+      <section class="flex flex-col gap-2">
+        <div class="flex items-baseline justify-between gap-2">
+          <h2 class="text-base font-semibold">Your subjects</h2>
+          {% if helper.semester %}<span class="font-mono text-xs text-base-content/50 tabular-nums">Semester {{ helper.semester }}</span>{% endif %}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {% for s in helper.subjects %}
+          <a href="{{ s.href }}" class="bg-base-200 border border-base-300 rounded-box p-4 min-h-11 hover:bg-base-300">
+            {% if s.code and s.code != '-' %}<span class="block font-mono text-xs text-base-content/60">{{ s.code }}</span>{% endif %}
+            <span class="block text-sm font-semibold leading-snug mt-1 break-words">{{ s.name }}</span>
+            {% if s.stats %}<span class="block font-mono text-xs text-base-content/50 tabular-nums mt-1">{{ s.stats }}</span>{% endif %}
+          </a>
+          {% endfor %}
+        </div>
+      </section>
+      {% elif not helper.q %}
+      <div class="alert alert-soft alert-info text-sm">No current-semester subjects yet — refresh from the navbar, then reload this tab.</div>
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</main>
+{% endblock %}
+{% block after_main %}{{ sync_age_props|safe }}{% endblock %}
