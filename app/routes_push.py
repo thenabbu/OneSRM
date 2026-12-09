@@ -264,9 +264,9 @@ def push_tick():
     try:
         res = _run_tick(conf=conf)
     except Exception:
-        metrics.inc("opensrm_push_tick_total", outcome="error")
+        metrics.inc("onesrm_push_tick_total", outcome="error")
         raise
-    metrics.inc("opensrm_push_tick_total", outcome="ok")
+    metrics.inc("onesrm_push_tick_total", outcome="ok")
     _PUSH_TICK_LAST_OK["ts"] = time.time()
     return res
 

@@ -195,16 +195,16 @@ def t_provider_histogram_renders_and_hides_on_failure():
     """A None from the provider must render NOTHING (not zeros that read as
     real data), and a working one renders a valid Prometheus histogram."""
     M.reset()
-    M.histogram_provider("opensrm_test_probe", lambda: None, (1, 2, 3))
+    M.histogram_provider("onesrm_test_probe", lambda: None, (1, 2, 3))
     body = M.render()
-    assert "opensrm_test_probe" not in body, "provider None must render no series"
+    assert "onesrm_test_probe" not in body, "provider None must render no series"
 
     M.reset()
-    M.histogram_provider("opensrm_test_probe", lambda: [1, 3, 5], (1, 2, 3))
+    M.histogram_provider("onesrm_test_probe", lambda: [1, 3, 5], (1, 2, 3))
     body = M.render()
-    assert 'opensrm_test_probe_bucket{le="1"} 1' in body, body
-    assert 'opensrm_test_probe_bucket{le="+Inf"} 5' in body, body
-    assert "opensrm_test_probe_count 5" in body, body
+    assert 'onesrm_test_probe_bucket{le="1"} 1' in body, body
+    assert 'onesrm_test_probe_bucket{le="+Inf"} 5' in body, body
+    assert "onesrm_test_probe_count 5" in body, body
     M.reset()
 
 
@@ -217,11 +217,11 @@ def t_visit_span_closes_on_gap():
     OBS._visit_last.clear()
     OBS.track_session_activity("zz1", now=1000.0)
     OBS.track_session_activity("zz1", now=1100.0)     # same visit
-    assert M.hist_count("opensrm_user_session_span_seconds") == 0, "closed too early"
+    assert M.hist_count("onesrm_user_session_span_seconds") == 0, "closed too early"
     # the gap is measured from the LAST tick (1100), not the visit start —
     # 10s past the threshold counted from 1000 is still inside the visit
     OBS.track_session_activity("zz1", now=1100.0 + OBS.SESSION_GAP_S + 10)
-    n = M.hist_count("opensrm_user_session_span_seconds")
+    n = M.hist_count("onesrm_user_session_span_seconds")
     assert n == 1, f"expected 1 closed visit after the gap, got {n}"
 
 
@@ -233,12 +233,12 @@ def t_visit_sweep_closes_idle_visits():
     OBS._visit_last.clear()
     OBS.track_session_activity("zz2", now=5000.0)
     OBS.track_session_activity("zz2", now=5300.0)
-    assert M.hist_count("opensrm_user_session_span_seconds") == 0
+    assert M.hist_count("onesrm_user_session_span_seconds") == 0
     OBS.sweep_idle_visits(now=5300.0 + OBS.SESSION_GAP_S + 1)
-    assert M.hist_count("opensrm_user_session_span_seconds") == 1, "sweep did not close the visit"
+    assert M.hist_count("onesrm_user_session_span_seconds") == 1, "sweep did not close the visit"
     # a second sweep is a no-op: the visit is gone
     OBS.sweep_idle_visits(now=5300.0 + 3 * OBS.SESSION_GAP_S)
-    assert M.hist_count("opensrm_user_session_span_seconds") == 1, "sweep double-counted"
+    assert M.hist_count("onesrm_user_session_span_seconds") == 1, "sweep double-counted"
 
 
 # ── the item beacon ──────────────────────────────────────────────────────
@@ -252,7 +252,7 @@ def t_item_beacon_allowlist():
     A._tab_beacon_last.clear()
     r = cl.post("/api/track/tab", json={"tab": "attendance", "item": "attendance-graph"})
     assert r.status_code == 204, r.status_code
-    assert M.get("opensrm_item_views_total", item="attendance-graph",
+    assert M.get("onesrm_item_views_total", item="attendance-graph",
                  tab="attendance") == 1
     r = cl.post("/api/track/tab", json={"tab": "attendance", "item": "definitely-not-an-item"})
     assert r.status_code == 204, "junk must still be 204"
@@ -275,7 +275,7 @@ def t_beacon_anonymous_is_204():
     cl = A.app.test_client()
     r = cl.post("/api/track/tab", json={"tab": "marks", "item": "marks-component"})
     assert r.status_code == 204
-    assert M.get("opensrm_item_views_total", item="marks-component", tab="marks") == 0
+    assert M.get("onesrm_item_views_total", item="marks-component", tab="marks") == 0
 
 
 checks = [

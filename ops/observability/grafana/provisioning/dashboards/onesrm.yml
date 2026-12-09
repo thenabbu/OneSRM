@@ -5,9 +5,9 @@
 apiVersion: 1
 
 providers:
-  - name: opensrm
+  - name: onesrm
     orgId: 1
-    folder: OpenSRM
+    folder: OneSRM
     type: file
     disableDeletion: true
     allowUiUpdates: false

@@ -124,8 +124,8 @@ def t_cached_answer_inside_interval():
         f"age_s must be ~120 (the seeded last_fetch): {j.get('age_s')}"
     assert calls == [], f"a cache hit must make ZERO portal calls, made: {calls}"
     assert _quota() == [], f"cache hits must not move the per-netid quota: {_quota()}"
-    assert M.get("opensrm_sync_cached_total") == 1, \
-        f"cached answer must bump opensrm_sync_cached_total: {M.get('opensrm_sync_cached_total')}"
+    assert M.get("onesrm_sync_cached_total") == 1, \
+        f"cached answer must bump onesrm_sync_cached_total: {M.get('onesrm_sync_cached_total')}"
     kv_hits = [getattr(x, "kv", {}) for x in cap.records
                if x.getMessage() == "sync cached"]
     assert any(h.get("netid") == "zz9999" and h.get("window_s") == 600
@@ -217,10 +217,10 @@ def t_single_flight_one_portal_call():
         # deterministic barrier: a joiner increments the counter the moment
         # it parks on the runner's flight — release only once they all did
         deadline = time.time() + 10
-        while M.get("opensrm_sync_joined_total") < NJOIN and time.time() < deadline:
+        while M.get("onesrm_sync_joined_total") < NJOIN and time.time() < deadline:
             time.sleep(0.02)
-        assert M.get("opensrm_sync_joined_total") == NJOIN, \
-            f"joiners never parked on the flight: joined={M.get('opensrm_sync_joined_total')}"
+        assert M.get("onesrm_sync_joined_total") == NJOIN, \
+            f"joiners never parked on the flight: joined={M.get('onesrm_sync_joined_total')}"
         release.set()
         leader.join(30)
         for t in joiners:

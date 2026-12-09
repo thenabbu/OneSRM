@@ -67,8 +67,8 @@ def _record(job, seconds):
         cls = "error"
     else:
         cls = "retryable"
-    metrics.inc("opensrm_push_send_total", outcome=cls)
-    metrics.observe("opensrm_push_send_duration_seconds", seconds, outcome=cls)
+    metrics.inc("onesrm_push_send_total", outcome=cls)
+    metrics.observe("onesrm_push_send_duration_seconds", seconds, outcome=cls)
 
 
 def _send_one_inner(job):

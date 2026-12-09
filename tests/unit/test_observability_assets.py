@@ -2,7 +2,7 @@
 discover are broken when someone deploys them.
 
 Asserts, over the compose file, scrape config, alert rules, and dashboard:
-  * every opensrm_ series referenced actually exists in app/ (no invented
+  * every onesrm_ series referenced actually exists in app/ (no invented
     metric makes it into a panel or an alert rule),
   * no metric label is netid/user/ip (PII never enters a label),
   * container images are pinned by tag AND digest (no floating images),
@@ -67,7 +67,7 @@ def strip_suffixes(name):
 
 
 def referenced_series(text):
-    return set(re.findall(r"opensrm_[a-z0-9_]+", text))
+    return set(re.findall(r"onesrm_[a-z0-9_]+", text))
 
 
 # ── 1. every referenced series exists in app/ ─────────────────────────────
@@ -76,8 +76,8 @@ def t_series_exist():
     assets = {
         "compose": ops_rd("docker-compose.yml"),
         "scrape config": ops_rd("prometheus/prometheus.yml"),
-        "alert rules": ops_rd("prometheus/rules/opensrm.yml"),
-        "dashboard": ops_rd("grafana/dashboards/opensrm.json"),
+        "alert rules": ops_rd("prometheus/rules/onesrm.yml"),
+        "dashboard": ops_rd("grafana/dashboards/onesrm.json"),
     }
     for where, text in assets.items():
         missing = sorted({m for m in referenced_series(text)
@@ -94,7 +94,7 @@ def t_no_pii_labels():
         r"|\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*[=~!]"  # selector {label=
         r"|\{\{\.?([a-zA-Z_][a-zA-Z0-9_]*)\}\}",   # legend/description template
     )
-    for rel in ("prometheus/rules/opensrm.yml", "prometheus/prometheus.yml"):
+    for rel in ("prometheus/rules/onesrm.yml", "prometheus/prometheus.yml"):
         text = ops_rd(rel)
         for m in label_pos.finditer(text):
             groups = [g for g in m.groups() if g]
@@ -102,7 +102,7 @@ def t_no_pii_labels():
                 for lab in re.split(r"\s*,\s*", g.strip()):
                     name = lab.split("=")[0].strip().strip('"').lower()
                     assert name not in banned, f"{rel}: PII label {name!r} in {m.group(0)!r}"
-    dash = json.loads(ops_rd("grafana/dashboards/opensrm.json"))
+    dash = json.loads(ops_rd("grafana/dashboards/onesrm.json"))
     exprs = [t["expr"] for p in dash["panels"] for t in p.get("targets", [])]
     for e in exprs:
         for m in label_pos.finditer(e):
@@ -170,8 +170,8 @@ def t_secrets_not_tracked():
 
 # ── 5. dashboard JSON: valid, unique panel ids, stable uid, read-only ─────
 def t_dashboard_valid():
-    dash = json.loads(ops_rd("grafana/dashboards/opensrm.json"))
-    assert dash["uid"] == "opensrm-observability", f"unstable uid: {dash['uid']}"
+    dash = json.loads(ops_rd("grafana/dashboards/onesrm.json"))
+    assert dash["uid"] == "onesrm-observability", f"unstable uid: {dash['uid']}"
     assert dash.get("editable") is False, "dashboard must not be editable"
     ids = [p["id"] for p in dash["panels"]]
     assert len(ids) == len(set(ids)), f"duplicate panel ids: {ids}"
@@ -187,8 +187,8 @@ def t_dashboard_valid():
         f"panel budget is {budget} ({len(rows)} rows), found {len(dash['panels'])}"
     for p in dash["panels"]:
         for t in p.get("targets", []):
-            assert re.search(r"opensrm_[a-z0-9_]+|\bup\{", t["expr"]), \
-                f"panel {p['id']} expr references no opensrm_/up series: {t['expr']!r}"
+            assert re.search(r"onesrm_[a-z0-9_]+|\bup\{", t["expr"]), \
+                f"panel {p['id']} expr references no onesrm_/up series: {t['expr']!r}"
     # Every LABEL a panel filters on must exist in the app's source. A panel
     # filtering `status=~"5.."` when the app publishes `status_class` is not an
     # error to Prometheus or Grafana — it simply matches nothing, and the panel
@@ -266,7 +266,7 @@ def t_dashboard_valid():
     tick = [p for p in dash["panels"] if p["title"] == "Push tick age"]
     assert tick, "the push-tick dead-man tile disappeared"
     expr = tick[0]["targets"][0]["expr"]
-    assert "opensrm_push_tick_last_success_timestamp_seconds > 0" in expr, \
+    assert "onesrm_push_tick_last_success_timestamp_seconds > 0" in expr, \
         f"push-tick age must guard the never-ticked epoch-0 case: {expr!r}"
     for p in dash["panels"]:
         if p["type"] not in ("stat", "gauge"):
@@ -281,7 +281,7 @@ def t_dashboard_valid():
 
 # ── 6. provisioning: read-only + allowUiUpdates false ─────────────────────
 def t_provisioning_readonly():
-    prov = ops_rd("grafana/provisioning/dashboards/opensrm.yml")
+    prov = ops_rd("grafana/provisioning/dashboards/onesrm.yml")
     assert "allowUiUpdates: false" in prov, "dashboards must be provisioned read-only"
     assert "disableDeletion: true" in prov, "provisioned dashboard must not be deletable"
     ds = ops_rd("grafana/provisioning/datasources/prometheus.yml")
@@ -325,7 +325,7 @@ def t_compose_hardening():
 # ── 8. scrape config: secret via file, real target, right header ──────────
 def t_scrape_config():
     cfg = ops_rd("prometheus/prometheus.yml")
-    assert 'job_name: opensrm' in cfg, "scrape job opensrm missing"
+    assert 'job_name: onesrm' in cfg, "scrape job onesrm missing"
     assert "http_headers:" in cfg, "custom header block missing"
     assert "X-Metrics-Token" in cfg, "X-Metrics-Token header missing"
     assert re.search(r"files:\s*\n\s*-\s*/etc/prometheus/secrets/metrics_token", cfg), \
@@ -347,7 +347,7 @@ def t_alertmanager_ntfy():
 
 
 for name, fn in [
-    ("every opensrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
+    ("every onesrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
     ("no netid/user/ip label in any observability asset", t_no_pii_labels),
     ("images pinned by tag and digest", t_images_pinned),
     ("no secret-looking literals, no committed ntfy topic", t_no_secret_literals),
