@@ -23,46 +23,46 @@ DURATION_BUCKETS = (1, 2, 5, 10, 20, 30, 60, 90, 120, 150)
 ATTEMPT_BUCKETS = (0, 1, 2, 3, 4, 5)
 
 _BUCKET_SETS = {
-    "opensrm_sync_duration_seconds": DURATION_BUCKETS,
-    "opensrm_captcha_attempts_per_login": ATTEMPT_BUCKETS,
+    "onesrm_sync_duration_seconds": DURATION_BUCKETS,
+    "onesrm_captcha_attempts_per_login": ATTEMPT_BUCKETS,
     # HTTP request latency: healthchecks land <10ms, dashboard renders 10-300ms,
     # a sync-backed refresh runs 2-150s. One bucket set spans all three so a
     # single histogram answers "how slow is anything" without label-splitting
     # the bucket layout.
-    "opensrm_http_request_duration_seconds": (0.005, 0.01, 0.025, 0.05, 0.1,
+    "onesrm_http_request_duration_seconds": (0.005, 0.01, 0.025, 0.05, 0.1,
                                               0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 150),
     # scope round trips: warm 150-400ms, cold 1-3s, timeout 30s
-    "opensrm_scope_call_duration_seconds": (0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 30),
+    "onesrm_scope_call_duration_seconds": (0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 15, 30),
     # portal page fetches: each is one HTTP GET through the egress proxy
-    "opensrm_portal_fetch_duration_seconds": (0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60),
+    "onesrm_portal_fetch_duration_seconds": (0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60),
     # sqlite statements: a healthy read is <1ms, a busy write can hit seconds
-    "opensrm_db_query_duration_seconds": (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.5, 1, 5),
+    "onesrm_db_query_duration_seconds": (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.5, 1, 5),
     # push delivery: the push service either answers fast or times out at 5s
-    "opensrm_push_send_duration_seconds": (0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10),
+    "onesrm_push_send_duration_seconds": (0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10),
     # one sync split by data source: portal JSP pages vs SCOPE vs local
     # parse/persist. Answers "who is the sync actually waiting on".
-    "opensrm_sync_phase_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2,
+    "onesrm_sync_phase_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2,
                                             5, 10, 20, 30, 60, 90, 150),
     # time from page request to first byte, per tab
-    "opensrm_tab_render_duration_seconds": (0.005, 0.01, 0.025, 0.05, 0.1,
+    "onesrm_tab_render_duration_seconds": (0.005, 0.01, 0.025, 0.05, 0.1,
                                             0.25, 0.5, 1, 2.5, 5),
     # per-op SCOPE cost. Same scale as the whole-run set but finer at the
     # top: five ops legitimately take 5.6-13s each while the rest are sub-800ms,
     # and one bucket layout has to distinguish those two populations.
-    "opensrm_scope_op_duration_seconds": (0.05, 0.1, 0.25, 0.5, 0.8, 1, 2, 3,
+    "onesrm_scope_op_duration_seconds": (0.05, 0.1, 0.25, 0.5, 0.8, 1, 2, 3,
                                           5, 8, 10, 15, 30),
     # How long a student WAITS, split by what they were doing. Two distinct
     # experiences live behind one "sync" word: a fresh login (days of data,
     # every op cold) and a refresh by someone already signed in (usually a
     # warm path or an outright cache hit). Mixing them averages a 3s refresh
     # with a 40s cold login and hides both.
-    "opensrm_login_duration_seconds": (0.5, 1, 2, 3, 5, 8, 12, 20, 30, 45, 60, 90, 150),
-    "opensrm_refresh_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5,
+    "onesrm_login_duration_seconds": (0.5, 1, 2, 3, 5, 8, 12, 20, 30, 45, 60, 90, 150),
+    "onesrm_refresh_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5,
                                          8, 12, 20, 30, 45, 60, 90, 150),
     # Total span of one visit: first request of a session to the last one
     # before the gap exceeds SESSION_GAP_S. Open-ended at the top because a
     # tab left open all afternoon is real, not an error.
-    "opensrm_user_session_span_seconds": (60, 120, 300, 600, 900, 1800, 3600,
+    "onesrm_user_session_span_seconds": (60, 120, 300, 600, 900, 1800, 3600,
                                           7200, 14400, 28800),
 }
 

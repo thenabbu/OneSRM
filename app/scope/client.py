@@ -154,5 +154,5 @@ def _record(op, seconds, outcome):
     never a fault string (PII-free by construction). HTTP and network faults both
     arrive as TransportError from the SDK, so both label `transport_error`."""
     from .. import metrics
-    metrics.inc("opensrm_scope_calls_total", op=op, outcome=outcome)
-    metrics.observe("opensrm_scope_call_duration_seconds", seconds, op=op)
+    metrics.inc("onesrm_scope_calls_total", op=op, outcome=outcome)
+    metrics.observe("onesrm_scope_call_duration_seconds", seconds, op=op)

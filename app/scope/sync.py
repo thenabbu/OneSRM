@@ -235,9 +235,9 @@ def _fetch_pending(pending, sid):
                     # label vocabulary is closed by construction.
                     try:
                         from .. import metrics
-                        metrics.observe("opensrm_scope_op_duration_seconds",
+                        metrics.observe("onesrm_scope_op_duration_seconds",
                                         time.monotonic() - t_op, op=op)
-                        metrics.inc("opensrm_scope_op_total", op=op, outcome=kind)
+                        metrics.inc("onesrm_scope_op_total", op=op, outcome=kind)
                     except Exception:
                         pass
             with guard:
@@ -392,8 +392,8 @@ def _record_sync_phase(phase, seconds, ops):
     """
     try:
         from .. import metrics
-        metrics.observe("opensrm_sync_phase_duration_seconds", seconds, phase=phase)
-        metrics.inc("opensrm_sync_phase_ops_total", phase=phase,
+        metrics.observe("onesrm_sync_phase_duration_seconds", seconds, phase=phase)
+        metrics.inc("onesrm_sync_phase_ops_total", phase=phase,
                     bucket="0" if ops == 0 else "1-3" if ops <= 3 else "4+")
     except Exception:
         pass

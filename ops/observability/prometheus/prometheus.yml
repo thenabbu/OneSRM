@@ -1,4 +1,4 @@
-# OpenSRM scrape + rule loading. Validated in CI by the pinned image's
+# OneSRM scrape + rule loading. Validated in CI by the pinned image's
 # promtool (check config / check rules / test rules — see tests.yml).
 global:
   scrape_interval: 30s
@@ -9,10 +9,10 @@ global:
 
 rule_files:
   # Deliberately NOT rules/*.yml: the promtool unit tests live beside the
-  # rules as opensrm.test.yml and a glob would load them as rules (promtool
+  # rules as onesrm.test.yml and a glob would load them as rules (promtool
   # check config then fails on the test file's `tests:` key). List every
   # rule file explicitly — one line per rules file you add.
-  - /etc/prometheus/rules/opensrm.yml
+  - /etc/prometheus/rules/onesrm.yml
 
 alerting:
   alertmanagers:
@@ -20,7 +20,7 @@ alerting:
         - targets: ["alertmanager:9093"]
 
 scrape_configs:
-  - job_name: opensrm
+  - job_name: onesrm
     # the app's exposition lives at /internal/metrics (the default /metrics
     # does not exist on this app)
     metrics_path: /internal/metrics

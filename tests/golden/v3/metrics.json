@@ -41,7 +41,7 @@
       "status": 200
     },
     "/internal/metrics": {
-      "bytes": 22722,
+      "bytes": 22407,
       "content_type": "text/plain; version=0.0.4",
       "status": 200
     },
@@ -267,7 +267,7 @@
       "script_tags": 3
     }
   },
-  "revision": "95d1f7d8",
+  "revision": "3af545f0",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -303,7 +303,7 @@
     }
   },
   "totals": {
-    "api_bytes": 599980,
+    "api_bytes": 599665,
     "dom_nodes_all_panels": 2081,
     "dom_nodes_page": 365,
     "html_bytes": 73866,

@@ -1,4 +1,4 @@
-# OpenSRM observability stack — OPTIONAL, sits next to the app, never inside
+# OneSRM observability stack — OPTIONAL, sits next to the app, never inside
 # its image. Prometheus scrapes GET /internal/metrics (needs METRICS_SECRET
 # in /docker/opensrm/.env — see docs/runbook.md#observability), Grafana
 # renders the provisioned read-only dashboard, Alertmanager forwards firing
@@ -25,7 +25,7 @@
 services:
   prometheus:
     image: prom/prometheus:v3.13.4@sha256:87861b8cf91579109319ebc300f3f1060e6da9c05d6ae8ad15a20c879e84e32e
-    container_name: opensrm-prometheus
+    container_name: onesrm-prometheus
     restart: unless-stopped
     # measured run 2026-10-18 (docker stats + cgroup pids.current, full
     # stack live: 1 scrape target, 7 rules, 2 alert jobs): 33 MiB RSS,
@@ -67,7 +67,7 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.34.1@sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a
-    container_name: opensrm-alertmanager
+    container_name: onesrm-alertmanager
     restart: unless-stopped
     # measured run 2026-10-18 (docker stats + cgroup pids.current, live
     # ntfy deliveries flowing): 22 MiB RSS, 11 pids. Limits ~3.6x/2.9x.
@@ -93,7 +93,7 @@ services:
 
   grafana:
     image: grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f
-    container_name: opensrm-grafana
+    container_name: onesrm-grafana
     restart: unless-stopped
     # measured run 2026-10-18 (docker stats + cgroup pids.current, full
     # stack live with a browser querying the dashboard): 340 MiB RSS

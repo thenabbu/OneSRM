@@ -1,7 +1,7 @@
 """The "when are people using it" number must count PEOPLE, per HOUR, not series.
 
 The bug this pins: the panel used
-`count(count by (uid) (rate(opensrm_active_users_total[1h])))`, which is a
+`count(count by (uid) (rate(onesrm_active_users_total[1h])))`, which is a
 Prometheus mistake with two separate halves.
 
 1. `count by (uid)` COUNTS SERIES inside each uid group. There is one series
@@ -128,17 +128,17 @@ def case_anonymous_excluded():
 
 def case_unreadable_source_renders_nothing():
     """A dead DB must produce NO lines, never a page of zeroes."""
-    metrics.gauge_family("opensrm_test_broken", lambda: None)
+    metrics.gauge_family("onesrm_test_broken", lambda: None)
     text = metrics.render()
-    assert "opensrm_test_broken" not in text, "a None family must render nothing"
+    assert "onesrm_test_broken" not in text, "a None family must render nothing"
 
 
 def case_series_is_renderable():
-    metrics.gauge_family("opensrm_test_hours",
+    metrics.gauge_family("onesrm_test_hours",
                          lambda: [((("hour", "07"),), 3), ((("hour", "09"),), 1)])
     text = metrics.render()
-    assert 'opensrm_test_hours{hour="07"} 3' in text, text[-400:]
-    assert 'opensrm_test_hours{hour="09"} 1' in text, text[-400:]
+    assert 'onesrm_test_hours{hour="07"} 3' in text, text[-400:]
+    assert 'onesrm_test_hours{hour="09"} 1' in text, text[-400:]
 
 
 check("counts people, not events or series", case_counts_people_not_events)

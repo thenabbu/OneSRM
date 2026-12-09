@@ -260,7 +260,7 @@ def t_timeout_returns_busy():
         f"a queued caller must WAIT before the busy answer, took {waited:.2f}s"
     assert A._sync_queue_depth() == 0, "a timed-out waiter must leave the queue"
     assert "zzq510" not in A._login_attempts, "a timeout must not consume the quota"
-    assert M.get("opensrm_scrape_lock_rejections_total", op="sync") == 1, \
+    assert M.get("onesrm_scrape_lock_rejections_total", op="sync") == 1, \
         "the timeout must count as a scrape-lock rejection"
 
 
@@ -405,9 +405,9 @@ def t_fallback_archived_by_default():
     assert not res.get("ok"), res
     assert res.get("kind") == "portal_down", \
         f"a transport failure with the fallback archived must be portal_down, got {res!r}"
-    got = M.get("opensrm_sync_total", pipeline="http", result="error", error="portal_down")
+    got = M.get("onesrm_sync_total", pipeline="http", result="error", error="portal_down")
     assert got == 1, f"must count as pipeline=http error=portal_down, got {got}"
-    assert M.get("opensrm_sync_total", pipeline="playwright", result="error", error="internal") == 0, \
+    assert M.get("onesrm_sync_total", pipeline="playwright", result="error", error="internal") == 0, \
         "no playwright-pipeline metric may be recorded while archived"
 
 
