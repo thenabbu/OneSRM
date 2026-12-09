@@ -108,7 +108,7 @@ def main():
                   if not re.fullmatch(r'<script[^>]*id="island-[^"]*"[^>]*>\s*</script>', m.group(0))))
     chk("shell has no student name", "Test Student" not in sh_txt,
         "seed_rich names the student 'Test Student'")
-    chk("shell has no per-student title", "<title>OpenSRM</title>" in sh_txt,
+    chk("shell has no per-student title", "<title>OneSRM</title>" in sh_txt,
         re.search(r"<title>[^<]*</title>", sh_txt).group(0) if "<title>" in sh_txt else "no title")
     chk("shell response says no PII leaked (X-Shell-Panel present)",
         sh.headers.get("X-Shell-Panel") == "attendance", str(sh.headers.get("X-Shell-Panel")))

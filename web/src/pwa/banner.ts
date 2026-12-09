@@ -101,7 +101,7 @@ function paintInstall(el: HTMLElement, force = false): void {
   copy.className = 'min-w-0 flex-1';
   const title = document.createElement('p');
   title.className = 'text-sm font-semibold';
-  title.textContent = 'Install OpenSRM';
+  title.textContent = 'Install OneSRM';
   const body = document.createElement('p');
   body.className = 'mt-1 text-xs leading-5 text-base-content/60';
   copy.append(title, body);

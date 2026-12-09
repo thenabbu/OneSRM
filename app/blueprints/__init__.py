@@ -18,7 +18,7 @@ class _FlatState(BlueprintSetupState):
     """Setup state that skips the `<blueprint>.<endpoint>` prefixing."""
 
     def add_url_rule(self, rule, endpoint=None, view_func=None, **options):
-        # No url_prefix/subdomain handling by design: every OpenSRM rule is
+        # No url_prefix/subdomain handling by design: every OneSRM rule is
         # absolute and unprefixed, and the url_map must stay byte-identical
         # to the flat pre-split app's (bare endpoints like `login`).
         if endpoint is None:

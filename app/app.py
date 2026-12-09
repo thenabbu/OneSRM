@@ -1197,7 +1197,7 @@ def logout():
 # import test contract working unchanged.
 
 def create_app(config=None):
-    """Build one OpenSRM instance end to end.
+    """Build one OneSRM instance end to end.
 
     config: an AppConfig (app/config.py); None -> AppConfig.from_env(),
     which reads the boot env exactly once per app. Side effects live

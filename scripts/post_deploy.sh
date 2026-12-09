@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# post_deploy.sh — verify an OpenSRM deploy landed: purge changed statics from the
+# post_deploy.sh — verify an OneSRM deploy landed: purge changed statics from the
 # Cloudflare edge, prove MISS + byte-identity, then an authenticated render smoke.
 #
 # Run AFTER:  ssh lab 'cd /docker/opensrm && docker compose pull && docker compose up -d opensrm'

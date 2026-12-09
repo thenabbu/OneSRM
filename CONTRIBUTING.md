@@ -1,4 +1,4 @@
-# Contributing to OpenSRM
+# Contributing to OneSRM
 
 Thanks for wanting to help! This guide gets you from clone to merged PR.
 
@@ -103,7 +103,7 @@ new image under `docs/` that no repo text names.
 
 ## Design system
 
-The app uses a custom dark daisyUI theme (`openSRM`). Read
+The app uses a custom dark daisyUI theme (`oneSRM`). Read
 [DESIGN.md](DESIGN.md) before touching any template or CSS — the theme has
 unusual rules (e.g. `primary` is black, surfaces are inverted). The four
 that catch people out first:
@@ -226,7 +226,7 @@ created only by a human, and `exp-guard` fails a promotion carrying one.
 
 ## Portal rate limits
 
-OpenSRM protects the SRM portal on purpose. When testing, be aware:
+OneSRM protects the SRM portal on purpose. When testing, be aware:
 
 - **Per NetID:** 3 scrapes per 10 minutes — counted only when the sync
   actually runs; a queue-timeout / busy / cooldown / budget rejection is
