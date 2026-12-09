@@ -135,7 +135,7 @@ EXPECTED = {
     "/shell/settings",
     # P3.1: nine real panel routes
     "/attendance", "/timetable", "/marks", "/campus",
-    "/academics", "/fees", "/settings", "/helper",
+    "/academics", "/fees", "/settings", "/helper", "/helper/zip",
     # Helper tab: suggestion search + background-fill polling
     "/api/helper/search", "/api/helper/status", "/api/helper/subject",
 }
@@ -207,6 +207,7 @@ EXPECTED_EP = {
     "/academics": {("academics", "academics")},
     "/fees": {("fees", "fees")},
     "/helper": {("helper", "helper")},
+    "/helper/zip": {("download_helper_zip", "download_helper_zip")},
     "/settings": {("settings", "settings")},
     "/api/helper/search": {("api_helper_search", "api_helper_search")},
     "/api/helper/status": {("api_helper_status", "api_helper_status")},

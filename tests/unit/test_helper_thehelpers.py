@@ -165,6 +165,17 @@ def t_abs_rejects_foreign_hosts():
     assert T._abs("https://files.thehelpers.tech/a.pdf") == "https://files.thehelpers.tech/a.pdf"
 
 
+def t_direct_unwraps_a_viewer_page():
+    """A zip needs the file, not the viewer: the page holds the real URL."""
+    page = ('<html><script>{"x":"https://files.thehelpers.tech/Sem%201/Chem/'
+            'PYQ%20Nov%202024.pdf"}</script></html>')
+    with mock.patch.object(H, "fetch", lambda *a, **k: page):
+        assert T.direct("https://thehelpers.tech/file-viewer?document=v1.x") == \
+            "https://files.thehelpers.tech/Sem%201/Chem/PYQ%20Nov%202024.pdf"
+    with mock.patch.object(H, "fetch", lambda *a, **k: "<html>no file here</html>"):
+        assert T.direct("https://thehelpers.tech/file-viewer?document=v1.y") is None
+
+
 def t_js_unescape_keeps_utf8():
     """unicode_escape used to turn Café into CafÃ©."""
     assert T._js_unescape("Café") == "Café"
@@ -248,6 +259,7 @@ for name, fn in [
     ("no href and no int semester -> empty, no fetch", t_no_href_is_empty_without_fetch),
     ("folder expansion respects the depth cap and terminates", t_folder_depth_terminates),
     ("_abs refuses foreign hosts", t_abs_rejects_foreign_hosts),
+    ("direct() unwraps a viewer page to the file URL", t_direct_unwraps_a_viewer_page),
     ("_js_unescape preserves literal UTF-8", t_js_unescape_keeps_utf8),
     ("a dead listing marks the catalog partial", t_partial_flag_on_dead_listing),
     ("a folder outage is an error, not an empty", t_folder_outage_is_error_not_empty),
