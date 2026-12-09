@@ -262,6 +262,25 @@ def _expand(entries, budget):
     return files
 
 
+_FILE_RE = re.compile(
+    r'https://files\.thehelpers\.tech/[^"\'\s]+?\.(?:pdf|docx?|pptx?|xlsx?|zip|txt|png|jpe?g)', re.I)
+
+
+def direct(url):
+    """The files.thehelpers.tech URL behind a /file-viewer page, or None.
+
+    Rows link to the viewer, not the file; a zip has to unpack one more level.
+    """
+    if not (url or "").strip():
+        return None
+    try:
+        page = http.fetch(url, referer=BASE + "/")
+    except http.HelperError:
+        return None
+    m = _FILE_RE.search(page or "")
+    return m.group(0) if m else None
+
+
 def lookup(subject, entry=None):
     """Groups of PYQs/notes/strategies/syllabus for one subject."""
     subject = subject or {}

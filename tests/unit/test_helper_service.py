@@ -365,6 +365,54 @@ def t_locks_are_dropped():
     patched(run)
 
 
+def t_bundle_resolves_and_dedupes():
+    """Two files with one title must not collide inside the zip."""
+    payloads = [
+        {"source": "dspace", "groups": [{"key": "papers", "label": "P", "items": [
+            {"title": "21CSC201J", "url": "http://ds/h/1", "meta": "Jun-2025", "kind": ""},
+            {"title": "21CSC201J", "url": "http://ds/h/2", "meta": "May-2023", "kind": ""},
+            {"title": "no bitstream", "url": "http://ds/h/3", "meta": "", "kind": ""}]}]},
+        {"source": "thehelpers", "groups": [{"key": "notes", "label": "N", "items": [
+            {"title": "Unit 1", "url": "https://thehelpers.tech/file-viewer?document=v1.a",
+             "meta": "", "kind": ""}]}]},
+    ]
+    seen = {"http://ds/h/1": "http://ds/bitstream/1/a.pdf",
+            "http://ds/h/2": "http://ds/bitstream/2/b.pdf",
+            "https://thehelpers.tech/file-viewer?document=v1.a": "https://files.thehelpers.tech/u1.pdf"}
+    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads), \
+         mock.patch.object(S.dspace, "direct", lambda u: seen.get(u)), \
+         mock.patch.object(S.thehelpers, "direct", lambda u: seen.get(u)):
+        out = S.bundle({"code": "21CSC201J"})
+    names = [n for n, _u in out]
+    assert len(out) == 3, out
+    assert len(set(names)) == 3, names          # the duplicate title got a suffix
+    assert names[0] == "21CSC201J Jun-2025.pdf", names
+    assert names[1] == "21CSC201J May-2023.pdf", names
+    assert names[2] == "Unit 1.pdf", names
+
+    # src= narrows the archive to one card: a whole subject measured ~100 MB.
+    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads), \
+         mock.patch.object(S.dspace, "direct", lambda u: seen.get(u)):
+        only = S.bundle({"code": "21CSC201J"}, source="dspace")
+    assert [n for n, _u in only] == ["21CSC201J Jun-2025.pdf",
+                                     "21CSC201J May-2023.pdf"], only
+
+
+def t_zip_iter_streams_a_valid_archive():
+    """The sink + generator must produce a zip a real reader can open."""
+    import io
+    import zipfile
+
+    with mock.patch.object(S.http, "fetch",
+                           lambda url, **k: {"http://x/a.pdf": b"%PDF-1.4 A"}.get(url)):
+        data = b"".join(S.zip_iter([("a.pdf", "http://x/a.pdf"),
+                                    ("missing.pdf", "http://x/none.pdf")]))
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    assert zf.namelist() == ["a.pdf"], zf.namelist()
+    assert zf.read("a.pdf") == b"%PDF-1.4 A"
+    assert zf.testzip() is None
+
+
 def t_prewarm_uses_group_semester():
     """A code-less subject is warmed under the same key the detail page uses."""
     def run():
@@ -411,6 +459,8 @@ for name, fn in [
     ("source_status requires fresh payloads", t_source_status_requires_fresh),
     ("idle per-key locks are dropped", t_locks_are_dropped),
     ("prewarm keys code-less subjects by group semester", t_prewarm_uses_group_semester),
+    ("bundle() resolves links and de-dupes names", t_bundle_resolves_and_dedupes),
+    ("zip_iter() streams a valid archive", t_zip_iter_streams_a_valid_archive),
     ]:
     check(name, fn)
 

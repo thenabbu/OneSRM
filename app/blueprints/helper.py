@@ -5,10 +5,13 @@ same service layer, and these two endpoints only let the browser (a) type-ahead
 against the cached catalog and (b) reload once a background fill has landed.
 Contract: 401 JSON for anonymous, never a redirect; Cache-Control: no-store.
 """
-from flask import jsonify, request
+import re
+
+from flask import Response, jsonify, redirect, request
 
 from ..app import get_current_user
 from ..helper import service
+from ..views.helper import _resolve
 from . import FlatBlueprint
 
 bp = FlatBlueprint("helper", __name__)
@@ -61,6 +64,32 @@ def api_helper_subject():
     return _no_store(jsonify(ok=True, **service.source_status(subject)))
 
 
+def download_helper_zip():
+    """GET /helper/zip?subject=&name=&sem= -> every resolved file, as one zip.
+
+    Streamed: the archive starts arriving before the last file is fetched. The
+    first visit to a subject can take ~10 s (each item costs one extra request
+    to turn a viewer page into a direct link) and the browser shows progress.
+    """
+    if not get_current_user():
+        return redirect("/login")
+    subject = _resolve(request.args)
+    src = (request.args.get("src") or "").strip().lower()
+    src = src if src in service.SOURCES else None
+    entries = service.bundle(subject, source=src) if subject else []
+    if not subject or not entries:
+        return _no_store(Response("Nothing to download yet — open the subject "
+                                  "once so its files are cached.", status=404,
+                                  mimetype="text/plain"))
+    label = (subject.get("code") or subject.get("name") or "helper")
+    label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-")[:60] or "helper"
+    resp = Response(service.zip_iter(entries), mimetype="application/zip")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{label}.zip"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 bp.add_url_rule("/api/helper/search", methods=["GET"], view_func=api_helper_search)
 bp.add_url_rule("/api/helper/status", methods=["GET"], view_func=api_helper_status)
 bp.add_url_rule("/api/helper/subject", methods=["GET"], view_func=api_helper_subject)
+bp.add_url_rule("/helper/zip", methods=["GET"], view_func=download_helper_zip)

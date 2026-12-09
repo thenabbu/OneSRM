@@ -17,8 +17,10 @@ class HelperError(Exception):
     """A fetch that the adapter reports as a short user-facing error."""
 
 
-def fetch(url, *, binary=False, timeout=20.0, retries=2, referer=None, ua=UA):
+def fetch(url, *, binary=False, timeout=20.0, retries=2, referer=None, ua=UA,
+          max_bytes=None):
     headers = {"User-Agent": ua, "Accept": "*/*"}
+    cap = max_bytes or MAX_BYTES
     if referer:
         headers["Referer"] = referer
     last = None
@@ -26,9 +28,9 @@ def fetch(url, *, binary=False, timeout=20.0, retries=2, referer=None, ua=UA):
         try:
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = resp.read(MAX_BYTES + 1)
-            if len(body) > MAX_BYTES:
-                raise HelperError("response larger than 8 MB")
+                body = resp.read(cap + 1)
+            if len(body) > cap:
+                raise HelperError("response larger than %d MB" % (cap // (1024 * 1024)))
             return body if binary else body.decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):

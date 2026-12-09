@@ -34,6 +34,35 @@ def _words(term):
     return [w for w in re.findall(r"[^\W_]+", (term or "").lower()) if len(w) > 2]
 
 
+def direct(url):
+    """The bitstream URL behind a /handle/ page, or None.
+
+    DSpace rows link to the item page, not the PDF; a zip has to unpack one
+    more level. Missing bitstream (embargoed/empty item) returns None.
+    """
+    if not (url or "").strip():
+        return None
+    try:
+        page = http.fetch(url, referer=BASE + "/")
+    except http.HelperError:
+        return None
+    m = re.search(r'href="(/bitstream/[^"]+)"', page or "")
+    return BASE + _html.unescape(m.group(1)) if m else None
+
+
+_MONTHS = {m: i for i, m in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun",
+     "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _session_key(it):
+    """Sort key for a 'Jun-2025' session label; undated rows sort last."""
+    m = re.match(r"([A-Za-z]{3})-(\d{4})", (it.get("meta") or "").strip())
+    if not m:
+        return (0, 0)
+    return (int(m.group(2)), _MONTHS.get(m.group(1).lower(), 0))
+
+
 def lookup(subject):
     """Question-paper hits for a subject code (preferred) or name."""
     subject = subject or {}
@@ -76,6 +105,7 @@ def lookup(subject):
         hits.append(item(title, BASE + handle, _text(date), ""))
 
     if hits:
+        hits.sort(key=_session_key, reverse=True)   # newest session first
         return result("ok", [group("papers", "Question papers", hits)],
                       fetched_at=int(time.time()))
     # Decode entities before looking for the "no results" sentence: DSpace
