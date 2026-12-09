@@ -1,8 +1,8 @@
-# OpenSRM design system
+# OneSRM design system
 
 > **Audience: coding agents.** Read this whole file before you change any template, stylesheet, or UI class in this repo.
 >
-> The `openSRM` theme is unusual: its `primary` color is **black**, and its surfaces are stacked the opposite way to daisyUI's docs. Your defaults will produce invisible buttons, wrong cards, and off-palette colors.
+> The `oneSRM` theme is unusual: its `primary` color is **black**, and its surfaces are stacked the opposite way to daisyUI's docs. Your defaults will produce invisible buttons, wrong cards, and off-palette colors.
 >
 > When this file and your memory of daisyUI disagree, **this file wins**.
 
@@ -49,11 +49,11 @@
 
 ## 1. Look and feel
 
-OpenSRM is a self-hosted, mobile-first PWA that shows an SRM student their attendance, timetable, and personal details. People open it on a phone between classes to answer three questions: *Am I safe? Can I skip this one? What's next?*
+OneSRM is a self-hosted, mobile-first PWA that shows an SRM student their attendance, timetable, and personal details. People open it on a phone between classes to answer three questions: *Am I safe? Can I skip this one? What's next?*
 
 The look comes from the pixel wordmark logo: stark black and white. Near-black surfaces, white text, hairline borders, no ornament. Calm, dense, data-first, slightly terminal-like. It should feel like an instrument panel, not a marketing page: nothing is on screen unless it helps someone read a number or take an action.
 
-It is a **single dark theme** (`data-theme="openSRM"`). There is no light mode, no theme switcher, and no `dark:` variants.
+It is a **single dark theme** (`data-theme="oneSRM"`). There is no light mode, no theme switcher, and no `dark:` variants.
 
 Anatomy of the dashboard:
 
@@ -82,7 +82,7 @@ Anatomy of the dashboard:
 
 ### 2.1 How the theme reaches the page
 
-The theme is a real daisyUI 5 custom theme (Appendix A) declared with `@plugin "daisyui/theme"` in `web/tailwind.css`, so daisyUI emits the `[data-theme=openSRM]` variable block **and** wires it into every component layer from one place. `app/templates/partials/theme.html` no longer defines tokens; it keeps only the rules that must exist before the bundle parses (the navbar active cue, the scroll affordance, the pre-paint background).
+The theme is a real daisyUI 5 custom theme (Appendix A) declared with `@plugin "daisyui/theme"` in `web/tailwind.css`, so daisyUI emits the `[data-theme=oneSRM]` variable block **and** wires it into every component layer from one place. `app/templates/partials/theme.html` no longer defines tokens; it keeps only the rules that must exist before the bundle parses (the navbar active cue, the scroll affordance, the pre-paint background).
 
 ### 2.2 Tokens and roles
 
@@ -418,7 +418,7 @@ freezing the screen behind a dialog.
 - Icons are **inline SVG**, Heroicons outline style: `fill="none" stroke="currentColor"`, stroke width 1.5–2, `w-4 h-4` (in buttons) or `w-5 h-5`. Never fixed fill colors, never emoji, never an icon font or library (CSP).
 - Avatar: `avatar` → `div.bg-base-300.w-9.rounded-full` holding an `<img>` (blobatar via the local `/avatar/<name>` route; CSP `img-src 'self' data:` allows no remote image hosts).
 - Wordmark: two SVGs, both 1458×500. The navbar (desktop `h-8`, phone `h-6`) uses `onesrm-wordmark-chamfer.svg` — the notch IS the corner shape, so the `<img>` carries **no radius utility at all**: a 4px `rounded-sm` on top of a chamfer shaves the points off again (measured 4px on `h-8` is 12.5% of the height). The login card uses the square-cornered `onesrm-wordmark.svg`. Never re-add `rounded-*` to either; `rounded-box` (0.5rem = 8px, 25% at `h-8`) was already rejected as over-curled.
-- Settings banner: the tab opens with the brand **plain on the page, never in a card or a widget** — id `brand-banner`, a centred flex column above the settings rows: the chamfered wordmark at `w-full max-w-[240px]`, then `OpenSRM v<version>` as `text-sm text-base-content/60 font-mono`, read from the route, never hard-coded. The login card carries no subtitle line at all; its version sits outside the card, under it.
+- Settings banner: the tab opens with the brand **plain on the page, never in a card or a widget** — id `brand-banner`, a centred flex column above the settings rows: the chamfered wordmark at `w-full max-w-[240px]`, then `OneSRM v<version>` as `text-sm text-base-content/60 font-mono`, read from the route, never hard-coded. The login card carries no subtitle line at all; its version sits outside the card, under it.
 
 ### 4.11 Timetable (server-rendered, `tt-*` classes)
 
@@ -708,7 +708,7 @@ Pinned by `tests/unit/test_scope_fees.py` (deadline pair, penalty delta, day-fir
 | success/warning/error as decoration, or for "primary action" | Only for status, confirm, and destructive meaning |
 | Color-coding subjects or courses by hue | Mono code, position, label |
 | Pink for status, links, or buttons | Leave it out; if it earns a place, one badge per screen |
-| Light mode, `dark:` variants, theme switching | The single `openSRM` theme |
+| Light mode, `dark:` variants, theme switching | The single `oneSRM` theme |
 | Emoji, icon fonts, icon CDNs, remote images | Inline SVG |
 | Eyebrow labels above every heading, ALL CAPS everywhere, centered data | Sentence case, left aligned; uppercase only for Personal Details labels and dashboard `.wlabel`s (§4.17) |
 | Entrance animations, scroll reveals, hover lift | Motion only in response to an action |
@@ -724,9 +724,9 @@ Pinned by `tests/unit/test_scope_fees.py` (deadline pair, penalty delta, day-fir
 
 ## 10. Implementation constraints (silent-failure list)
 
-1. **CSS is compiled ahead of time, never at runtime.** `web/tailwind.css` is the entry (Tailwind `@import`, the daisyUI `@plugin` plus the `openSRM` custom theme, `@source` pointing at templates/views/safelist/src, then the hand-written sheets and blobatar's own `motion.css`/`gaze.css`); Vite compiles it into the committed `app/static/dist/assets/app-*.css`. There is no runtime CDN and no `node_modules` in the runtime image — the build runs only on a developer machine or CI, through `pnpm`. Classes written in Jinja are picked up by the scanner **only if they appear literally in a scanned file**; families assembled at render time (grid spans, progress colors) live in `app/static/safelist/classes.html`. `ci_web.sh` re-builds it and fails on a diff, so the committed sheet can never go stale. `test_audit_findings` L47 pins the compiled build. **`build.cssTarget` in `web/vite.config.ts` must stay oklch-capable** (`chrome111` or newer): `build.target` is a JS target that Vite mirrors onto the CSS pipeline, and an older one makes lightningcss rewrite every token from `oklch()` to a `lab()` + hex pair — a lossy round-trip of a colour authored exactly in §2.2, and the thing that made computed styles unreadable to the contrast DUTs.
+1. **CSS is compiled ahead of time, never at runtime.** `web/tailwind.css` is the entry (Tailwind `@import`, the daisyUI `@plugin` plus the `oneSRM` custom theme, `@source` pointing at templates/views/safelist/src, then the hand-written sheets and blobatar's own `motion.css`/`gaze.css`); Vite compiles it into the committed `app/static/dist/assets/app-*.css`. There is no runtime CDN and no `node_modules` in the runtime image — the build runs only on a developer machine or CI, through `pnpm`. Classes written in Jinja are picked up by the scanner **only if they appear literally in a scanned file**; families assembled at render time (grid spans, progress colors) live in `app/static/safelist/classes.html`. `ci_web.sh` re-builds it and fails on a diff, so the committed sheet can never go stale. `test_audit_findings` L47 pins the compiled build. **`build.cssTarget` in `web/vite.config.ts` must stay oklch-capable** (`chrome111` or newer): `build.target` is a JS target that Vite mirrors onto the CSS pipeline, and an older one makes lightningcss rewrite every token from `oklch()` to a `lab()` + hex pair — a lossy round-trip of a colour authored exactly in §2.2, and the thing that made computed styles unreadable to the contrast DUTs.
 2. **Strict CSP** (`_security_headers()` in `app/app.py`): `default-src 'self'`; scripts from `'self'` only, so **no inline `<script>`**; styles from `'self'` and `'unsafe-inline'` (the compiled `app.css` plus inline style attributes); images from `'self'` and `data:` only; no `font-src`, so fonts fall back to `'self'`. No third-party origin remains in the CSP — the jsDelivr entries left with the runtime CDN. Consequences: no Google Fonts, no icon libraries, no other CDNs, no remote images. JavaScript goes in `app/static/*.js`. To add a font, self-host it under `app/static/` and add it to the service worker's precache.
-3. **Service worker** (`app/static/sw.js`): HTML = network-first with navigation preload (offline gets the generic no-account page); **versioned assets (`?v=` from `asset()`) = cache-first** — the content hash means the bytes under a URL never change, so warm visits move zero CSS/JS bytes and a deploy is picked up through the new hash, not cache expiry; unversioned statics (icons, manifest) = network-first with cache fallback. If you edit anything under `app/static/`, bump `CACHE_NAME` (`opensrm-v14` → `opensrm-v15`) or installed PWAs keep serving the old file. Inline `<style>` in templates ships with the HTML and updates immediately.
+3. **Service worker** (`app/static/sw.js`): HTML = network-first with navigation preload (offline gets the generic no-account page); **versioned assets (`?v=` from `asset()`) = cache-first** — the content hash means the bytes under a URL never change, so warm visits move zero CSS/JS bytes and a deploy is picked up through the new hash, not cache expiry; unversioned statics (icons, manifest) = network-first with cache fallback. If you edit anything under `app/static/`, bump `CACHE_NAME` (`onesrm-v14` → `onesrm-v15`) or installed PWAs keep serving the old file. Inline `<style>` in templates ships with the HTML and updates immediately.
 4. **The theme ships once** in `app/templates/partials/theme.html` (included by both pages). Change it there, and Appendix A.
 5. **Hand-written CSS uses variables, never hex:** `var(--color-base-200)`; tints via `color-mix(in oklab, var(--color-success) 8%, transparent)`.
 6. **PWA chrome** (`<meta name="theme-color">`, `manifest.json` `background_color` / `theme_color`, the service worker's offline page) uses `#111111` from the logo. Leave it unless asked. These are the only places hex is acceptable; take values from §2.2.
@@ -840,7 +840,7 @@ Canonical theme, as authored in the daisyUI generator (kept here as the referenc
 
 ```css
 @plugin "daisyui/theme" {
-  name: "openSRM";
+  name: "oneSRM";
   default: false;
   prefersdark: true;
   color-scheme: "dark";
@@ -878,7 +878,7 @@ Canonical theme, as authored in the daisyUI generator (kept here as the referenc
 Deployed form (this is what goes in each template's `<style>`):
 
 ```css
-html[data-theme="openSRM"] {
+html[data-theme="oneSRM"] {
   --color-base-100: oklch(20% 0 0); --color-base-200: oklch(14% 0 0);
   --color-base-300: oklch(26% 0 0); --color-base-content: oklch(100% 0 0);
   --color-primary: oklch(0% 0 0); --color-primary-content: oklch(100% 0 0);
@@ -899,12 +899,12 @@ html[data-theme="openSRM"] {
 
 ```html
 <!doctype html>
-<html data-theme="openSRM">
+<html data-theme="oneSRM">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111111">
-  <title>OpenSRM</title>
+  <title>OneSRM</title>
   <style>/* deployed theme block from Appendix A */</style>
   <meta name="color-scheme" content="dark">
   <link rel="stylesheet" href="{{ asset('app.css') }}">   <!-- pre-compiled Tailwind+daisyUI (§10.16); never a CDN -->

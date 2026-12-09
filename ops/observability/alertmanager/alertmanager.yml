@@ -1,4 +1,4 @@
-# OpenSRM Alertmanager — receives the rules' alerts from Prometheus and
+# OneSRM Alertmanager — receives the rules' alerts from Prometheus and
 # forwards them to ntfy. Delivery path (chosen over the two alternatives,
 # see docs/runbook.md#alert-delivery):
 #

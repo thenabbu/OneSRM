@@ -5,16 +5,16 @@ double-AES body, the method-number registry and the typed faults. It is the
 reverse-engineering artefact, copied verbatim into `scope_sdk/`; upgrade it by
 replacing that folder, never by forking it here.
 
-Why an adapter instead of `scope_sdk.Client` directly: OpenSRM keeps the sid in
+Why an adapter instead of `scope_sdk.Client` directly: OneSRM keeps the sid in
 `users` (migration m018) and syncs ops for an existing session, while the SDK's
 `Client.login/call` flow keeps a session file and silently re-logins with a
-password held in memory. This module keeps OpenSRM's session model and its
+password held in memory. This module keeps OneSRM's session model and its
 stable surface for `sync.py` and the routes:
 
   login(netid, password=None) -> {"studentid", "sid", "raw"}
   data_op(op, sid, extra=None) -> the decrypted JSON, envelope stored verbatim
 
-Faults are the SDK's classes under OpenSRM's names, so sync's policy is
+Faults are the SDK's classes under OneSRM's names, so sync's policy is
 unchanged: ScopeAuthError -> one relogin + retry that op; ScopeTransportError ->
 abort the run and keep what landed; ScopeError -> permanent op fault (an
 unmapped op), stamp a backoff.
@@ -80,7 +80,7 @@ _registry.check()   # a corrupted vendored drop fails at import, not at an op
 
 
 class _Client(SDKClient):
-    """SDK client with OpenSRM's session model.
+    """SDK client with OneSRM's session model.
 
     `save()` is a no-op because the sid lives in `users`, and `_public_ip()`
     returns "" because the backend accepts an empty `ipaddress` — the SDK would
@@ -154,5 +154,5 @@ def _record(op, seconds, outcome):
     never a fault string (PII-free by construction). HTTP and network faults both
     arrive as TransportError from the SDK, so both label `transport_error`."""
     from .. import metrics
-    metrics.inc("opensrm_scope_calls_total", op=op, outcome=outcome)
-    metrics.observe("opensrm_scope_call_duration_seconds", seconds, op=op)
+    metrics.inc("onesrm_scope_calls_total", op=op, outcome=outcome)
+    metrics.observe("onesrm_scope_call_duration_seconds", seconds, op=op)

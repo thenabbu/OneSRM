@@ -8,7 +8,7 @@ Contract (block A5 / healthz):
   * SELECT 1 on the DB is the whole job: no socket is ever opened
   * failure arm -> 503 {"status":"error"} (tiny body, nothing leaked)
   * _log_request demotes /healthz to DEBUG like the Python-urllib UA, so a
-    30s poll can never fill opensrm.log again (the 2026-10-07 audit's
+    30s poll can never fill onesrm.log again (the 2026-10-07 audit's
     66,003-line healthcheck problem); a 5xx still logs ERROR so ntfy pages
 Runner style: check(name, fn) + dynamic TOTAL (test_metrics).
 """
@@ -61,10 +61,10 @@ class Cap(logging.Handler):
 
 
 def _with_http_records(fn, level=logging.DEBUG):
-    """Run fn(test_client) with every opensrm.http record captured, at `level`
+    """Run fn(test_client) with every onesrm.http record captured, at `level`
     so DEBUG lines are not suppressed by LOG_LEVEL=INFO (log_with_kv gates on
     isEnabledFor). Restores the logger level afterwards."""
-    lg = logging.getLogger("opensrm.http")
+    lg = logging.getLogger("onesrm.http")
     cap = Cap()
     prev = lg.level
     lg.addHandler(cap)
@@ -138,7 +138,7 @@ def t_probe_demoted_to_debug():
     recs = _with_http_records(hit)
     probe_reqs = [r for r in recs if r.getMessage() == "request"
                   and getattr(r, "kv", {}).get("path") == "/healthz"]
-    assert probe_reqs, f"no opensrm.http record for /healthz: {[r.getMessage() for r in recs]}"
+    assert probe_reqs, f"no onesrm.http record for /healthz: {[r.getMessage() for r in recs]}"
     assert all(r.levelno == logging.DEBUG for r in probe_reqs), \
         f"/healthz must log at DEBUG (30s poll would fill the log otherwise): " \
         f"{[(r.levelno, r.getMessage()) for r in probe_reqs]}"

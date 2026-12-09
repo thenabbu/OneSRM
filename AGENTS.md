@@ -1,4 +1,4 @@
-# AGENTS.md — repo facts (OpenSRM)
+# AGENTS.md — repo facts (OneSRM)
 
 Flask monolith that scrapes the SRM student portal over pure HTTP and renders
 attendance / marks / timetable dashboards. Jinja templates + a **pre-compiled**
@@ -29,11 +29,11 @@ most common red on this branch (6 of 27 merged PRs).
   `.venv` (managed by `uv`). pnpm only in `web/` — never npm — and the CSS is
   compiled ahead of time by Vite (`bash scripts/build-web.sh`) into the committed
   `app/static/dist/assets/app-*.css`.
-- **Prod**: oclab VPS (`ssh oracle`), container `opensrm`, compose project
-  `/docker/opensrm`, at `https://srm.200871.xyz` behind Cloudflare + Caddy.
+- **Prod**: oclab VPS (`ssh oracle`), container `onesrm`, compose project
+  `/docker/onesrm`, at `https://srm.200871.xyz` behind Cloudflare + Caddy.
   Operator detail: `docs/runbook.md`. It deploys itself after a green build of
   `main`; nothing deploys it by hand.
-- **Staging**: the same box, service `opensrm-dev` in the same compose project,
+- **Staging**: the same box, service `onesrm-dev` in the same compose project,
   at `https://srm-dev.200871.xyz`. It deploys itself after a green build of
   `dev`. Prod and dev share one compose file and one `.env`, so any command that
   touches dev must use `--no-deps` and name the one service.

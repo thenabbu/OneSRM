@@ -1,4 +1,4 @@
-# Privacy — what OpenSRM stores, and what "Delete my data" erases
+# Privacy — what OneSRM stores, and what "Delete my data" erases
 
 Plain language, verified against the live schema (every table and column
 listed below comes from `app/migrations.py`'s registry, applied at startup).
@@ -26,7 +26,7 @@ Two rules shape everything here:
 | `component_tags` | Class-wide exam-component confirmations (IE-1/IE-2). The key is class-scoped; `confirmed_by` records which student confirmed it. An incomplete profile falls back to a per-student `net:<netid>|…` key. |
 | `schema_version` | Migration bookkeeping — no identity. |
 
-Operational note: server logs (`opensrm.log`) contain request lines that
+Operational note: server logs (`onesrm.log`) contain request lines that
 mention a NetID (login, sync, deletions). Logs rotate daily and keep 14
 days; they are operational data, not a profile, and are not rewritten when
 an account is deleted.
@@ -47,7 +47,7 @@ transaction:
 - the session cookie in your browser (you land on `/login`).
 
 It is rate-limited (3 attempts per hour per account), requires you to be
-logged in, and leaves one `opensrm.auth` log line with the per-table counts.
+logged in, and leaves one `onesrm.auth` log line with the per-table counts.
 The schema is scanned on every test run: if a future migration adds any new
 column that can hold a NetID, `tests/unit/test_account_delete.py` fails until the
 deleter covers it.

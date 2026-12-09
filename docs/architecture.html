@@ -1,13 +1,13 @@
 <!doctype html>
 <!-- source of truth for docs/architecture.png — every connector is derived from the box
      coordinates in NODES and gated by build() before this file is written.
-     dials: doc-inline 1040x640 · balanced · mixed · skin: openSRM (DESIGN.md Appendix A)
+     dials: doc-inline 1040x640 · balanced · mixed · skin: oneSRM (DESIGN.md Appendix A)
      regen: python3 scripts/build_arch_diagram.py docs/architecture.html
             python3 <diagram-design skill>/scripts/export_png.py docs/architecture.html docs/architecture.png 2 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>OpenSRM — data flow architecture</title>
+<title>OneSRM — data flow architecture</title>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   body { margin:0; background:#161616; color:#ffffff; font-family:'Geist', system-ui, sans-serif; }
@@ -21,12 +21,12 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="eyebrow">OpenSRM · internals</div>
+  <div class="eyebrow">OneSRM · internals</div>
   <h1>Two sources, one store — how a sync flows</h1>
   <div class="diagram-container">
     <svg viewBox="0 0 1024 680" width="1024" height="680" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg">
-      <title id="arch-title">OpenSRM data flow — portal and SCOPE into one store</title>
-      <desc id="arch-desc">Your browser reaches the OpenSRM container through the Cloudflare edge, and loads a Preact island bundle that hydrates one panel inside each server-rendered page. Inside the container, Flask routes hand work to two independent sources: the portal pipeline, which fetches the SRM student portal directly or through the optional egress proxy, and the SCOPE client, which calls the REST backend behind SRM's mobile app. Both feed the parsers, everything is written through one data-access layer into the SQLite store, and the routes render pages from that store.</desc>
+      <title id="arch-title">OneSRM data flow — portal and SCOPE into one store</title>
+      <desc id="arch-desc">Your browser reaches the OneSRM container through the Cloudflare edge, and loads a Preact island bundle that hydrates one panel inside each server-rendered page. Inside the container, Flask routes hand work to two independent sources: the portal pipeline, which fetches the SRM student portal directly or through the optional egress proxy, and the SCOPE client, which calls the REST backend behind SRM's mobile app. Both feed the parsers, everything is written through one data-access layer into the SQLite store, and the routes render pages from that store.</desc>
 <rect width="100%" height="100%" fill="#161616"/>
 <defs>
 <marker id="arch-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="rgba(255,255,255,0.62)"/></marker>
@@ -38,8 +38,8 @@
 <rect x="24" y="82" width="77" height="12" rx="2" fill="#161616"/>
 <text x="62" y="91" fill="rgba(255,255,255,0.50)" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">YOUR DEVICE</text>
 <rect x="320" y="80" width="696" height="528" rx="8" fill="rgba(255,255,255,0.02)" stroke="rgba(255,255,255,0.16)" stroke-width="0.8"/>
-<rect x="328" y="82" width="207" height="12" rx="2" fill="#161616"/>
-<text x="431" y="91" fill="rgba(255,255,255,0.50)" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">OPENSRM · GUNICORN + FLASK + PREACT</text>
+<rect x="328" y="82" width="202" height="12" rx="2" fill="#161616"/>
+<text x="429" y="91" fill="rgba(255,255,255,0.50)" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">ONESRM · GUNICORN + FLASK + PREACT</text>
 <path d="M 248,136 L 296,136" fill="none" stroke="#0082ce" stroke-width="1.2" marker-end="url(#arch-arrow-link)" marker-start="url(#arch-arrow-link-start)"/>
 <path d="M 404,168 L 404,184" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.2" marker-end="url(#arch-arrow)" marker-start="url(#arch-arrow-start)"/>
 <path d="M 404,248 L 404,264" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.2" marker-end="url(#arch-arrow)"/>

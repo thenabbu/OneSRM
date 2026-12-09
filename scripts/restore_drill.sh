@@ -19,7 +19,7 @@ set -euo pipefail
 
 SNAP=${1:-}
 if [ -z "$SNAP" ]; then
-    SNAP=$(ls -1t /data/ssd120/backups/opensrm/srm.*.snapshot.db.gz 2>/dev/null | head -1) || true
+    SNAP=$(ls -1t /data/ssd120/backups/onesrm/srm.*.snapshot.db.gz 2>/dev/null | head -1) || true
 fi
 [ -n "$SNAP" ] && [ -r "$SNAP" ] || { echo "FAIL: no snapshot given and none found"; exit 1; }
 LIVE=${2:-}
@@ -48,7 +48,7 @@ live_counts() {
             printf '%s\t%s\n' "$t" "$(sqlite3 "$LIVE" "select count(*) from \"$t\";")"
         done
     else
-        docker exec opensrm python3 -c "
+        docker exec onesrm python3 -c "
 import sqlite3
 c = sqlite3.connect('/app/data/srm.db')
 for (t,) in c.execute(\"select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name\"):
@@ -60,7 +60,7 @@ for (t,) in c.execute(\"select name from sqlite_master where type='table' and na
 if [ -n "$LIVE" ]; then
     LIVE_SCHEMA=$(sqlite3 "$LIVE" "select coalesce(max(version),0) from schema_version;")
 else
-    LIVE_SCHEMA=$(docker exec opensrm python3 -c "import sqlite3;print(sqlite3.connect('/app/data/srm.db').execute('select coalesce(max(version),0) from schema_version').fetchone()[0])")
+    LIVE_SCHEMA=$(docker exec onesrm python3 -c "import sqlite3;print(sqlite3.connect('/app/data/srm.db').execute('select coalesce(max(version),0) from schema_version').fetchone()[0])")
 fi
 echo "live  schema max(version): $LIVE_SCHEMA"
 [ "$DRILL_SCHEMA" -le "$LIVE_SCHEMA" ] || { echo "FAIL: drill schema $DRILL_SCHEMA > live $LIVE_SCHEMA (restore would downgrade)"; exit 1; }

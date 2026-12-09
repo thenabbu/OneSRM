@@ -129,7 +129,7 @@ chk('M22', "blobatar: no Python dep, JS pinned to an exact version",
     and has('web/pnpm-lock.yaml', r'@blobatar/preact@\d+\.\d+\.\d+'))
 _pyv = re.search(r'^version = "([^"]+)"', rd('pyproject.toml'), re.M).group(1)
 chk('M23', f"versions consistent (pyproject=lock=VERSION={_pyv})",
-    has('uv.lock', rf'name = "opensrm"[\s\S]{{0,200}}?version = "{re.escape(_pyv)}"')
+    has('uv.lock', rf'name = "onesrm"[\s\S]{{0,200}}?version = "{re.escape(_pyv)}"')
     and rd('VERSION').strip() == _pyv)
 chk('M24', "CI: uv lock --check in lint (the one lint home)", 'uv lock --check' in rd('.github/workflows/lint.yml'))
 chk('M25', "DEPLOY.md: no token path/line disclosure",
@@ -200,18 +200,18 @@ _sw_src = rd('app/static/sw.js')
 # remaining use of CACHE_NAME from the worker, so matching the identifier alone
 # crashed here — assert on the VALUE, which is what actually matters.
 _sw_cache = (
-    re.search(r"'(opensrm-v\d+-[0-9a-f]+)'", _sw_src)
+    re.search(r"'(onesrm-v\d+-[0-9a-f]+)'", _sw_src)
     or re.search(r"CACHE_NAME\s*=\s*['\"]([^'\"]+)['\"]", _sw_src)
 )
 if _sw_cache is None:
     raise SystemExit("L37/D58 cannot run: no cache name found in app/static/sw.js")
 _sw_cache = _sw_cache.group(1)
-# The cache name is now content-derived (opensrm-v69-<sha>) and changes on every
+# The cache name is now content-derived (onesrm-v69-<sha>) and changes on every
 # build, so a README that pins it is stale within one commit. The rule that still
 # holds: the README must not name ANY specific cache generation — not the current
 # one (stale tomorrow) and not an old one (already wrong today).
 chk('L37', f"README names no specific sw cache version (sw.js is {_sw_cache})",
-    not re.search(r'opensrm-v\d+', rd('README.md')))
+    not re.search(r'onesrm-v\d+', rd('README.md')))
 chk('L38', "docs say Flask 3.1", not has('README.md', r'Flask 3\.0') and not has('DESIGN.md', r'Flask 3\.0'))
 chk('L39', "HSTS header present (edge-secret gated, not bare cf-ray — audit #18)",
     hsts_gated())
@@ -286,7 +286,7 @@ chk('D55', "docs3 README gunicorn -t 120", '-t 120' in README_T)
 chk('D56', "docs4 DESIGN shared partial theme", ('partials/theme.html' in DESIGN_T) or ('shared partial' in DESIGN_T.lower()))
 chk('D57', "docs5 README PWA network-first", 'network-first' in README_T)
 chk('D58', f"docs6 README names no specific sw cache version (sw.js is {_sw_cache})",
-    not re.search(r'opensrm-v\d+', README_T))
+    not re.search(r'onesrm-v\d+', README_T))
 chk('D59', "docs7 DESIGN network-first documented", 'network-first' in DESIGN_T)
 chk('D60', "docs8 no false remote-image-host claim (img-src matches code)",
     ('dicebear' not in DESIGN_T.lower()) and ("allows no remote image hosts" in DESIGN_T))

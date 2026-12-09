@@ -7,7 +7,7 @@ app.app so existing imports keep working.
 
 import logging
 
-log = logging.getLogger("opensrm")  # app.app's own logger object (setup_logging configures it)
+log = logging.getLogger("onesrm")  # app.app's own logger object (setup_logging configures it)
 
 import re
 

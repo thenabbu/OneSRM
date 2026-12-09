@@ -233,7 +233,7 @@ describe('iOS install instructions', () => {
 
     const el = bannerEl();
     expect(shown(el)).toBe(true);
-    expect(el.textContent).toContain('Install OpenSRM');
+    expect(el.textContent).toContain('Install OneSRM');
     expect(el.textContent).toContain('Add to Home Screen');
     expect(el.textContent).toContain('Share');
     // No dead button: there is no prompt event on iOS to hand it to.
@@ -272,7 +272,7 @@ describe('install card (phone only, once per device)', () => {
 
     const el = bannerEl();
     expect(shown(el)).toBe(true);
-    expect(el.textContent).toContain('Install OpenSRM');
+    expect(el.textContent).toContain('Install OneSRM');
     expect(labels(el)).toContain('Install app');
   });
 

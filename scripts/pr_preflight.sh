@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pr_preflight.sh — read-only pre-merge checks for OpenSRM.
+# pr_preflight.sh — read-only pre-merge checks for OneSRM.
 # Usage: bash scripts/pr_preflight.sh [--no-fetch]
 # Runs from anywhere inside the checkout. Writes nothing (fetch updates remote refs only).
 set -u
@@ -52,7 +52,7 @@ fi
 # ---- 4. version: trio equality (VERSION/pyproject/uv.lock) + number race across refs
 CUR=$(tr -d '[:space:]' < VERSION)
 PYV=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
-LOCKV=$(grep -A1 '^name = "opensrm"' uv.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+LOCKV=$(grep -A1 '^name = "onesrm"' uv.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
 if [ "$CUR" = "$PYV" ] && [ "$CUR" = "$LOCKV" ]; then
   res PASS version-trio "VERSION = pyproject = uv.lock = $CUR"
 else
@@ -80,7 +80,7 @@ fi
 V76=$("$PY" tests/unit/test_audit_findings.py 2>&1)
 L37=$(printf '%s\n' "$V76" | grep -E '^L37' | head -1)
 D58=$(printf '%s\n' "$V76" | grep -E '^D58' | head -1)
-CACHE=$(grep -oE 'opensrm-v[0-9]+' app/static/sw.js | head -1)
+CACHE=$(grep -oE 'onesrm-v[0-9]+' app/static/sw.js | head -1)
 if [ -n "$L37" ] && [ -n "$D58" ] \
    && printf '%s\n%s\n' "$L37" "$D58" | grep -q 'PASS' \
    && ! printf '%s\n%s\n' "$L37" "$D58" | grep -q 'FAIL'; then

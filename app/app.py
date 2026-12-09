@@ -202,12 +202,12 @@ DB_PATH = _default_config.db_path
 
 
 setup_logging()
-log = logging.getLogger("opensrm")
-log_http = logging.getLogger("opensrm.http")
-log_auth = logging.getLogger("opensrm.auth")
-log_portal = logging.getLogger("opensrm.portal")
-log_db = logging.getLogger("opensrm.db")
-log_metrics = logging.getLogger("opensrm.metrics")
+log = logging.getLogger("onesrm")
+log_http = logging.getLogger("onesrm.http")
+log_auth = logging.getLogger("onesrm.auth")
+log_portal = logging.getLogger("onesrm.portal")
+log_db = logging.getLogger("onesrm.db")
+log_metrics = logging.getLogger("onesrm.metrics")
 
 # ── Crypto: passwords at rest ──────────────────────────────────────
 # Moved to app/crypto.py (leaf module: it imports nothing from app.py), so
@@ -537,10 +537,10 @@ def _log_request(resp):
     # every request counts, including the healthcheck: the compose probe is
     # 66k lines of log noise but it is a REAL latency sample, and the metric
     # path is cheap (one dict increment behind a lock).
-    metrics.inc("opensrm_http_requests_total",
+    metrics.inc("onesrm_http_requests_total",
                 route=_route_label(), method=request.method,
                 status_class=f"{resp.status_code // 100}xx")
-    metrics.observe("opensrm_http_request_duration_seconds", duration_s,
+    metrics.observe("onesrm_http_request_duration_seconds", duration_s,
                     route=_route_label(), method=request.method)
     # audit 2026-10-07: 86% of the log file was the docker healthcheck's
     # urllib GET pair (66,003 of 76,857 lines) — synthetic traffic now logs
@@ -549,7 +549,7 @@ def _log_request(resp):
     # failure carries its cause on the request line itself.
     ua = request.headers.get("user-agent", "")
     # the compose healthcheck polls /healthz every 30s: same demotion as the
-    # Python-urllib UA so probe traffic can never fill opensrm.log again.
+    # Python-urllib UA so probe traffic can never fill onesrm.log again.
     # A real fault still page: 5xx stays ERROR whatever the path or UA.
     probe = ua.startswith("Python-urllib") or request.path == "/healthz"
     if resp.status_code >= 400:
@@ -597,9 +597,9 @@ from .edge import (  # noqa: E402,F401 — re-exported
 
 # ── Unhandled-error safety net ─────────────────────────────────────
 def _unhandled_error(e):
-    """Safety net: one greppable opensrm ERROR line for anything the app
+    """Safety net: one greppable onesrm ERROR line for anything the app
     fails to catch (audit: no handler existed — sqlite lock errors and
-    parser crashes surfaced as a bare Flask 500 with no opensrm.* line)."""
+    parser crashes surfaced as a bare Flask 500 with no onesrm.* line)."""
     if isinstance(e, HTTPException):
         return e
     # error=%r rides getMessage() — the ntfy alert carries only the message,
@@ -751,7 +751,7 @@ def api_feedback_fill():
         return {"ok": False,
                 "error": f"Too many sync attempts for this account. Try again in {_netid_retry_text(netid)}."}, 429
     if not _scrape_lock.acquire(blocking=False):
-        metrics.inc("opensrm_scrape_lock_rejections_total", op="feedback")
+        metrics.inc("onesrm_scrape_lock_rejections_total", op="feedback")
         return {"ok": False, "error": "Sync in progress — try again in about a minute."}, 503
     try:
         if not _check_portal_budget(_client_ip(), authorized=True):
@@ -961,7 +961,7 @@ def marks_tag():
 
 # observability: dead-man signal for the tick scheduler. The gauge stamps
 # the epoch of the last SUCCESSFUL tick (0 = never); Prometheus alerts when
-# it goes >5m stale (OpenSRMPushTickStale), which is what closes the
+# it goes >5m stale (OneSRMPushTickStale), which is what closes the
 # runbook's dead-man gap — a dead Hermes cron job is otherwise silent from
 # inside the app. Counter by outcome pairs with it: ok should sit at ~1/min,
 # error means _run_tick raised (the 5xx chain already pages on that).
@@ -1076,7 +1076,7 @@ def track_tab():
                             _tab_beacon_last.pop(k, None)
                     _tab_beacon_last[netid] = now
                     _track("tab_view", target=tab, user=netid)
-                    metrics.observe("opensrm_tab_render_duration_seconds",
+                    metrics.observe("onesrm_tab_render_duration_seconds",
                                     max(0.0, now - getattr(request, "_start_time", now)),
                                     tab=tab)
                 # Item-level interaction: what INSIDE the tab people touch.
@@ -1089,7 +1089,7 @@ def track_tab():
                 item = d.get("item") if isinstance(d, dict) else None
                 if isinstance(item, str) and item in _ITEM_NAMES:
                     _track("item_view", target=item, user=netid, detail=tab)
-                    metrics.inc("opensrm_item_views_total", item=item, tab=tab)
+                    metrics.inc("onesrm_item_views_total", item=item, tab=tab)
     except Exception:
         pass   # telemetry must never break the UI
     return "", 204
@@ -1119,7 +1119,7 @@ def _check_delete_rate(netid):
 @require_login
 def account_delete():
     """Erase everything this app stores about the signed-in account
-    (docs/privacy.md). One opensrm.auth line with per-table counts.
+    (docs/privacy.md). One onesrm.auth line with per-table counts.
 
     No portal contact: sessions die locally, the SRM portal is never told
     anything, and no portal attempt is spent. Schema coverage (every column
@@ -1197,7 +1197,7 @@ def logout():
 # import test contract working unchanged.
 
 def create_app(config=None):
-    """Build one OpenSRM instance end to end.
+    """Build one OneSRM instance end to end.
 
     config: an AppConfig (app/config.py); None -> AppConfig.from_env(),
     which reads the boot env exactly once per app. Side effects live

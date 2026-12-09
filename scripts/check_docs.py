@@ -36,7 +36,7 @@ def chk(cid, desc, ok, ev=""):
 # The doc quotes a literal; the code derives it. Anything else is a stale quote.
 _sw = re.search(r"CACHE_NAME\s*=\s*['\"]([^'\"]+)['\"]", rd("app/static/sw.js"))
 _ag = rd("AGENTS.md")
-_ag_sw = re.search(r"current value (opensrm-v\d+)", _ag)
+_ag_sw = re.search(r"current value (onesrm-v\d+)", _ag)
 # Quoting the value is allowed ONLY if it is still correct; quoting a stale one
 # is the failure this gate exists for. Not quoting it at all is best practice.
 if _ag_sw:
@@ -82,7 +82,7 @@ chk("D4", "AGENTS.md lists each [unit] suite once", not _dupes, f"dupes={_dupes}
 # and a doc gate should fail on the same input.
 _ver = rd("VERSION").strip()
 _py = re.search(r'^version\s*=\s*"([^"]+)"', rd("pyproject.toml"), re.M)
-_uv = re.search(r'^name = "opensrm"\nversion = "([^"]+)"', rd("uv.lock"), re.M)
+_uv = re.search(r'^name = "onesrm"\nversion = "([^"]+)"', rd("uv.lock"), re.M)
 chk("D5", "VERSION == pyproject.toml == uv.lock",
     _py and _uv and _ver == _py.group(1) == _uv.group(1),
     f"VERSION={_ver} pyproject={_py.group(1) if _py else '?'} uv.lock={_uv.group(1) if _uv else '?'}")

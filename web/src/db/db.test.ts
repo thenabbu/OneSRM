@@ -5,7 +5,7 @@ import fees from '../contracts/fixtures/fees.json';
 import { FeesData } from '../contracts';
 import { attendanceProps } from '../panels/attendance/contract';
 import Dexie from 'dexie';
-import { db, io, OpenSRMDB, PANELS, SCHEMAS, SCHEMA_VERSION, readMeta, readPanel, wipeAll, writeMeta, writePanel } from './db';
+import { copyLegacyDb, db, io, OneSRMDB, PANELS, SCHEMAS, SCHEMA_VERSION, readMeta, readPanel, wipeAll, writeMeta, writePanel } from './db';
 import type { OutboxRow } from './db';
 
 const A = 'zz1111';
@@ -104,7 +104,7 @@ describe('corrupt records', () => {
 // `covers every prior version` fails the run if a declared version has no
 // fixture. Deleting the loop instead of extending it is what that guard catches.
 describe('upgrade path', () => {
-  const nameFor = (v: number) => `opensrm-upgrade-v${v}`;
+  const nameFor = (v: number) => `onesrm-upgrade-v${v}`;
 
   /** The stores that exist at version `v`: a store left out of a later version
    *  keeps its previous shape, so the union of every spec up to `v` is the real
@@ -135,7 +135,7 @@ describe('upgrade path', () => {
       before.close();
 
       // Open it through the app's own class: this runs the real upgrade.
-      const after = new OpenSRMDB(name);
+      const after = new OneSRMDB(name);
       await after.open();
       expect(after.verno).toBe(SCHEMA_VERSION); // the number Dexie actually uses
       expect(after.tables.map((t) => t.name).sort()).toEqual(storesAt(SCHEMA_VERSION).sort());
@@ -282,5 +282,39 @@ describe('quota', () => {
     };
     await expect(writePanel('fees', { netid: A, payload: FEES })).resolves.toBe(false);
     expect(LOG.join()).toContain('degrading to network-only');
+  });
+});
+
+// ── One-time database rename (OpenSRM → OneSRM) ─────────────────────────────
+// copyLegacyDb is the whole migration: rows move, the old database is deleted,
+// and a device with no old database pays one exists() check.
+describe('legacy database rename', () => {
+  const declared = (name: string) => {
+    const d = new Dexie(name);
+    SCHEMAS.forEach((stores, i) => { d.version(i + 1).stores(stores); });
+    return d;
+  };
+
+  it('copies rows into the new name and deletes the old database', async () => {
+    const from = 'onesrm-legacy-test';
+    const to = 'onesrm-target-test';
+    await Dexie.delete(from);
+    await Dexie.delete(to);
+    const old = declared(from);
+    await old.open();
+    await old.table('meta').put({ netid: A, last_sync: {}, schemaVersion: SCHEMA_VERSION });
+    old.close();
+
+    await expect(copyLegacyDb(from, to)).resolves.toBe(true);
+
+    const target = declared(to);
+    await target.open();
+    expect(await target.table('meta').get(A)).toMatchObject({ netid: A });
+    target.close();
+    await expect(Dexie.exists(from)).resolves.toBe(false);
+  });
+
+  it('is a no-op when the old database does not exist', async () => {
+    await expect(copyLegacyDb('onesrm-absent-test', 'onesrm-target-test')).resolves.toBe(false);
   });
 });

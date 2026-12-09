@@ -50,7 +50,7 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 # default meant that anywhere else - CI above all - every judge ran under a
 # python that did not exist, and the resulting failures looked like product
 # defects rather than a missing runner.
-PY = os.environ.get("OPENSRM_PY") or str(REPO / ".venv" / "bin" / "python")
+PY = os.environ.get("ONESRM_PY") or str(REPO / ".venv" / "bin" / "python")
 
 # Criterion wording is copied VERBATIM from RECOVERY_PLAN.md §2 (E-table).
 # Paraphrasing it would let a judge pass something the plan did not ask for.
@@ -398,7 +398,7 @@ def j_e14(wt, ctx):
     decide, and a judge that re-reads prose cannot add a fact to it.
     """
     ev, bad = [], []
-    chk = "/opt/data/missions/opensrm-preact/scripts/board_check.sh"
+    chk = "/opt/data/missions/onesrm-preact/scripts/board_check.sh"
     if not pathlib.Path(chk).exists():
         return "ERROR", [f"{chk} missing"], "board checker not found"
     rc, out = run(f"bash {chk}", wt, timeout=300)
@@ -406,7 +406,7 @@ def j_e14(wt, ctx):
     ev.append(f"board_check: {last}")
     if rc != 0:
         bad.append("board_check not CLEAN")
-    status = pathlib.Path("/opt/data/missions/opensrm-preact/STATUS.md")
+    status = pathlib.Path("/opt/data/missions/onesrm-preact/STATUS.md")
     if not status.exists():
         return "FAIL", ev + ["STATUS.md missing"], "no STATUS.md"
     age_days = (datetime.datetime.now().timestamp() - status.stat().st_mtime) / 86400
@@ -440,7 +440,7 @@ def fresh_worktree(ref):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", default="HEAD")
-    ap.add_argument("--repo", default="thenabbu/OpenSRM")
+    ap.add_argument("--repo", default="thenabbu/OneSRM")
     ap.add_argument("--branch", default="feat/preact-migration")
     ap.add_argument("--only", default="")
     ap.add_argument("--round", type=int, default=1)

@@ -1,4 +1,4 @@
-import { db } from '../db/db';
+import { db, dbReady } from '../db/db';
 import type { OutboxRow } from '../db/db';
 import { warn as logWarn } from '../log';
 
@@ -181,6 +181,7 @@ export function removePending(el: HTMLElement): void {
 /** Boot: replay whatever survived the last session, then paint the count.
  *  Idempotent — a second call with nothing queued paints nothing. */
 export async function startOutbox(el?: HTMLElement | null): Promise<DrainResult> {
+  await dbReady;
   const result = io.online()
     ? await drainOutbox()
     : { sent: 0, dropped: 0, failed: 0, remaining: await db.outbox.count().catch(() => 0) };

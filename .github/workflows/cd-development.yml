@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: "short sha already published as ghcr.io/thenabbu/opensrm:dev-<sha>"
+        description: "short sha already published as ghcr.io/thenabbu/onesrm:dev-<sha>"
         required: true
         type: string
 
@@ -70,7 +70,7 @@ jobs:
           esac
           [ "${#SHA}" -ge 7 ] || { echo "::error::'$SHA' is too short to be a sha"; exit 1; }
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "deploying ghcr.io/thenabbu/opensrm:dev-$SHA"
+          echo "deploying ghcr.io/thenabbu/onesrm:dev-$SHA"
 
       # Refuse to run for a build that was NOT a dev build. A workflow_dispatch
       # skips the `branches:` filter above, so this is the only guard left.
@@ -94,9 +94,9 @@ jobs:
           trap 'rm -f "$KEY"' EXIT
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY"
           chmod 600 "$KEY"
-          # The verb takes ONE argument and recreates ONLY the opensrm-dev
+          # The verb takes ONE argument and recreates ONLY the onesrm-dev
           # service. A bare `docker compose up -d` would reconcile the whole
-          # project and recreate PROD from OPENSRM_TAG - they share one compose
+          # project and recreate PROD from ONESRM_TAG - they share one compose
           # file and one .env on that box.
           #
           # It proves the deploy: it pulls :dev-<sha>, retags the local name the

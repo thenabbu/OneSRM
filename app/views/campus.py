@@ -16,7 +16,7 @@ import logging
 import re
 from datetime import datetime
 
-log = logging.getLogger("opensrm.campus")
+log = logging.getLogger("onesrm.campus")
 
 # ponytail: placement payload unknown until season — field detection
 # heuristic; upgrade path = concrete renderer once first real payload lands

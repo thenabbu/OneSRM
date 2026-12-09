@@ -1,4 +1,4 @@
-# OpenSRM test suite
+# OneSRM test suite
 
 Plain-script convention (no pytest): every suite runs its own checks, prints
 `N/M passed`, and exits non-zero on failure. This folder is organised so a

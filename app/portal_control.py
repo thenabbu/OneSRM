@@ -262,7 +262,7 @@ class _SyncContext:
         self.fail_counted = False   # one portal-fail per request, not per retry
 
 
-_sync_ctx: contextvars.ContextVar = contextvars.ContextVar("opensrm_sync_ctx", default=None)
+_sync_ctx: contextvars.ContextVar = contextvars.ContextVar("onesrm_sync_ctx", default=None)
 
 
 def _portal_fail_once():

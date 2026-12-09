@@ -1,7 +1,7 @@
 {
   "api": {
     "/": {
-      "bytes": 56124,
+      "bytes": 56118,
       "content_type": "text/html; charset=utf-8",
       "status": 200
     },
@@ -41,12 +41,12 @@
       "status": 200
     },
     "/internal/metrics": {
-      "bytes": 22722,
+      "bytes": 22407,
       "content_type": "text/plain; version=0.0.4",
       "status": 200
     },
     "/login": {
-      "bytes": 17755,
+      "bytes": 17748,
       "content_type": "text/html; charset=utf-8",
       "status": 200
     },
@@ -211,7 +211,7 @@
       "status": 200
     },
     "/static/manifest.json": {
-      "bytes": 2923,
+      "bytes": 2921,
       "content_type": "application/json",
       "status": 200
     },
@@ -231,12 +231,12 @@
       "status": 200
     },
     "/static/push.js": {
-      "bytes": 14074,
+      "bytes": 14073,
       "content_type": "text/javascript; charset=utf-8",
       "status": 200
     },
     "/static/sw.js": {
-      "bytes": 30868,
+      "bytes": 30855,
       "content_type": "text/javascript; charset=utf-8",
       "status": 200
     }
@@ -244,8 +244,8 @@
   "pages": {
     "/": {
       "dom_nodes": 365,
-      "html_bytes": 56124,
-      "js_bytes": 46430,
+      "html_bytes": 56118,
+      "js_bytes": 46416,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
         "/static/perf.js",
@@ -256,8 +256,8 @@
     },
     "/login": {
       "dom_nodes": null,
-      "html_bytes": 17755,
-      "js_bytes": 37233,
+      "html_bytes": 17748,
+      "js_bytes": 37220,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
         "/static/login.js",
@@ -267,7 +267,7 @@
       "script_tags": 3
     }
   },
-  "revision": "0d70c549",
+  "revision": "1c98527d",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -295,7 +295,7 @@
     },
     "settings": {
       "panel_dom_nodes": 120,
-      "panel_html_bytes": 11738
+      "panel_html_bytes": 11737
     },
     "timetable": {
       "panel_dom_nodes": 54,
@@ -303,10 +303,10 @@
     }
   },
   "totals": {
-    "api_bytes": 600009,
+    "api_bytes": 599665,
     "dom_nodes_all_panels": 2081,
     "dom_nodes_page": 365,
-    "html_bytes": 73879,
-    "js_bytes": 51307
+    "html_bytes": 73866,
+    "js_bytes": 51293
   }
 }

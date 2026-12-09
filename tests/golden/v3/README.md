@@ -1,4 +1,4 @@
-# OpenSRM golden capture
+# OneSRM golden capture
 
 Deterministic baseline of ONE revision of the app. `--repo` decides which
 checkout is captured, so an old SHA can be baselined from a detached worktree

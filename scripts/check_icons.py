@@ -361,7 +361,7 @@ def self_test() -> list[str]:
                 '<link rel="icon" type="image/png" sizes="192x192" href="{{ asset(\'icon-192.png\') }}">\n'
                 '<meta name="apple-mobile-web-app-capable" content="yes">\n'
                 '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n'
-                '<meta name="apple-mobile-web-app-title" content="OpenSRM">\n'
+                '<meta name="apple-mobile-web-app-title" content="OneSRM">\n'
                 '<meta name="msapplication-TileColor" content="#111111">\n'
                 '<meta name="msapplication-TileImage" content="{{ asset(\'icon-150.png\') }}">\n'
                 f'<link rel="apple-touch-startup-image" href="{{{{ asset(\'apple-splash-750x1334.png\') }}}}"'
