@@ -241,7 +241,7 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
 
 def push_tick():
     """The every-minute tick scheduler fires this — plain cron on oclab
-    (`/etc/cron.d/opensrm-push-tick`, source in ops/oclab/; see docs/push.md).
+    (`/etc/cron.d/onesrm-push-tick`, source in ops/oclab/; see docs/push.md).
     Secret header, no session; wrong/missing secret => bare 401 with
     no detail (nothing to probe)."""
     conf = _push_conf()

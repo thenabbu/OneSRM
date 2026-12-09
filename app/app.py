@@ -549,7 +549,7 @@ def _log_request(resp):
     # failure carries its cause on the request line itself.
     ua = request.headers.get("user-agent", "")
     # the compose healthcheck polls /healthz every 30s: same demotion as the
-    # Python-urllib UA so probe traffic can never fill opensrm.log again.
+    # Python-urllib UA so probe traffic can never fill onesrm.log again.
     # A real fault still page: 5xx stays ERROR whatever the path or UA.
     probe = ua.startswith("Python-urllib") or request.path == "/healthz"
     if resp.status_code >= 400:
@@ -597,9 +597,9 @@ from .edge import (  # noqa: E402,F401 — re-exported
 
 # ── Unhandled-error safety net ─────────────────────────────────────
 def _unhandled_error(e):
-    """Safety net: one greppable opensrm ERROR line for anything the app
+    """Safety net: one greppable onesrm ERROR line for anything the app
     fails to catch (audit: no handler existed — sqlite lock errors and
-    parser crashes surfaced as a bare Flask 500 with no opensrm.* line)."""
+    parser crashes surfaced as a bare Flask 500 with no onesrm.* line)."""
     if isinstance(e, HTTPException):
         return e
     # error=%r rides getMessage() — the ntfy alert carries only the message,
@@ -961,7 +961,7 @@ def marks_tag():
 
 # observability: dead-man signal for the tick scheduler. The gauge stamps
 # the epoch of the last SUCCESSFUL tick (0 = never); Prometheus alerts when
-# it goes >5m stale (OpenSRMPushTickStale), which is what closes the
+# it goes >5m stale (OneSRMPushTickStale), which is what closes the
 # runbook's dead-man gap — a dead Hermes cron job is otherwise silent from
 # inside the app. Counter by outcome pairs with it: ok should sit at ~1/min,
 # error means _run_tick raised (the 5xx chain already pages on that).

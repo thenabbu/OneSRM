@@ -26,14 +26,14 @@ scrape_configs:
     metrics_path: /internal/metrics
     # The app publishes only on 127.0.0.1:8083 and 172.31.0.1:8083 (the
     # cloudflared_default bridge gateway — verified on the lab with
-    # `docker inspect opensrm`). A container's own 127.0.0.1 is NOT the
+    # `docker inspect onesrm`). A container's own 127.0.0.1 is NOT the
     # host's, so the reachable target from this stack's network is the
     # gateway address; verified from a throwaway container on a foreign
     # bridge network (curl 172.31.0.1:8083/healthz -> 200).
     static_configs:
       - targets: ["172.31.0.1:8083"]
         labels:
-          service: opensrm
+          service: onesrm
     # /internal/metrics demands X-Metrics-Token (hmac compare, bare 401 on
     # mismatch). Prometheus >= 2.55 sends custom headers and reads the
     # value from a file, so the token lives only in the mounted secret

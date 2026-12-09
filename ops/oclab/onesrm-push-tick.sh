@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# OpenSRM class-reminder tick.
-# Installed on oclab as /usr/local/bin/opensrm-push-tick.sh, fired every minute
-# by /etc/cron.d/opensrm-push-tick. Replaces the cron-job.org / Hermes cron
+# OneSRM class-reminder tick.
+# Installed on oclab as /usr/local/bin/onesrm-push-tick.sh, fired every minute
+# by /etc/cron.d/onesrm-push-tick. Replaces the cron-job.org / Hermes cron
 # job: the box that runs the app also drives it.
 #
 # Silent on success in the cron mail sense (output is discarded), but every
-# attempt lands one line in /var/log/opensrm-push-tick.log with the app's own
+# attempt lands one line in /var/log/onesrm-push-tick.log with the app's own
 # JSON counters, so "did it fire" is answered from the host, not from memory.
 # Exit code is 0 only on HTTP 200; a dead tick is caught by the Prometheus
-# rule opensrm_push_tick_* (5m stale for 5m -> alertmanager -> ntfy), so this
+# rule onesrm_push_tick_* (5m stale for 5m -> alertmanager -> ntfy), so this
 # script does not duplicate the alerting.
 set -u
-ENVF=/docker/opensrm/.env
+ENVF=/docker/onesrm/.env
 URL=https://srm.200871.xyz/internal/push/tick
-LOG=/var/log/opensrm-push-tick.log
+LOG=/var/log/onesrm-push-tick.log
 KEEP=10000
 
 SECRET=$(sed -n 's/^PUSH_TICK_SECRET=//p' "$ENVF" 2>/dev/null | head -1 | tr -d '"[:space:]')

@@ -548,7 +548,7 @@ def api_login():
 # per-netid limit still moves only once, by the runner.
 #
 # SYNC_MIN_INTERVAL_S default = 300s, chosen from the durable log: 212
-# completed syncs / 9 accounts (opensrm.log 2026-10-08..15, `http scrape
+# completed syncs / 9 accounts (onesrm.log 2026-10-08..15, `http scrape
 # complete netid=`) give 203 per-account consecutive-sync gaps — p10 299s,
 # p25 2009s, median 9852s; a 300s window absorbs 21/203 (10.3% — the
 # double-click / reload bursts) while 89.7% of real syncs sit further apart
