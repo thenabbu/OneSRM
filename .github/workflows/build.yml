@@ -90,7 +90,7 @@ jobs:
             # an explicit request, never a side effect.
             RELEASED="${{ inputs.republish }}"
             echo "dispatch: republish=${RELEASED} (VERSION $V)"
-          elif docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$V" >/dev/null 2>&1; then
+          elif docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$V" >/dev/null 2>&1; then
             RELEASED=false
             echo "VERSION unchanged (:$V is already published): nothing is published"
           else
@@ -103,7 +103,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/thenabbu/opensrm
+          images: ghcr.io/thenabbu/onesrm
           # :latest then :VERSION, and NOTHING else. A sha tag made GHCR name
           # every package version after the commit (`a9c2598`), and because a tag
           # is unique per digest the old entries kept only their sha - the page
@@ -325,41 +325,13 @@ jobs:
           # shellcheck disable=SC2086  # deliberate: both are lists of arguments
           docker buildx imagetools create $TAGARGS $SRCARGS
 
-      # Transitional dual-publish: the old package keeps receiving releases so
-      # the host's current deploy wrapper keeps working until the cutover window
-      # renames it. Removed in the first release after the window.
-      - name: Mirror the release tags onto the onesrm package
-        env:
-          TAGS: ${{ needs.meta.outputs.tags }}
-        working-directory: /tmp/digests
-        run: |
-          set -eu
-          MIRROR=""
-          while IFS= read -r t; do
-            [ -n "$t" ] || continue
-            MIRROR="$MIRROR -t ${t/ghcr.io\/thenabbu\/opensrm/ghcr.io\/thenabbu\/onesrm}"
-          done <<< "$TAGS"
-          SRCARGS=""
-          for f in *; do
-            [ -f "$f" ] || continue
-            # Skip a digest whose source tag is not readable: the historical
-            # package only receives tags from builds that still target it, and
-            # a digest written by an earlier job may have been garbage-collected
-            # or overwritten. A missing digest must not fail the release.
-            docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm@$(cat "$f")" >/dev/null 2>&1 \
-              || { echo "skip: $f not available in the old package"; continue; }
-            SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
-          done
-          [ -n "$SRCARGS" ] || { echo "nothing to mirror"; exit 0; }
-          # shellcheck disable=SC2086  # deliberate: a list of arguments
-          docker buildx imagetools create $MIRROR $SRCARGS
 
       # A green merge only proves the API accepted it. Read the artifact.
       - name: Verify the published manifest carries both architectures
         run: |
           set -eu
           REF="${{ needs.meta.outputs.version }}"
-          docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$REF" \
+          docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$REF" \
             --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' \
             | tee /tmp/platforms.txt
           grep -q amd64 /tmp/platforms.txt || { echo "::error::amd64 missing from :$REF"; exit 1; }
@@ -413,9 +385,6 @@ jobs:
           done
           echo "sources:$SRCARGS"
           # shellcheck disable=SC2086  # deliberate: a list of arguments
-          docker buildx imagetools create -t "ghcr.io/thenabbu/opensrm:$SHA_TAG" -t "ghcr.io/thenabbu/opensrm:dev" $SRCARGS
-          # Transitional: staging's current wrapper still pulls the old package.
-          # shellcheck disable=SC2086
           docker buildx imagetools create -t "ghcr.io/thenabbu/onesrm:$SHA_TAG" -t "ghcr.io/thenabbu/onesrm:dev" $SRCARGS
 
       - name: Verify the dev image carries both architectures
@@ -423,7 +392,7 @@ jobs:
           SHA_TAG: ${{ needs.meta-dev.outputs.sha_tag }}
         run: |
           set -eu
-          docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$SHA_TAG" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' | tee /tmp/platforms.txt
+          docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$SHA_TAG" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' | tee /tmp/platforms.txt
           grep -q amd64 /tmp/platforms.txt || { echo "::error::amd64 missing from :$SHA_TAG"; exit 1; }
           grep -q arm64 /tmp/platforms.txt || { echo "::error::arm64 missing from :$SHA_TAG"; exit 1; }
 
