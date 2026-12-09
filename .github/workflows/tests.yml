@@ -318,16 +318,25 @@ jobs:
           [ -n "$TAGS" ] || { echo "::error::no releases found"; exit 1; }
           CUR=$(cat VERSION)
           OLD=""
+          OLD_IMAGE=""
           for t in $TAGS; do
             # Skip the release this tree already IS (it may be tagged but not
             # yet re-built) - upgrading 2.11.0 to 2.11.0 tests nothing.
             [ "$t" = "$CUR" ] && { echo "  $t is the current VERSION, skipping"; continue; }
-            if docker pull "ghcr.io/thenabbu/onesrm:$t" >/dev/null 2>&1; then OLD="$t"; break; fi
+            # Releases published before the rename live only in the historical
+            # package. Try the current name first, then fall back, so the
+            # upgrade path stays tested across the cutover.
+            if docker pull "ghcr.io/thenabbu/onesrm:$t" >/dev/null 2>&1; then
+              OLD="$t"; OLD_IMAGE="ghcr.io/thenabbu/onesrm:$t"; break
+            fi
+            if docker pull "ghcr.io/thenabbu/opensrm:$t" >/dev/null 2>&1; then
+              OLD="$t"; OLD_IMAGE="ghcr.io/thenabbu/opensrm:$t"; break
+            fi
             echo "  $t has no pullable image, trying the next one"
           done
           [ -n "$OLD" ] || { echo "::error::no release with a pullable image - the upgrade path is untested"; exit 1; }
-          echo "upgrade smoke against: $OLD"
-          OLD_IMAGE="ghcr.io/thenabbu/onesrm:$OLD" NEW_IMAGE=onesrm:ci \
+          echo "upgrade smoke against: $OLD ($OLD_IMAGE)"
+          OLD_IMAGE="$OLD_IMAGE" NEW_IMAGE=onesrm:ci \
             bash scripts/ci_upgrade_smoke.sh
 
       # The old smoke only greps the netid on /, which passes even when every
