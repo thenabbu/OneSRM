@@ -83,12 +83,12 @@ timetable stores: live DB (snapshot 2026-10-05) — labs carry rooms
 | `VAPID_SUBJECT` | — | Real `mailto:` — VAPID `sub` claim; Apple rejects anything else |
 
 Generate once with `scripts/generate_push_keys.py`; append to the project
-env file `/docker/opensrm/.env` (compose interpolates only from it — see the
+env file `/docker/onesrm/.env` (compose interpolates only from it — see the
 compose gotcha below; only add if missing — replacing the VAPID pair
 invalidates every subscription).
 
 **Compose gotcha (bit us on first deploy):** docker compose interpolates
-`${VAR}` from the **project** env file `/docker/opensrm/.env`, *not* from the
+`${VAR}` from the **project** env file `/docker/onesrm/.env`, *not* from the
 master registry `/docker/.env`. A var present only in the master registry
 arrives as an empty string — the tick then 401s silently on its own secret.
 Keep the seven push vars in **both** files (same pattern as
@@ -101,44 +101,44 @@ app moves.**
 
 The tick is fired by a scheduled job that POSTs the endpoint below every
 minute. **The scheduler is the oclab host** — the Oracle box that runs
-production. `/etc/cron.d/opensrm-push-tick` runs
-`/usr/local/bin/opensrm-push-tick.sh` once per minute as root. The script
-reads `PUSH_TICK_SECRET` from `/docker/opensrm/.env`, POSTs the endpoint, and
-appends one line per attempt to `/var/log/opensrm-push-tick.log`. Both files
+production. `/etc/cron.d/onesrm-push-tick` runs
+`/usr/local/bin/onesrm-push-tick.sh` once per minute as root. The script
+reads `PUSH_TICK_SECRET` from `/docker/onesrm/.env`, POSTs the endpoint, and
+appends one line per attempt to `/var/log/onesrm-push-tick.log`. Both files
 are copied from `ops/oclab/` in this repo, so a rebuilt host gets them back.
 
 The box that runs the app also drives it. That removes the two earlier
 schedulers and their failure modes: the Hermes cron job whose host could go
 away, and the cron-job.org job that stops after 25 consecutive failures.
 
-- The Hermes cron job `opensrm-push-tick` (id `4352c6d4be31`) was removed on
+- The Hermes cron job `onesrm-push-tick` (id `4352c6d4be31`) was removed on
   2026-11-27, together with its script `/opt/data/scripts/push-tick.sh` and
   its log.
-- The cron-job.org job `opensrm-push-tick` (id `8744871`) stays, disabled, as
+- The cron-job.org job `onesrm-push-tick` (id `8744871`) stays, disabled, as
   the fallback for a case where the oclab host is the thing that broke.
 
 Alerting does not depend on the scheduler. The handler stamps
-`opensrm_push_tick_last_success_timestamp_seconds` on every successful tick.
-The Prometheus rule `OpenSRMPushTickStale` fires when that stamp is more than
+`onesrm_push_tick_last_success_timestamp_seconds` on every successful tick.
+The Prometheus rule `OneSRMPushTickStale` fires when that stamp is more than
 300 s old for 5 m. Alertmanager sends the alert to ntfy.
 
 | Field | Value |
 |-------|-------|
-| Script | `/usr/local/bin/opensrm-push-tick.sh` (repo: `ops/oclab/onesrm-push-tick.sh`) |
-| Cron file | `/etc/cron.d/opensrm-push-tick` (repo: `ops/oclab/onesrm-push-tick.cron`) |
+| Script | `/usr/local/bin/onesrm-push-tick.sh` (repo: `ops/oclab/onesrm-push-tick.sh`) |
+| Cron file | `/etc/cron.d/onesrm-push-tick` (repo: `ops/oclab/onesrm-push-tick.cron`) |
 | URL | `https://srm.200871.xyz/internal/push/tick` |
 | Method | POST (empty body is fine) |
-| Custom header | `X-Push-Tick: <value of PUSH_TICK_SECRET from /docker/opensrm/.env — never paste it anywhere else>` |
+| Custom header | `X-Push-Tick: <value of PUSH_TICK_SECRET from /docker/onesrm/.env — never paste it anywhere else>` |
 | Schedule | Every minute |
 | Request timeout | 25 s on the client (`curl -m 25`). The server self-limits to 20 s, so overlap is harmless |
-| Log | `/var/log/opensrm-push-tick.log`, one line per attempt (`time http_code json`), trimmed to the last 10 000 lines |
+| Log | `/var/log/onesrm-push-tick.log`, one line per attempt (`time http_code json`), trimmed to the last 10 000 lines |
 | Exit code | 0 only on HTTP 200. Nothing reads the code. The log line is the record |
 | Enable | Only **after** `PUSH_TICK_SECRET` is deployed. An unset secret means permanent 401s |
 
 To confirm that the tick runs, read the log on the box:
 
 ```bash
-ssh oracle 'sudo tail -3 /var/log/opensrm-push-tick.log; systemctl is-active cron'
+ssh oracle 'sudo tail -3 /var/log/onesrm-push-tick.log; systemctl is-active cron'
 ```
 
 was probed with a non-browser POST against the zone: **no WAF challenge** (no
@@ -150,7 +150,7 @@ here.
 Tick response is JSON counts only:
 `{"ok": true, "mode": "off|dry-run|live", "due": N, "claimed": N, "sent": N,
 "failed": N, "dead": N, "held": N, "audited": N, "skipped_deadline": N,
-"orphaned": N}` — logged through `log_with_kv` as `opensrm.push`. Every send
+"orphaned": N}` — logged through `log_with_kv` as `onesrm.push`. Every send
 also logs netid, push-service host, HTTP status. Endpoint URLs are never
 logged (only a 12-char hash prefix).
 
@@ -158,7 +158,7 @@ logged (only a 12-char hash prefix).
 
 1. Deploy with `PUSH_ENABLED` unset (off). Snapshot live DB + back up
    `docker-compose.yml` first; follow "Prod deploy + smoke" in AGENTS.md.
-   Add the env vars to `/docker/opensrm/.env` (keys generated once).
+   Add the env vars to `/docker/onesrm/.env` (keys generated once).
 2. Install `ops/oclab/onesrm-push-tick.sh` and its cron file (see "Tick
    scheduler" above); watch logs — `mode: "off"` ticks should show real
    `audited` counts. Compare logged due-list against the real timetable.

@@ -8,7 +8,7 @@ Thanks for wanting to help! This guide gets you from clone to merged PR.
 
 ```bash
 git clone https://github.com/thenabbu/OneSRM.git
-cd OpenSRM
+cd OneSRM
 docker compose up -d
 # Access at http://localhost:8083
 ```
@@ -17,7 +17,7 @@ docker compose up -d
 
 ```bash
 git clone https://github.com/thenabbu/OneSRM.git
-cd OpenSRM
+cd OneSRM
 uv venv .venv && source .venv/bin/activate
 uv sync --frozen --extra browser
 playwright install chromium
@@ -58,7 +58,7 @@ requirements. There is no Node build: CSS is compiled ahead of time by
 6. **Push + PR** — open a PR against `main`. PR CI runs **Lint**
    (`uvx ruff check app/` + `uv lock --check`) and **Tests**
    (`unit` + `docker` + `e2e`). The Docker image is pushed to
-   `ghcr.io/thenabbu/opensrm` as `:latest` + `:<VERSION>` — a release push
+   `ghcr.io/thenabbu/onesrm` as `:latest` + `:<VERSION>` — a release push
    only, and only if the tests are green there — plus `:<sha>` on every push.
    Each build publishes **`linux/amd64` and `linux/arm64`** as one manifest
    list, built on a native runner per architecture, so the arm64 VPS can pull
@@ -171,12 +171,12 @@ that catch people out first:
     `test_login_guide_check` **is** in CI: it mocks `/api/login` in the
     browser, so nothing reaches the portal.
 - **Build** — on push to `main`: the image is built every time but pushed to
-  `ghcr.io/thenabbu/opensrm` as `:latest` + `:<VERSION>` only when that push
+  `ghcr.io/thenabbu/onesrm` as `:latest` + `:<VERSION>` only when that push
   moved `VERSION` (a manually dispatched run builds without publishing unless
   `republish` is set), gated on the `tests` job through `build`'s `needs: [meta, meta-dev]`, so a red suite never publishes
   `:latest`. The shipped image omits the browser fallback; build with
   `--build-arg WITH_PLAYWRIGHT=1` to include it. Rollback pins
-  `OPENSRM_TAG` (see AGENTS.md "Prod deploy").
+  `ONESRM_TAG` (see AGENTS.md "Prod deploy").
 
 - **Scans** — gitleaks / pip-audit / trivy in
   `.github/workflows/scans.yml`, **blocking**. A leaked secret, a vulnerable
@@ -214,7 +214,7 @@ because doing so re-targets every open PR at `main`.
 
 A green `dev` push publishes `:dev-<shortsha>` and `:dev`, then
 `cd-development.yml` deploys `srm-dev.200871.xyz` through the box's
-`deploy-dev <sha>` verb. That verb recreates only `opensrm-dev` with
+`deploy-dev <sha>` verb. That verb recreates only `onesrm-dev` with
 `--no-deps`; prod and staging share one compose file and one `.env`, so a bare
 `docker compose up -d` would recreate production. The verb then proves the
 deploy the same way prod does: `/healthz` 200, `/login` 200 and HSTS present on

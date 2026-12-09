@@ -38,9 +38,9 @@ tests/
 ops/
 scripts/
 # ...except the two operational tools the runbooks invoke INSIDE the container:
-# SECURITY.md's key-rotation runbook (`docker exec opensrm python
+# SECURITY.md's key-rotation runbook (`docker exec onesrm python
 # /app/scripts/rotate_fernet_key.py`) and the README sync-health canary
-# (`docker exec opensrm python /app/scripts/canary_cookie.py`, the default
+# (`docker exec onesrm python /app/scripts/canary_cookie.py`, the default
 # MINT/CHECK/DROP of scripts/canary_sync.sh). Dropping them silently breaks
 # both runbooks, so they stay in the image.
 !scripts/rotate_fernet_key.py

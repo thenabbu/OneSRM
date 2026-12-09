@@ -100,7 +100,7 @@ Configuration and defaults: [configuration reference](docs/runbook.md#configurat
 | Styling | Tailwind CSS 4.3.3 and daisyUI 5.7.46, pre-compiled by Vite. No runtime CDN or third-party font. |
 | Offline | The service worker uses network-first for shell pages with navigation preload. Versioned assets use cache-first. Rendered account pages are not cached, and logout clears every store. |
 | Tests | 95+ unit and end-to-end suites, plus documentation gates that compare claims with the repository. |
-| Ship | GitHub Actions publishes `ghcr.io/thenabbu/opensrm` with version tags, provenance and an SBOM. The author's VPS runs it behind Cloudflare and Caddy. |
+| Ship | GitHub Actions publishes `ghcr.io/thenabbu/onesrm` with version tags, provenance and an SBOM. The author's VPS runs it behind Cloudflare and Caddy. |
 
 ## Trust
 
