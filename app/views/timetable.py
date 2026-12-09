@@ -49,7 +49,7 @@ from . import timetable_island
 from .attendance import _join_attendance, _title_case
 from .ticker import _exam_today, _now_next_from_slots
 
-log = __import__("logging").getLogger("opensrm")
+log = __import__("logging").getLogger("onesrm")
 
 
 def _tt_editor_enabled():

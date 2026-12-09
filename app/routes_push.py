@@ -41,7 +41,7 @@ from .portal.parsers.common import _group_key
 from .reqctx import _client_ip
 from .views.attendance import _bare
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 def _db_path():
@@ -54,7 +54,7 @@ def _db_path():
 PUSH_TICK_HEADER = "X-Push-Tick"
 TICK_DEADLINE_S = 20.0       # the oclab cron caller gives up at 25s (curl -m 25); keep 5s margin
 STALE_CLAIM_S = 120          # claims older than this with no outcome -> orphaned
-log_push = logging.getLogger("opensrm.push")
+log_push = logging.getLogger("onesrm.push")
 
 
 def _push_conf():

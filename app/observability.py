@@ -19,7 +19,7 @@ from . import metrics
 from .db import ping
 from .logging_setup import log_with_kv
 
-log_http = logging.getLogger("opensrm.http")
+log_http = logging.getLogger("onesrm.http")
 
 
 def _db_path():
@@ -30,7 +30,7 @@ def _db_path():
 from .reqctx import _client_ip
 from .views.attendance import _bare
 
-log_metrics = logging.getLogger("opensrm.metrics")
+log_metrics = logging.getLogger("onesrm.metrics")
 
 
 METRICS_HEADER = "X-Metrics-Token"

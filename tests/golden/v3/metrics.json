@@ -236,7 +236,7 @@
       "status": 200
     },
     "/static/sw.js": {
-      "bytes": 30863,
+      "bytes": 30855,
       "content_type": "text/javascript; charset=utf-8",
       "status": 200
     }
@@ -245,7 +245,7 @@
     "/": {
       "dom_nodes": 365,
       "html_bytes": 56118,
-      "js_bytes": 46424,
+      "js_bytes": 46416,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
         "/static/perf.js",
@@ -257,7 +257,7 @@
     "/login": {
       "dom_nodes": null,
       "html_bytes": 17748,
-      "js_bytes": 37228,
+      "js_bytes": 37220,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
         "/static/login.js",
@@ -267,7 +267,7 @@
       "script_tags": 3
     }
   },
-  "revision": "f5970a33",
+  "revision": "95d1f7d8",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -303,10 +303,10 @@
     }
   },
   "totals": {
-    "api_bytes": 599988,
+    "api_bytes": 599980,
     "dom_nodes_all_panels": 2081,
     "dom_nodes_page": 365,
     "html_bytes": 73866,
-    "js_bytes": 51301
+    "js_bytes": 51293
   }
 }

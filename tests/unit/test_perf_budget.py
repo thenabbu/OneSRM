@@ -167,7 +167,7 @@ check("sw.js never caches account HTML",
       "cacheWillUpdate" not in sw
       or "no saved copy yet" in sw)          # generic fallback still present
 check("sw.js keeps a versioned-assets branch",
-      "searchParams" in sw and "opensrm-versioned" in sw)
+      "searchParams" in sw and "onesrm-versioned" in sw)
 
 print(f"\nTOTAL: {total[0]} checks | PASS {total[0]-len(fails)} | FAIL {len(fails)}")
 if fails:

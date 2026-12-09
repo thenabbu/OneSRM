@@ -13,7 +13,7 @@ import secrets
 
 from flask import current_app, has_app_context
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 # module global (not a dict cell) so app/app.py can re-export the same object
 # and tests can reset it: `A._fernet = None`.

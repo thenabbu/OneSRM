@@ -20,7 +20,7 @@ import os
 import threading
 import time
 
-log = logging.getLogger("opensrm.autosync")
+log = logging.getLogger("onesrm.autosync")
 
 _AUTO_SYNC_STALE_DEFAULT = 900  # 15 min: dashboard opens are usually hours apart
 _lock = threading.Lock()

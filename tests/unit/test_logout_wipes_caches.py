@@ -1,7 +1,7 @@
 """The /logout handler must clear EVERY cache, not just the current one.
 
 Why this exists: the worker's logout route originally did
-`caches.delete(CACHE_NAME)` only. The offline shells live in 'opensrm-shell'
+`caches.delete(CACHE_NAME)` only. The offline shells live in 'onesrm-shell'
 and the assets in 'workbox-precache-*', so a logged-out device kept both and
 could load the app's panels offline. "Logout leaves no trace" was false.
 
@@ -57,7 +57,7 @@ def main():
     # worker, otherwise "every cache" is trivially true because there is only one.
     check(
         "control: the offline cache names exist in the worker at all",
-        "opensrm-snap" in src and "opensrm-shell" in src,
+        "onesrm-snap" in src and "onesrm-shell" in src,
         "if the offline caches are gone the assertion above proves nothing",
     )
 

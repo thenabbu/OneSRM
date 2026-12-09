@@ -15,12 +15,12 @@ SINCE=${2:-24h}
 HOST=${HOST:-lab}
 
 case "$WHAT" in
-  auth)    pat='opensrm\.auth' ;;
-  http)    pat='opensrm\.http' ;;
-  portal)  pat='opensrm\.portal' ;;
+  auth)    pat='onesrm\.auth' ;;
+  http)    pat='onesrm\.http' ;;
+  portal)  pat='onesrm\.portal' ;;
   errors)  # status lines are "method path status duration"; a bare 5xx elsewhere is noise
            pat='ERROR|Traceback|error=| (5[0-9][0-9]) [0-9]+' ;;
-  all)     pat='opensrm\.(auth|http|portal)|ERROR|Traceback' ;;
+  all)     pat='onesrm\.(auth|http|portal)|ERROR|Traceback' ;;
   durable)
     # survives deploys: file handler inside the opensrm-data volume
     dpat=${3:-ERROR}

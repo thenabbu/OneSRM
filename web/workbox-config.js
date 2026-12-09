@@ -164,9 +164,9 @@ export async function stampCacheName(swDest = config.swDest) {
   // build dies with "CACHE_NAME placeholder missing".
   const placeholder = /(['"])__CACHE_NAME__\1/;
   if (!placeholder.test(src)) throw new Error('workbox: CACHE_NAME placeholder missing in ' + swDest);
-  const stamped = src.replace(placeholder, `'opensrm-v69-${hash}'`);
+  const stamped = src.replace(placeholder, `'onesrm-v69-${hash}'`);
   await writeFile(swDest, stamped);
-  return `opensrm-v69-${hash}`;
+  return `onesrm-v69-${hash}`;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

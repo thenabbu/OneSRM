@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 
 from . import captcha_dataset, metrics
 
-log = logging.getLogger("opensrm.portal")
+log = logging.getLogger("onesrm.portal")
 
 PORTAL_HOST = "sp.srmist.edu.in"
 BASE_PATH = "/srmiststudentportal"

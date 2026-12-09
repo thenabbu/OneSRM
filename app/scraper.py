@@ -59,7 +59,7 @@ from .state import (
     _set_progress,
 )
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 def _live(name):

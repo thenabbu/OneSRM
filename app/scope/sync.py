@@ -22,7 +22,7 @@ from app.db import save_scope_session, user_scope, user_scope_data, write_scope_
 from app.scope.client import ScopeAuthError, ScopeError, ScopeTransportError, data_op, login
 from app.scope.ops import enabled_features, ops_for
 
-log = logging.getLogger("opensrm.scope")
+log = logging.getLogger("onesrm.scope")
 
 PACE_S = 0.0  # no inter-op sleep: the backend self-paces (~25 req/s ceiling measured);
 #              the old 0.5s cost 6.5s per 14-op pass and bought nothing. Kept as a
