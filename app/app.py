@@ -537,10 +537,10 @@ def _log_request(resp):
     # every request counts, including the healthcheck: the compose probe is
     # 66k lines of log noise but it is a REAL latency sample, and the metric
     # path is cheap (one dict increment behind a lock).
-    metrics.inc("opensrm_http_requests_total",
+    metrics.inc("onesrm_http_requests_total",
                 route=_route_label(), method=request.method,
                 status_class=f"{resp.status_code // 100}xx")
-    metrics.observe("opensrm_http_request_duration_seconds", duration_s,
+    metrics.observe("onesrm_http_request_duration_seconds", duration_s,
                     route=_route_label(), method=request.method)
     # audit 2026-10-07: 86% of the log file was the docker healthcheck's
     # urllib GET pair (66,003 of 76,857 lines) — synthetic traffic now logs
@@ -751,7 +751,7 @@ def api_feedback_fill():
         return {"ok": False,
                 "error": f"Too many sync attempts for this account. Try again in {_netid_retry_text(netid)}."}, 429
     if not _scrape_lock.acquire(blocking=False):
-        metrics.inc("opensrm_scrape_lock_rejections_total", op="feedback")
+        metrics.inc("onesrm_scrape_lock_rejections_total", op="feedback")
         return {"ok": False, "error": "Sync in progress — try again in about a minute."}, 503
     try:
         if not _check_portal_budget(_client_ip(), authorized=True):
@@ -1076,7 +1076,7 @@ def track_tab():
                             _tab_beacon_last.pop(k, None)
                     _tab_beacon_last[netid] = now
                     _track("tab_view", target=tab, user=netid)
-                    metrics.observe("opensrm_tab_render_duration_seconds",
+                    metrics.observe("onesrm_tab_render_duration_seconds",
                                     max(0.0, now - getattr(request, "_start_time", now)),
                                     tab=tab)
                 # Item-level interaction: what INSIDE the tab people touch.
@@ -1089,7 +1089,7 @@ def track_tab():
                 item = d.get("item") if isinstance(d, dict) else None
                 if isinstance(item, str) and item in _ITEM_NAMES:
                     _track("item_view", target=item, user=netid, detail=tab)
-                    metrics.inc("opensrm_item_views_total", item=item, tab=tab)
+                    metrics.inc("onesrm_item_views_total", item=item, tab=tab)
     except Exception:
         pass   # telemetry must never break the UI
     return "", 204

@@ -77,7 +77,7 @@ def begin():
         with _ctx_lock:
             if _ctx is None:
                 import contextvars
-                _ctx = contextvars.ContextVar("opensrm_captcha_dataset", default=None)
+                _ctx = contextvars.ContextVar("onesrm_captcha_dataset", default=None)
     _ctx.set({"img": None})
 
 

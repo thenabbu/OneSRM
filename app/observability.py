@@ -166,7 +166,7 @@ def _push_tick_last_ok_ts():
     return _PUSH_TICK_LAST_OK["ts"]
 
 
-metrics.gauge("opensrm_push_tick_last_success_timestamp_seconds", _push_tick_last_ok_ts)
+metrics.gauge("onesrm_push_tick_last_success_timestamp_seconds", _push_tick_last_ok_ts)
 
 
 # ── Process and storage gauges ────────────────────────────────────────────
@@ -281,10 +281,10 @@ def _count(table):
     return lambda c: c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
-metrics.gauge("opensrm_process_rss_bytes", _proc_rss_bytes)
-metrics.gauge("opensrm_process_threads", _proc_threads)
-metrics.gauge("opensrm_db_size_bytes", lambda: _db_stat(_db_size_bytes))
-metrics.gauge("opensrm_db_wal_bytes", lambda: _db_stat(_db_wal_bytes))
+metrics.gauge("onesrm_process_rss_bytes", _proc_rss_bytes)
+metrics.gauge("onesrm_process_threads", _proc_threads)
+metrics.gauge("onesrm_db_size_bytes", lambda: _db_stat(_db_size_bytes))
+metrics.gauge("onesrm_db_wal_bytes", lambda: _db_stat(_db_wal_bytes))
 # Table sizes worth watching, registered explicitly rather than in a loop so
 # each series name is greppable as a literal in this file (the observability
 # asset guard asserts every series an asset references exists in app/).
@@ -292,10 +292,10 @@ metrics.gauge("opensrm_db_wal_bytes", lambda: _db_stat(_db_wal_bytes))
 #   push_subscriptions — growth without users = dead devices accumulating
 #   push_sent_log      — retention-managed (30d); growth means pruning broke
 #   usage_events       — retention-managed (365d); same signal
-metrics.gauge("opensrm_rows_users", lambda: _db_stat(_count("users")))
-metrics.gauge("opensrm_rows_push_subscriptions", lambda: _db_stat(_count("push_subscriptions")))
-metrics.gauge("opensrm_rows_push_sent_log", lambda: _db_stat(_count("push_sent_log")))
-metrics.gauge("opensrm_rows_usage_events", lambda: _db_stat(_count("usage_events")))
+metrics.gauge("onesrm_rows_users", lambda: _db_stat(_count("users")))
+metrics.gauge("onesrm_rows_push_subscriptions", lambda: _db_stat(_count("push_subscriptions")))
+metrics.gauge("onesrm_rows_push_sent_log", lambda: _db_stat(_count("push_sent_log")))
+metrics.gauge("onesrm_rows_usage_events", lambda: _db_stat(_count("usage_events")))
 
 
 # ── Product analytics, derived from data SQLite already holds ─────────────
@@ -313,7 +313,7 @@ metrics.gauge("opensrm_rows_usage_events", lambda: _db_stat(_count("usage_events
 # leak a netid into a LAN-served dashboard (see the `uid` rule in
 # app/metrics.py). Per-user breakdowns that Grafana cannot hold here without
 # exploding cardinality are served as a distribution instead — see
-# opensrm_user_db_bytes_bucket below.
+# onesrm_user_db_bytes_bucket below.
 
 
 def _distinct_users(c):
@@ -334,7 +334,7 @@ def _now_sql():
 def _active_users_24h(c, now_sql=None):
     """Distinct people who did ANYTHING in the last 24h.
 
-    The live counter opensrm_active_users_total{uid} answers "who is on right
+    The live counter onesrm_active_users_total{uid} answers "who is on right
     now" but resets on every deploy and double-counts an event per user, so it
     cannot answer "how many people used the app today". This reads usage_events
     directly: one row per event, one user column, a 24h floor on ts.
@@ -458,20 +458,20 @@ def _user_db_bytes_buckets():
         return None
 
 
-metrics.gauge("opensrm_users_total", lambda: _db_stat(_distinct_users))
-metrics.gauge("opensrm_users_synced_total", lambda: _db_stat(_users_with_data))
-metrics.gauge("opensrm_auth_sessions_active", lambda: _db_stat(_sessions_open))
-metrics.gauge("opensrm_users_active_24h", lambda: _db_stat(_active_users_24h))
-metrics.gauge("opensrm_users_active_7d", lambda: _db_stat(_active_users_7d))
-metrics.gauge("opensrm_users_new_24h", lambda: _db_stat(_new_users_24h))
-metrics.gauge("opensrm_users_new_7d", lambda: _db_stat(_new_users_7d))
-metrics.gauge("opensrm_users_returning_24h", lambda: _db_stat(_returning_users_24h))
+metrics.gauge("onesrm_users_total", lambda: _db_stat(_distinct_users))
+metrics.gauge("onesrm_users_synced_total", lambda: _db_stat(_users_with_data))
+metrics.gauge("onesrm_auth_sessions_active", lambda: _db_stat(_sessions_open))
+metrics.gauge("onesrm_users_active_24h", lambda: _db_stat(_active_users_24h))
+metrics.gauge("onesrm_users_active_7d", lambda: _db_stat(_active_users_7d))
+metrics.gauge("onesrm_users_new_24h", lambda: _db_stat(_new_users_24h))
+metrics.gauge("onesrm_users_new_7d", lambda: _db_stat(_new_users_7d))
+metrics.gauge("onesrm_users_returning_24h", lambda: _db_stat(_returning_users_24h))
 # Labelled family: one series per hour of the day ("00".."23"). Replaces the
 # counter-based "when are people using it" panel, which could only ever return
 # the all-time uid-series count. See app/observability/_activity_by_hour.
-metrics.gauge_family("opensrm_activity_by_hour", lambda: _db_fam(_activity_by_hour))
-metrics.gauge("opensrm_last_sync_age_seconds", lambda: _db_stat(_last_sync_age_seconds))
-metrics.gauge("opensrm_last_usage_event_age_seconds", lambda: _db_stat(_last_usage_event_age))
+metrics.gauge_family("onesrm_activity_by_hour", lambda: _db_fam(_activity_by_hour))
+metrics.gauge("onesrm_last_sync_age_seconds", lambda: _db_stat(_last_sync_age_seconds))
+metrics.gauge("onesrm_last_usage_event_age_seconds", lambda: _db_stat(_last_usage_event_age))
 
 
 
@@ -501,7 +501,7 @@ def track_session_activity(netid, now=None):
     """Fold one activity tick into the caller's current visit.
 
     Says nothing to Prometheus until the visit closes; closing emits the span
-    into opensrm_user_session_span_seconds. Cheap: two dict reads/writes.
+    into onesrm_user_session_span_seconds. Cheap: two dict reads/writes.
     """
     try:
         now = time.monotonic() if now is None else now
@@ -524,7 +524,7 @@ def track_session_activity(netid, now=None):
 
 def _emit_session_span(seconds):
     try:
-        metrics.observe("opensrm_user_session_span_seconds", max(0.0, seconds))
+        metrics.observe("onesrm_user_session_span_seconds", max(0.0, seconds))
     except Exception:
         pass
 
@@ -553,5 +553,5 @@ def sweep_idle_visits(now=None):
 # Registered like a gauge but rendered as a proper Prometheus histogram: the
 # bucket boundaries are fixed at import, the cumulative counts are recomputed
 # per scrape from the live row sizes.
-metrics.histogram_provider("opensrm_user_db_bytes",
+metrics.histogram_provider("onesrm_user_db_bytes",
                            _user_db_bytes_buckets, _DB_SIZE_BUCKETS)
