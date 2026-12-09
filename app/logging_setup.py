@@ -15,7 +15,7 @@ import time
 import urllib.request
 
 LOG_DIR = os.environ.get("DATA_DIR", "/app/data")
-LOG_FILE = os.path.join(LOG_DIR, "opensrm.log")
+LOG_FILE = os.path.join(LOG_DIR, "onesrm.log")
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 
 
@@ -23,7 +23,7 @@ def _scrub(s):
     """Escape control chars and line separators (audit run-1 #16).
 
     request.path carries PERCENT-DECODED bytes, so %0a/%0d/%00 in any logged
-    path or message used to write raw newlines/controls into opensrm.log
+    path or message used to write raw newlines/controls into onesrm.log
     (forged log lines) and into the ntfy alert body (spoofed operator
     notifications). \\xNN keeps the byte visible for forensics without
     letting it break the line. Applies to the message and every kv value;
@@ -109,7 +109,7 @@ class NtfyHandler(logging.Handler):
 def setup_logging():
     # audit 2026-10-07: levelling the ROOT at DEBUG opened every library's
     # debug channel (PIL/urllib3/asyncio: 346 junk lines in 15 prod days).
-    # Root stays at INFO; only the opensrm.* tree obeys LOG_LEVEL.
+    # Root stays at INFO; only the onesrm.* tree obeys LOG_LEVEL.
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     logging.getLogger("onesrm").setLevel(getattr(logging, LOG_LEVEL, logging.INFO))

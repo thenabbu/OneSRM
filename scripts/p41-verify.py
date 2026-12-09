@@ -33,7 +33,7 @@ from tests._seed import seed_rich, mint_token          # noqa: E402
 seed_rich()
 tok = mint_token()
 spec = importlib.util.spec_from_file_location(
-    "cap", "/opt/data/missions/opensrm-preact/scripts/capture.py")
+    "cap", "/opt/data/missions/onesrm-preact/scripts/capture.py")
 cap = importlib.util.module_from_spec(spec)
 sys.modules["cap"] = cap
 spec.loader.exec_module(cap)

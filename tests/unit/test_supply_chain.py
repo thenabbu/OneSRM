@@ -3,7 +3,7 @@
 blocking scan workflow. Static file checks, no server, no network.
 
 Guards the two halves of the deploy story:
-  1. compose must keep its default render byte-identical (OPENSRM_TAG unset =
+  1. compose must keep its default render byte-identical (ONESRM_TAG unset =
      :latest) while allowing an explicit pin to roll the deploy back;
   2. build.yml must tag the image with the VERSION file's value next to
      :latest and the commit sha, and label the image with the same version;
@@ -32,11 +32,11 @@ def rd(p):
 
 # ── 1. compose: pin-able image, byte-identical default ──────────────────────
 compose = rd("docker-compose.yml")
-check("compose image line is OPENSRM_TAG-interpolated",
-      re.search(r"^    image: ghcr\.io/thenabbu/opensrm:\$\{OPENSRM_TAG:-latest\}$",
+check("compose image line is ONESRM_TAG-interpolated",
+      re.search(r"^    image: ghcr\.io/thenabbu/onesrm:\$\{ONESRM_TAG:-latest\}$",
                  compose, re.M) is not None)
 check("compose rollback doc names the project env file",
-      "/docker/opensrm/.env" in compose and "docker compose pull" in compose)
+      "/docker/onesrm/.env" in compose and "docker compose pull" in compose)
 # the interpolating form must still render :latest when the var is unset —
 # that equivalence is asserted by the string itself: ${VAR:-latest} is the
 # compose-documented "unset -> latest" operator, so pinning the literal here
@@ -83,7 +83,7 @@ check("build.yml verifies the pushed image's revision label against this commit"
       and '[ "$got" = "${{ github.sha }}" ]' in build,
       "label expression present but never checked against the built artifact")
 check("the revision check keys on the digest, not the mutable :latest tag",
-      'steps.build.outputs.digest' in build and re.search(r"opensrm:latest", build) is None)
+      'steps.build.outputs.digest' in build and re.search(r"onesrm:latest", build) is None)
 # rollback integrity: the version tag must come from the file, not a literal —
 # a hardcoded tag would survive a release bump silently
 _check_no_literal = not re.search(r"type=raw,value=\d+\.\d+\.\d+", build)
@@ -221,7 +221,7 @@ _wf = sorted(p.name for p in (R / ".github/workflows").glob("*.yml"))
 check("only one workflow deploys (cd-production.yml)",
       "cd-production.yml" in _wf and "deploy.yml" not in _wf, str(_wf))
 # Prod and staging are two services in ONE compose project on ONE host. Separate
-# concurrency groups let `compose up -d --no-deps opensrm-dev` land in the middle
+# concurrency groups let `compose up -d --no-deps onesrm-dev` land in the middle
 # of a prod deploy's snapshot/pin/verify window. A shared group serialises them.
 cd_dev = rd(".github/workflows/cd-development.yml")
 check("both CD workflows share one concurrency group",
@@ -233,7 +233,7 @@ check("neither deploy workflow cancels a running deploy",
 # /healthz alone proves a process is up, not that the app renders or that the
 # edge secret still matches. The forced command owns those checks; pin them here
 # so a weakened host script is caught by the repo instead of by a student.
-deploy_script = rd("ops/oclab/opensrm-deploy.sh")
+deploy_script = rd("ops/oclab/onesrm-deploy.sh")
 check("the versioned deploy script checks /login and HSTS on staging",
       "DEV_PUBLIC_URL" in deploy_script and "strict-transport-security" in deploy_script,
       "a healthz-only staging check ships a broken login page")

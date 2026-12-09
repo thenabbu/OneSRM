@@ -1,6 +1,6 @@
 # OneSRM observability stack — OPTIONAL, sits next to the app, never inside
 # its image. Prometheus scrapes GET /internal/metrics (needs METRICS_SECRET
-# in /docker/opensrm/.env — see docs/runbook.md#observability), Grafana
+# in /docker/onesrm/.env — see docs/runbook.md#observability), Grafana
 # renders the provisioned read-only dashboard, Alertmanager forwards firing
 # rules to ntfy (webhook + ntfy URL templating — no bridge container).
 #

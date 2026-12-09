@@ -3,7 +3,7 @@
 Every check here exercises a fix from the logging/telemetry audits:
   * access log: >=400 at WARNING with error=, healthcheck urllib -> DEBUG
   * tick-secret 401 + push-test failed outcome + rate-limit cause lines
-  * root logger stays INFO (no library DEBUG chatter), opensrm obeys LOG_LEVEL
+  * root logger stays INFO (no library DEBUG chatter), onesrm obeys LOG_LEVEL
   * rotation: TimedRotatingFileHandler configured
   * ntfy alerter: wired, rate-limited, best-effort
   * usage_events: migration + _track() writes, never breaks a request
@@ -124,11 +124,11 @@ def t_tick_auth_logged():
     assert hits, "tick-secret 401 must log a WARNING (7 prod hits were invisible)"
 
 
-# ── root logger stays INFO; opensrm obeys LOG_LEVEL ─────────────────
+# ── root logger stays INFO; onesrm obeys LOG_LEVEL ─────────────────
 def t_root_level():
     src = (REPO / "app" / "logging_setup.py").read_text()
     assert "root.setLevel(logging.INFO)" in src, "root must stay INFO (library DEBUG chatter)"
-    assert 'logging.getLogger("onesrm").setLevel' in src, "opensrm.* must obey LOG_LEVEL"
+    assert 'logging.getLogger("onesrm").setLevel' in src, "onesrm.* must obey LOG_LEVEL"
 
 
 def t_rotation():
@@ -262,7 +262,7 @@ for name, fn in [
     ("access log: >=400 WARNING+error=, healthcheck suppressed at INFO", t_access_log),
     ("per-IP 429 logs a cause line", t_rate_limit_logged),
     ("tick-secret 401 logs a WARNING", t_tick_auth_logged),
-    ("root logger INFO, opensrm obeys LOG_LEVEL", t_root_level),
+    ("root logger INFO, onesrm obeys LOG_LEVEL", t_root_level),
     ("rotation configured (midnight, 14 kept)", t_rotation),
     ("ntfy alerter: rate-limited, silent-failure safe, env-gated", t_ntfy),
     ("usage_events table + _track writes", t_usage_events),

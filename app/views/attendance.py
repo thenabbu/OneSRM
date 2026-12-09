@@ -337,6 +337,6 @@ def _bare(code, reason):
     """Deliberately bare response body (nothing for a prober to read — used
     by the internal endpoints' auth); the reason still lands on the status
     line via _log_request's g._log_reason fallback, so every >=400 line in
-    opensrm.log carries an error= (the logging-gap rule)."""
+    onesrm.log carries an error= (the logging-gap rule)."""
     g._log_reason = reason
     return "", code

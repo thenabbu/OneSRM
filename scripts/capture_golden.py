@@ -10,7 +10,7 @@ The interpreter that imports the app comes from --python, else
 has no venv of its own). The resolved SHA is printed and recorded in
 metrics.json, so a capture can never be mistaken for a different revision.
 
-Produces under --out (default /opt/data/missions/opensrm-preact/captures):
+Produces under --out (default /opt/data/missions/onesrm-preact/captures):
   routes.json          9 tab ids + each visible panel's normalized outer HTML
   dom/<tab>.html       post-JS DOM of each tab panel (normalized)
   screens/<tab>-<vp>.png  full-page screenshots, 390x844 / 768x1024 / 1440x900
@@ -113,12 +113,12 @@ REPO = CANONICAL
 PY = Path("/opt/data/opensrm-repo/.venv/bin/python")
 DATA_DIR = "/tmp/osrm-premig"
 NETID = "zz9999"
-METRICS_SECRET = "opensrm-capture-baseline"   # fixed constant, never rotated
+METRICS_SECRET = "onesrm-capture-baseline"   # fixed constant, never rotated
 FEATURES = "hourwise,academics,fees,placement,library,campus,profile,attendance,marks"
 TABS = ["dashboard", "attendance", "timetable", "marks",
         "campus", "academics", "fees", "settings"]
 VIEWPORTS = [("390x844", 390, 844), ("768x1024", 768, 1024), ("1440x900", 1440, 900)]
-DEFAULT_OUT = Path("/opt/data/missions/opensrm-preact/captures")
+DEFAULT_OUT = Path("/opt/data/missions/onesrm-preact/captures")
 # No /avatar entry: those two routes came from blobatar[flask] and are gone. The
 # avatar is rendered in the browser by @blobatar/preact, so there is no SVG URL
 # left to capture.
@@ -576,7 +576,7 @@ def api_capture(base: str, token: str, out: Path) -> dict:
                 # which the Python clock pin cannot reach, so the label tracks the
                 # real hour and reds this gate every hour after a re-baseline.
                 # Mask it to a fixed label, like the Vite build hash above.
-                text = re.sub(r'(opensrm_activity_by_hour\{hour=")[0-9]{2}', r"\g<1>00", text)
+                text = re.sub(r'(onesrm_activity_by_hour\{hour=")[0-9]{2}', r"\g<1>00", text)
             nb = text.encode()  # sizes reflect the captured (normalized) artifact
             rec = {"path": path, "status": status, "content_type": ctype,
                    "bytes": len(nb), "body": text}

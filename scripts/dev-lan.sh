@@ -12,8 +12,8 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-NAME=opensrm-dev-lan
-IMAGE=${IMAGE:-opensrm-scan:20261112-1406}
+NAME=onesrm-dev-lan
+IMAGE=${IMAGE:-onesrm-scan:20261112-1406}
 PORT=${PORT:-8080}
 DATA=${DATA:-$PWD/.dev-lan-data}
 NETID=${DEV_NETID:-devuser}

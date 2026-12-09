@@ -30,14 +30,14 @@ What actually happened.
 - OS: [e.g., Ubuntu 22.04]
 - Docker version: [e.g., 24.0.5]
 - Browser: [e.g., Chrome 119]
-- Image: ghcr.io/thenabbu/opensrm:latest
+- Image: ghcr.io/thenabbu/onesrm:latest
 
 ## Logs
 
 If applicable, paste relevant log output.
 
 ```
-docker logs opensrm
+docker logs onesrm
 ```
 
 ## Screenshots
