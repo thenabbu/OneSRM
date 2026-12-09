@@ -9,8 +9,8 @@ designed to fail closed, and the container runs unprivileged.
 ## Reporting a vulnerability
 
 Report vulnerabilities privately via
-[GitHub Security Advisories](https://github.com/thenabbu/OpenSRM/security/advisories)
-(github.com/thenabbu/OpenSRM → Security → Report a vulnerability). Do not
+[GitHub Security Advisories](https://github.com/thenabbu/OneSRM/security/advisories)
+(github.com/thenabbu/OneSRM → Security → Report a vulnerability). Do not
 open public issues.
 
 **Scope:** this is a student-built tool, not production infrastructure.
@@ -25,7 +25,7 @@ Do not reuse your SRM password anywhere else.
   key encrypts — old ciphertext stays readable through a rotation.
 - Key location, in precedence order:
   1. `FERNET_KEYS` env — comma-separated base64 keys, first key = the
-     encrypting key. It belongs in `/docker/opensrm/.env` (the compose
+     encrypting key. It belongs in `/docker/onesrm/.env` (the compose
      project env, interpolated into the container's `environment:`),
      **not `/docker/.env`** (the lab master registry — compose never reads
      it for this project) and never inside `DATA_DIR`.
@@ -123,7 +123,7 @@ Do not reuse your SRM password anywhere else.
   full (12-char hash prefix at most) and never rendered to another user;
   the status API exposes only the hash.
 - `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `PUSH_TICK_SECRET` live in env
-  (`/docker/opensrm/.env` — the project env file compose interpolates
+  (`/docker/onesrm/.env` — the project env file compose interpolates
   from, never the master `/docker/.env`), never in the repo or `DATA_DIR`;
   the app refuses to run the feature without them (no runtime key
   generation — an ephemeral host would orphan every subscription).
@@ -176,11 +176,11 @@ Do not reuse your SRM password anywhere else.
 - Docker container runs with healthcheck and log rotation; the healthcheck
   polls `GET /healthz` (`SELECT 1`, no session, no portal contact, a 16-byte
   body) and `_log_request` demotes that path to DEBUG, so a 30s poll cannot
-  fill `opensrm.log` — a 5xx from the probe still logs ERROR so ntfy pages.
+  fill `onesrm.log` — a 5xx from the probe still logs ERROR so ntfy pages.
 - The container does **not** run as root. `entrypoint.sh` starts root for
-  exactly two lines — `chown -R opensrm /app/data` and the `setpriv` drop
+  exactly two lines — `chown -R onesrm /app/data` and the `setpriv` drop
   that follows — then `exec`s CMD in place, so PID 1 is the app as
-  `opensrm` (uid 10001) with `CapPrm`/`CapEff` zeroed and `NoNewPrivs`
+  `onesrm` (uid 10001) with `CapPrm`/`CapEff` zeroed and `NoNewPrivs`
   set. Compose adds `cap_drop: ALL` with only `CHOWN`/`SETUID`/`SETGID`
   back, `read_only` rootfs + `/tmp` tmpfs, `no-new-privileges`, and
   `mem_limit`/`pids_limit` sized from measured RSS and task counts.
@@ -207,7 +207,7 @@ Do not reuse your SRM password anywhere else.
 ## Key rotation
 
 The encryption key can be replaced without losing stored passwords, and
-kept off the data volume: `FERNET_KEYS` in `/docker/opensrm/.env` holds
+kept off the data volume: `FERNET_KEYS` in `/docker/onesrm/.env` holds
 comma-separated keys, **the first key encrypts** and every key decrypts.
 `DATA_DIR/fernet.key` stays the zero-config default. All commands below run
 on the lab host; the env is read at process start, so every key change
@@ -218,30 +218,30 @@ image at `/app/scripts/`.
    daily snapshot pipeline uses (the image has no `sqlite3` CLI, so use its
    python):
    ```bash
-   docker exec opensrm python -c 'import sqlite3; s=sqlite3.connect("/app/data/srm.db"); d=sqlite3.connect("/app/data/srm.pre-rotation.snapshot.db"); s.backup(d); d.close(); s.close(); print("snapshot ok")'
-   docker cp opensrm:/app/data/srm.pre-rotation.snapshot.db ./srm.pre-rotation.snapshot.db
+   docker exec onesrm python -c 'import sqlite3; s=sqlite3.connect("/app/data/srm.db"); d=sqlite3.connect("/app/data/srm.pre-rotation.snapshot.db"); s.backup(d); d.close(); s.close(); print("snapshot ok")'
+   docker cp onesrm:/app/data/srm.pre-rotation.snapshot.db ./srm.pre-rotation.snapshot.db
    ```
    Keep the copy until step 4's dry run is green. To restore: stop the
    container, `docker cp ./srm.pre-rotation.snapshot.db
-   opensrm:/app/data/srm.db`, start it again.
+   onesrm:/app/data/srm.db`, start it again.
 2. **Generate the new key** on the lab host — it never passes through
    chat, logs or the repo:
    ```bash
-   docker exec opensrm python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
+   docker exec onesrm python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
    ```
-3. **Edit `/docker/opensrm/.env`** (only ever this file — compose does not
+3. **Edit `/docker/onesrm/.env`** (only ever this file — compose does not
    read `/docker/.env` for this project): set one line
    `FERNET_KEYS=<new-key>,<current-key>`. The current key is
-   `docker exec opensrm cat /app/data/fernet.key` while you still run file
+   `docker exec onesrm cat /app/data/fernet.key` while you still run file
    mode; if `FERNET_KEYS` is already in use, keep its keys after the new
    one. **When first moving off the file key it must appear in the list —
    a key left out makes its rows unreadable.**
 4. **Recreate, then re-encrypt history** (dry run is the default and
    prints counts only, never key material):
    ```bash
-   cd /docker/opensrm && docker compose up -d opensrm
-   docker exec opensrm python /app/scripts/rotate_fernet_key.py          # dry run: expect "to re-encrypt: N", "unreadable: 0"
-   docker exec opensrm python /app/scripts/rotate_fernet_key.py --apply  # one transaction; verifies by decrypting every row; rolls back if any fails
+   cd /docker/onesrm && docker compose up -d onesrm
+   docker exec onesrm python /app/scripts/rotate_fernet_key.py          # dry run: expect "to re-encrypt: N", "unreadable: 0"
+   docker exec onesrm python /app/scripts/rotate_fernet_key.py --apply  # one transaction; verifies by decrypting every row; rolls back if any fails
    ```
    Any unreadable row stops the run **before a single write** with the
    count printed (fix the key list — usually a missing old key);

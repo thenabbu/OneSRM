@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time push key generator for OpenSRM.
+"""One-time push key generator for OneSRM.
 
 Generates the three values the Web Push feature needs and prints them as
 `export` lines to append to lab /docker/.env (and later copy VERBATIM into

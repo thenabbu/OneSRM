@@ -90,7 +90,7 @@ State lives in `.dev-lan-data/` (git-ignored). Delete it for a clean slate.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8080` | Host port — **set this**, 8080 is occupied |
-| `IMAGE` | `opensrm-scan:20261112-1406` | Image to run |
+| `IMAGE` | `onesrm-scan:20261112-1406` | Image to run |
 | `DATA` | `./.dev-lan-data` | Bind-mounted data dir |
 | `DEV_NETID` | `devuser` | Seeded login name |
 | `DEV_PASSWORD` | `devpass123` | Seeded login password |
