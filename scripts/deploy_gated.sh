@@ -94,7 +94,11 @@ fi
 
 # ---- 1. pull BEFORE stopping anything, so a bad tag leaves prod running
 say "pulling $TARGET"
-docker pull "ghcr.io/thenabbu/onesrm:$TARGET" >/dev/null || die "pull failed - prod left untouched"
+# The new package starts private; the historical one is the fallback until it
+# is made public in the package settings.
+docker pull "ghcr.io/thenabbu/onesrm:$TARGET" >/dev/null 2>&1 \
+  || docker pull "ghcr.io/thenabbu/opensrm:$TARGET" >/dev/null \
+  || die "pull failed - prod left untouched"
 # The box's compose pins a LOCAL tag (`onesrm:${ONESRM_TAG}-arm64`), not the
 # ghcr reference, so the pull alone leaves compose looking at an image that does
 # not exist locally and `up -d` silently answers "Container Running". Retag into
