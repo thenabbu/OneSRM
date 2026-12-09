@@ -26,7 +26,7 @@ Two rules shape everything here:
 | `component_tags` | Class-wide exam-component confirmations (IE-1/IE-2). The key is class-scoped; `confirmed_by` records which student confirmed it. An incomplete profile falls back to a per-student `net:<netid>|…` key. |
 | `schema_version` | Migration bookkeeping — no identity. |
 
-Operational note: server logs (`opensrm.log`) contain request lines that
+Operational note: server logs (`onesrm.log`) contain request lines that
 mention a NetID (login, sync, deletions). Logs rotate daily and keep 14
 days; they are operational data, not a profile, and are not rewritten when
 an account is deleted.
