@@ -74,7 +74,7 @@ function stubEnv(netid: string | null, statuses: Record<string, number> = {}): v
 }
 
 const snapPaths = (): string[] =>
-  (store.caches.get('opensrm-snap') as FakeCache).paths().filter((p) => p !== '/__snap/__owner');
+  (store.caches.get('onesrm-snap') as FakeCache).paths().filter((p) => p !== '/__snap/__owner');
 
 describe('warmShells: the offline snapshot cache', () => {
   beforeEach(() => {
@@ -90,7 +90,7 @@ describe('warmShells: the offline snapshot cache', () => {
     stubEnv('zz9999');
     const n = await warmShells();
     expect(n).toBe(PANELS);
-    const cache = store.caches.get('opensrm-snap') as FakeCache;
+    const cache = store.caches.get('onesrm-snap') as FakeCache;
     expect(await (await cache.match('/__snap/__owner'))?.text()).toBe('zz9999');
     expect(snapPaths()).toEqual(expect.arrayContaining([
       '/__snap/zz9999/dashboard',
@@ -108,7 +108,7 @@ describe('warmShells: the offline snapshot cache', () => {
     await warmShells();
     expect(snapPaths().every((p) => p.startsWith('/__snap/zz8888/'))).toBe(true);
     expect(snapPaths().some((p) => p.startsWith('/__snap/zz9999/'))).toBe(false);
-    const cache = store.caches.get('opensrm-snap') as FakeCache;
+    const cache = store.caches.get('onesrm-snap') as FakeCache;
     expect(await (await cache.match('/__snap/__owner'))?.text()).toBe('zz8888');
   });
 

@@ -35,8 +35,8 @@ from contextlib import contextmanager
 
 from flask import current_app, g, has_app_context, has_request_context
 
-# opensrm.db — setup_logging's "opensrm" handler catches it by propagation
-log = logging.getLogger("opensrm.db")
+# onesrm.db — setup_logging's "onesrm" handler catches it by propagation
+log = logging.getLogger("onesrm.db")
 
 # sqlite: every connection in the app funnels through connect() (migrations and
 # push_store.get_conn() both call it). One knob pair here therefore covers
@@ -344,7 +344,7 @@ def users_group_keys(netids):
 
 def delete_account_rows(netid):
     """Erase every stored row keyed by this account (docs/privacy.md) — one
-    transaction, counts returned for the opensrm.auth line.
+    transaction, counts returned for the onesrm.auth line.
 
     cookies: EVERY session of this account (all devices). Rows hold
     sha256(token) since migration 17, so the key is the netid — never the

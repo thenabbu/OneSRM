@@ -205,7 +205,7 @@ check("rate limited: 429 after 3 attempts/hour and nothing deleted",
       f"status={r.status_code} ok={r.get_json().get('ok')} users={still}")
 A._delete_attempts.clear()
 
-# ── 4. the auth line (exactly one opensrm.auth line with counts) ─────
+# ── 4. the auth line (exactly one onesrm.auth line with counts) ─────
 class _Cap(logging.Handler):
     def __init__(self):
         super().__init__()
@@ -221,7 +221,7 @@ r = cl.post("/api/account/delete")
 A.log_auth.removeHandler(cap)
 deletes = [rec for rec in cap.recs if rec.getMessage() == "account delete ok"]
 kv = getattr(deletes[0], "kv", {}) if deletes else {}
-check("one opensrm.auth line with per-table counts",
+check("one onesrm.auth line with per-table counts",
       len(deletes) == 1 and r.status_code == 200 and r.get_json().get("ok") is True
       and "users=1" in str(kv.get("counts", "")) and "cookies=3" in str(kv.get("counts", "")),
       f"lines={len(deletes)} status={r.status_code} counts={kv.get('counts')}")

@@ -175,7 +175,7 @@ def main():
         # Cutting the link before it lands measures the 503, not the app.
         for _ in range(120):
             if page.evaluate(
-                    "async()=>{const c=await caches.open('opensrm-snap');"
+                    "async()=>{const c=await caches.open('onesrm-snap');"
                     "const o=await c.match('/__snap/__owner');if(!o)return false;"
                     "const n=(await o.text()).trim();"
                     "return !!(await c.match('/__snap/'+n+'/marks'));}"):

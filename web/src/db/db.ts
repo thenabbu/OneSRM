@@ -135,7 +135,7 @@ export class OneSRMDB extends Dexie {
   /** `name` is a parameter only so a test can build an ISOLATED database that
    *  still goes through this exact class: the upgrade fixture must exercise the
    *  real version list, not a hand-copied one. */
-  constructor(name = 'opensrm') {
+  constructor(name = 'onesrm') {
     super(name);
     SCHEMAS.forEach((stores, i) => { this.version(i + 1).stores(stores); });
     // Every record stamped before SCHEMA_VERSION was derived carries the old,
@@ -159,6 +159,71 @@ export const PANELS = Object.keys(RECORD_SCHEMA) as Panel[];
 const table = (p: Panel) => db.table<Row>(p);
 const log = (what: string, err?: unknown) =>
   logWarn('db', what, err instanceof Error ? err.message : (err ?? ''));
+
+// ── One-time rename of the database itself ──────────────────────────────────
+// The product was called OpenSRM when every existing device first wrote this
+// database. Copy the old rows into the new name once, then delete the old
+// database; a fresh install has neither and pays one Dexie.exists call.
+// This is the ONLY place the old name is allowed to appear: removing it is a
+// later cleanup, after no device can still hold the old database.
+const LEGACY_DB_NAME = 'opensrm';
+
+function declareSchema(d: Dexie): Dexie {
+  SCHEMAS.forEach((stores, i) => { d.version(i + 1).stores(stores); });
+  return d;
+}
+
+/** Copy every store from `from` into `to` when `from` exists. Never throws.
+ *
+ *  The whole copy is bounded by COPY_BUDGET_MS: Dexie's deleteDatabase waits on
+ *  any connection that refuses to close, and an unbounded await here would leave
+ *  dbReady pending forever, hanging every readPanel/writePanel/startOutbox.
+ *  A copy that overruns keeps running in the background; callers proceed on a
+ *  possibly partial new cache, and the old database is left for the next load.
+ *  shortcut: one 5s budget; upgrade to a per-store resume if a real device is
+ *  ever seen hitting it (every store is a cache, so a retry costs a refetch). */
+const COPY_BUDGET_MS = 5000;
+
+export async function copyLegacyDb(from: string, to: string, budgetMs = COPY_BUDGET_MS): Promise<boolean> {
+  if (from === to || !(await Dexie.exists(from))) return false;
+  const old = declareSchema(new Dexie(from));
+  const target = declareSchema(new Dexie(to));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = (async (): Promise<boolean> => {
+    try {
+      await old.open();
+      await target.open();
+      for (const t of old.tables) {
+        const rows = await t.toArray();
+        if (rows.length) await target.table(t.name).bulkPut(rows);
+      }
+      old.close();
+      await Dexie.delete(from);
+      return true;
+    } catch (e) {
+      log('legacy database copy failed; old database left untouched', e);
+      old.close();
+      return false;
+    } finally {
+      target.close();
+    }
+  })();
+  const budget = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), budgetMs);
+  });
+  try {
+    const done = await Promise.race([work, budget]);
+    if (!done) log(`legacy database copy exceeded ${budgetMs}ms; old database kept`);
+    return done;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Resolves once the one-time copy has finished (or been skipped/failed).
+ *  Entry points await it so no read or outbox drain races the copy. */
+export const dbReady: Promise<unknown> = copyLegacyDb(LEGACY_DB_NAME, db.name)
+  .catch((e) => log('database migration error', e));
 
 const isQuotaError = (e: unknown) =>
   e instanceof DOMException
@@ -203,6 +268,7 @@ export async function writePanel<P extends Panel>(
   panel: P,
   rec: { netid: string; groupKey?: string; payload: PanelData<P>; fetchedAt?: number },
 ): Promise<boolean> {
+  await dbReady;
   const row: Row = {
     netid: rec.netid,
     groupKey: PER_STUDENT.has(panel) ? '' : (rec.groupKey ?? ''),
@@ -249,6 +315,7 @@ export async function readPanel<P extends Panel>(
   netid: string,
   groupKey = '',
 ): Promise<PanelData<P> | undefined> {
+  await dbReady;
   const key: string | [string, string] = PER_STUDENT.has(panel) ? netid : [netid, groupKey];
   try {
     const row = await table(panel).get(key);
@@ -267,6 +334,7 @@ export async function readPanel<P extends Panel>(
 }
 
 export async function writeMeta(meta: MetaRecord): Promise<void> {
+  await dbReady;
   try {
     await db.meta.put({ ...meta, schemaVersion: SCHEMA_VERSION });
   } catch (e) {
@@ -275,6 +343,7 @@ export async function writeMeta(meta: MetaRecord): Promise<void> {
 }
 
 export async function readMeta(netid: string): Promise<MetaRecord | undefined> {
+  await dbReady;
   try {
     return await db.meta.get(netid);
   } catch (e) {
@@ -321,6 +390,9 @@ export async function wipeAll(netid?: string): Promise<void> {
     log('no usable IndexedDB — nothing to wipe');
     return;
   }
+  // A logout during the one-time copy must wipe AFTER the copy; otherwise the
+  // copy re-inserts the previous account's rows the moment it finishes.
+  await dbReady;
   try {
     // ONE transaction over every store. These used to be a bare Promise.all of
     // independent deletes: each one committed on its own, so a failure part-way

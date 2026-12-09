@@ -5,7 +5,7 @@ Call once at startup:
     setup_logging()
 
 Log format:
-    2026-09-22T16:00:00 INFO opensrm.http method=GET path=/api/marks status=200 duration_ms=45
+    2026-09-22T16:00:00 INFO onesrm.http method=GET path=/api/marks status=200 duration_ms=45
 """
 import logging
 import os
@@ -112,11 +112,11 @@ def setup_logging():
     # Root stays at INFO; only the opensrm.* tree obeys LOG_LEVEL.
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    logging.getLogger("opensrm").setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
-    # opensrm.portal stays DEBUG even at prod INFO: the incident recipes
+    logging.getLogger("onesrm").setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
+    # onesrm.portal stays DEBUG even at prod INFO: the incident recipes
     # (invalid_captcha, step=post, silent_rejection, preflight detail) read
     # this namespace — its volume is ~190 lines/day, keep the forensics.
-    logging.getLogger("opensrm.portal").setLevel(logging.DEBUG)
+    logging.getLogger("onesrm.portal").setLevel(logging.DEBUG)
     root.handlers.clear()
     fmt = _Formatter()
     sh = logging.StreamHandler(sys.stderr)
@@ -135,11 +135,11 @@ def setup_logging():
     except OSError as e:
         # audit 2026-10-07: a missing/unwritable log file was itself silent —
         # prime suspect for "errors sometimes logged, sometimes missed"
-        logging.getLogger("opensrm").warning("log file unavailable: %r", e)
+        logging.getLogger("onesrm").warning("log file unavailable: %r", e)
     alert_url = os.environ.get("NTFY_ALERT_URL", "").strip()
     if alert_url:
-        logging.getLogger("opensrm").addHandler(NtfyHandler(alert_url))
-    logging.getLogger("opensrm").info("logging.level=%s initialized", LOG_LEVEL)
+        logging.getLogger("onesrm").addHandler(NtfyHandler(alert_url))
+    logging.getLogger("onesrm").info("logging.level=%s initialized", LOG_LEVEL)
 
 
 def log_with_kv(logger: logging.Logger, level: int, msg: str, **kv):
