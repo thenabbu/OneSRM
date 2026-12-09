@@ -24,14 +24,14 @@ scrape_configs:
     # the app's exposition lives at /internal/metrics (the default /metrics
     # does not exist on this app)
     metrics_path: /internal/metrics
-    # The app publishes only on 127.0.0.1:8083 and 172.31.0.1:8083 (the
+    # The app publishes only on 127.0.0.1:8083 and onesrm:8080 (the
     # cloudflared_default bridge gateway — verified on the lab with
     # `docker inspect onesrm`). A container's own 127.0.0.1 is NOT the
     # host's, so the reachable target from this stack's network is the
     # gateway address; verified from a throwaway container on a foreign
-    # bridge network (curl 172.31.0.1:8083/healthz -> 200).
+    # bridge network (curl onesrm:8080/healthz -> 200).
     static_configs:
-      - targets: ["172.31.0.1:8083"]
+      - targets: ["onesrm:8080"]
         labels:
           service: onesrm
     # /internal/metrics demands X-Metrics-Token (hmac compare, bare 401 on
