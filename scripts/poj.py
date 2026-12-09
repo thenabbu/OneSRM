@@ -440,7 +440,7 @@ def fresh_worktree(ref):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", default="HEAD")
-    ap.add_argument("--repo", default="thenabbu/OpenSRM")
+    ap.add_argument("--repo", default="thenabbu/OneSRM")
     ap.add_argument("--branch", default="feat/preact-migration")
     ap.add_argument("--only", default="")
     ap.add_argument("--round", type=int, default=1)

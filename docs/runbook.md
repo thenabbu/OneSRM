@@ -21,7 +21,7 @@ note caught every one.
 
 | Thing | Where | Verified by |
 |---|---|---|
-| Repo | `github.com/thenabbu/OpenSRM` — `dev` integrates, `main` is production | `git log origin/main`, `git log origin/dev` |
+| Repo | `github.com/thenabbu/OneSRM` — `dev` integrates, `main` is production | `git log origin/main`, `git log origin/dev` |
 | Compose project | `/docker/opensrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Six services: `opensrm`, `opensrm-dev`, prometheus, alertmanager, grafana, node | `ssh oracle 'ls -la /docker/opensrm/'` |
 | Container | `opensrm`, **no published port**; Caddy at `/docker/caddy` reaches `opensrm:8080` over the external `node` network. Ingress is Cloudflare → Caddy, gated by a Cloudflare-IP allowlist and `X-Edge-Secret` | `ssh oracle 'docker port opensrm'` (prints nothing) |
 | Staging container | `opensrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `opensrm-dev-data`, serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/opensrm/docker-compose.yml ps opensrm-dev'` |
@@ -186,8 +186,8 @@ request is refused before it reaches a shell. This matters because the box's
 In the repository:
 
 ```bash
-gh secret   set DEPLOY_SSH_KEY --repo thenabbu/OpenSRM < /tmp/gha
-gh variable set DEPLOY_HOST    --repo thenabbu/OpenSRM --body <address>
+gh secret   set DEPLOY_SSH_KEY --repo thenabbu/OneSRM < /tmp/gha
+gh variable set DEPLOY_HOST    --repo thenabbu/OneSRM --body <address>
 ```
 
 `DEPLOY_HOST` is a variable, not text in the workflow, because this repository is

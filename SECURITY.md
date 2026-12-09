@@ -9,8 +9,8 @@ designed to fail closed, and the container runs unprivileged.
 ## Reporting a vulnerability
 
 Report vulnerabilities privately via
-[GitHub Security Advisories](https://github.com/thenabbu/OpenSRM/security/advisories)
-(github.com/thenabbu/OpenSRM → Security → Report a vulnerability). Do not
+[GitHub Security Advisories](https://github.com/thenabbu/OneSRM/security/advisories)
+(github.com/thenabbu/OneSRM → Security → Report a vulnerability). Do not
 open public issues.
 
 **Scope:** this is a student-built tool, not production infrastructure.

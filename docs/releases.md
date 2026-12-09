@@ -1,7 +1,7 @@
 # Releases
 
 The app shows no release notes. **GitHub Releases is the changelog**:
-<https://github.com/thenabbu/OpenSRM/releases>
+<https://github.com/thenabbu/OneSRM/releases>
 
 ## How a release happens
 

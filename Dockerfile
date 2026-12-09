@@ -66,8 +66,8 @@ ARG WITH_PLAYWRIGHT=0
 
 LABEL org.opencontainers.image.title="OneSRM" \
       org.opencontainers.image.description="Self-hosted attendance dashboard for the SRM Student Portal" \
-      org.opencontainers.image.url="https://github.com/thenabbu/OpenSRM" \
-      org.opencontainers.image.source="https://github.com/thenabbu/OpenSRM" \
+      org.opencontainers.image.url="https://github.com/thenabbu/OneSRM" \
+      org.opencontainers.image.source="https://github.com/thenabbu/OneSRM" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.vendor="thenabbu"
 
