@@ -228,6 +228,19 @@ jobs:
         run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_scope_sync_backoff.py
       - name: test_readpath_netid (P7.1 offline read path — data-netid is the cache key)
         run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_readpath_netid.py
+      # Helper tab: offline parser/search/cache suites. No network — fixtures
+      # are captured pages in tests/fixtures/helper; the service suite uses a
+      # temp sqlite cache and stub adapters.
+      - name: test_helper_thehelpers (catalog + subject-page parsers)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_helper_thehelpers.py
+      - name: test_helper_dspace (search-page parser + filtering)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_helper_dspace.py
+      - name: test_helper_search (fuzzy subject ranking)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_helper_search.py
+      - name: test_helper_service (shared cache lifecycle + kick)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_helper_service.py
+      - name: test_helper_view (page model — resolve, poll flags, shell PII)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_helper_view.py
       # P10.1 rollback flag, BOTH directions on EVERY panel route: PREACT_ISLANDS
       # unset must still hydrate (default ON), and off must degrade to
       # server-rendered panels, not a 500 — and must differ from ON by the module

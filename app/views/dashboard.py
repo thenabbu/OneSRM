@@ -19,7 +19,7 @@ import os
 import time
 from datetime import date, datetime, timedelta
 
-from flask import abort, redirect, render_template
+from flask import abort, redirect, render_template, request
 
 from ..auth import get_current_user
 from ..auto_sync import auto_sync_kick_if_stale
@@ -52,6 +52,7 @@ from .campus import campus_view
 from .dashboard_island import block as _island_block
 from .dashboard_island import props as _island_props
 from .fees import _fees_view
+from .helper import helper_view
 from .layout import LAYOUT, WIDGETS, session_netid
 from .marks import _marks_summary, _marks_view, _scope_marks
 from .marks_island import block as _marks_block
@@ -89,7 +90,7 @@ _PII_KEYS = (
     "courses", "monthly", "hourwise", "fees", "campus", "academics",
     "schedule", "marks_view", "marks_summary", "exams", "faculty_view",
     "fb_plan", "attendance", "has_budgets", "dash", "wctx",
-    "last", "last_epoch", "hours_old",
+    "last", "last_epoch", "hours_old", "helper",
 )
 
 
@@ -333,6 +334,7 @@ def presentation(vm):
         # stuck on "Loading…" with JS blocked (push.js repaints the same text).
         push_state=_push_ssr_state(netid),
         campus=vm["campus"],
+        helper=vm.get("helper"),
         nav_on=nav_on(vm),
         campus_props=_shell_off(vm, campus_island.block(campus_island.props(vm["campus"]))),
         # P7.1: whose IndexedDB rows this page may read. See layout.session_netid.
@@ -510,6 +512,10 @@ def panel_data(netid, active_panel="dashboard"):
     # knob, so the feature set is read per request like every other gate.
     campus = campus_view(_jload(row["scope_json"] if row else None, {}),
                          enabled_features())
+    # Helper tab: only its own route pays for the model (cache reads are cheap,
+    # but no other panel renders it).
+    helper = (helper_view(netid, group_key, personal_data, request.args)
+              if active_panel == "helper" else None)
     return dict(
         # ── panels the API serves (app/blueprints/panels.py) ──
         courses=courses,          # /api/attendance: code, pct, budgets, tints
@@ -527,7 +533,7 @@ def panel_data(netid, active_panel="dashboard"):
         faculty_view=faculty_view, fb_plan=fb_plan, group_key=group_key,
         attendance=attendance, has_budgets=has_budgets, dash=dash,
         layout=layout, wctx=_wctx, last=last, last_epoch=last_epoch,
-        hours_old=hours_old,
+        hours_old=hours_old, helper=helper,
     )
 
 
@@ -582,6 +588,10 @@ def academics():
 
 def fees():
     return index("fees")
+
+
+def helper():
+    return index("helper")
 
 
 def settings():

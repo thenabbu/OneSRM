@@ -49,6 +49,9 @@ _SCRUB = (
 
 # Anything that still looks like a netid after scrubbing means the page leaked.
 _NETID_LIKE = re.compile(r'\b[a-z]{2}\d{4,}\b')
+# `?v=<sha256[:10]>` asset versions are hex strings shaped exactly like a netid
+# (2 letters + 8 digits), so strip them before the leak scan.
+_ASSET_VERSION = re.compile(r"\?v=[0-9a-f]{6,}")
 
 
 def _scrub(html: str) -> str:
@@ -102,7 +105,7 @@ def api_shell(panel: str = "dashboard"):
         resp = _shell("dashboard")
         body = resp.get_data(as_text=True) if hasattr(resp, "get_data") else str(resp)
 
-    leaked = _NETID_LIKE.search(body)
+    leaked = _NETID_LIKE.search(_ASSET_VERSION.sub("", body))
     if leaked:
         return Response(
             f'{{"ok":false,"error":"shell leaked personal data: {leaked.group(0)}"}}',
@@ -148,6 +151,10 @@ def shell_fees():
     return api_shell("fees")
 
 
+def shell_helper():
+    return api_shell("helper")
+
+
 def shell_settings():
     return api_shell("settings")
 
@@ -163,4 +170,5 @@ bp.add_url_rule("/shell/marks", view_func=shell_marks)
 bp.add_url_rule("/shell/campus", view_func=shell_campus)
 bp.add_url_rule("/shell/academics", view_func=shell_academics)
 bp.add_url_rule("/shell/fees", view_func=shell_fees)
+bp.add_url_rule("/shell/helper", view_func=shell_helper)
 bp.add_url_rule("/shell/settings", view_func=shell_settings)

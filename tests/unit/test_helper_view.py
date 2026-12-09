@@ -1,0 +1,156 @@
+"""Helper view-model suite — the page logic that sits between cache and template.
+
+Offline: service calls, the timetable (group_id/group_subjects) and the DB are
+stubbed; no Flask request, no network, no cache table.
+
+Contract:
+  * _resolve never raises on hostile input (a 5,000-digit `sem` was a 500)
+  * the detail poll URL is present whenever a source is pending OR stale
+  * the catalogue poll URL is present whenever the catalogue is stale/missing
+  * every source renders through the same label/status/groups shape
+  * the offline shell must blank the model (`helper` in _PII_KEYS)
+"""
+import os
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="osrm-helper-view-"))
+sys.path.insert(0, REPO)
+
+from unittest import mock  # noqa: E402
+
+import app.views.helper as V  # noqa: E402
+
+FAILS = []
+TOTAL = [0]
+
+
+def check(name, fn):
+    TOTAL[0] += 1
+    try:
+        fn()
+        print(f"  ok  {name}")
+    except AssertionError as e:
+        FAILS.append(name)
+        print(f"FAIL  {name}: {e}")
+    except Exception as e:
+        FAILS.append(name)
+        print(f"FAIL  {name}: raised {type(e).__name__}: {e}")
+
+
+ENTRY = {"code": "21CSC201J", "name": "Data Structures And Algorithm",
+         "semester": 3, "href": "/semesters/3/subjects/Data%20Structures"}
+
+
+def t_resolve_code():
+    with mock.patch.object(V.service, "find_subject", lambda **k: dict(ENTRY)):
+        got = V._resolve({"subject": "21csc201j", "sem": "3"})
+    assert got["code"] == "21CSC201J" and got["name"] == "Data Structures And Algorithm", got
+    assert got["href"].endswith("Data%20Structures"), got
+
+
+def t_resolve_name():
+    with mock.patch.object(V.service, "find_subject", lambda **k: dict(ENTRY)):
+        got = V._resolve({"subject": "Data Structures And Algorithm", "sem": "3"})
+    assert got["code"] == "21CSC201J", got
+
+
+def t_resolve_hostile_semester():
+    """A 5,000-digit sem used to raise int() -> 500."""
+    huge = "9" * 5000
+    with mock.patch.object(V.service, "find_subject", lambda **k: None):
+        got = V._resolve({"subject": "Some Subject", "sem": huge})
+    assert got is not None and got["semester"] is None, got
+
+
+def t_resolve_empty():
+    assert V._resolve({}) is None
+    assert V._resolve({"subject": "   "}) is None
+
+
+def t_href_encodes():
+    href = V._href({"code": "", "name": "Data Structures & Algorithms", "semester": 3})
+    assert href.startswith("/helper?subject="), href
+    assert "%26" in href or "Data+Structures" in href, href
+
+
+def _payload(source, status="ok", stale=False, fetched=0):
+    return {"source": source, "status": status, "error": "", "fetched_at": fetched,
+            "stale": stale, "groups": [{"key": "a", "label": "A",
+                                        "items": [{"title": "x", "url": "u", "meta": ""}]}]}
+
+
+def t_selected_pending_polls():
+    payloads = [_payload("dspace", "pending"), _payload("thehelpers")]
+    with mock.patch.object(V.service, "subject_payloads", lambda s, kick=False: payloads):
+        got = V._selected(dict(ENTRY))
+    assert got["poll_url"].startswith("/api/helper/subject?"), got
+
+
+def t_selected_stale_polls():
+    payloads = [_payload("dspace", "ok", stale=True, fetched=1),
+                _payload("thehelpers", "ok", stale=True, fetched=1)]
+    with mock.patch.object(V.service, "subject_payloads", lambda s, kick=False: payloads):
+        got = V._selected(dict(ENTRY))
+    assert got["poll_url"], got
+    assert all(s["note"].endswith("refreshing") for s in got["sources"]), got["sources"]
+
+
+def t_selected_fresh_no_poll():
+    payloads = [_payload("dspace"), _payload("thehelpers")]
+    with mock.patch.object(V.service, "subject_payloads", lambda s, kick=False: payloads):
+        got = V._selected(dict(ENTRY))
+    assert got["poll_url"] == "", got
+    assert [s["label"] for s in got["sources"]] == ["DSpace question papers", "THE HELPER"]
+
+
+def t_view_shape_and_polls():
+    rows = [("21CSC201J", "Data Structures And Algorithm", 4, 0)]
+    with mock.patch.object(V.service, "kick", lambda *a: None), \
+         mock.patch.object(V.service, "catalog_pending", lambda: True), \
+         mock.patch.object(V.service, "catalog", lambda: None), \
+         mock.patch.object(V.service, "search", lambda q, limit=20: []), \
+         mock.patch.object(V.service, "find_subject", lambda **k: None), \
+         mock.patch.object(V.service, "subject_payloads",
+                           lambda s, kick=False: [_payload("dspace", "pending"),
+                                                  _payload("thehelpers", "pending")]), \
+         mock.patch.object(V, "group_id", lambda key: 1), \
+         mock.patch.object(V, "group_subjects", lambda gid: rows), \
+         mock.patch.object(V, "_semester_int", lambda s: 3):
+        got = V.helper_view("zz9999", "grp", {"Semester": "III SEMESTER"}, {})
+    assert got["catalog_pending"] is True, got
+    assert got["poll_url"] == "/api/helper/status", got
+    assert len(got["subjects"]) == 1 and got["subjects"][0]["code"] == "21CSC201J", got
+
+
+def t_shell_blanks_helper():
+    # Importing dashboard standalone re-enters the view cycle; read the pin.
+    src = open(os.path.join(REPO, "app", "views", "dashboard.py")).read()
+    block = src.split("_PII_KEYS = (", 1)[1].split(")", 1)[0]
+    assert '"helper"' in block, block
+
+
+def test_helper_view_suite():
+    assert not FAILS, FAILS
+
+
+for name, fn in [
+    ("_resolve: course code", t_resolve_code),
+    ("_resolve: name only", t_resolve_name),
+    ("_resolve: hostile semester is ignored, not a 500", t_resolve_hostile_semester),
+    ("_resolve: empty input", t_resolve_empty),
+    ("_href URL-encodes the subject", t_href_encodes),
+    ("_selected: a pending source sets the poll URL", t_selected_pending_polls),
+    ("_selected: stale sources poll and say refreshing", t_selected_stale_polls),
+    ("_selected: fresh sources do not poll", t_selected_fresh_no_poll),
+    ("helper_view: catalogue pending + subject rows", t_view_shape_and_polls),
+    ("helper_view: the offline shell blanks the model", t_shell_blanks_helper),
+]:
+    check(name, fn)
+
+print(f"\n{TOTAL[0] - len(FAILS)}/{TOTAL[0]} passed")
+if FAILS:
+    print("FAILED:", ", ".join(FAILS))
+    sys.exit(1)
+print("ok  helper view suite")

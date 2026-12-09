@@ -6,8 +6,8 @@ suite's **name and location tell you what it is**:
 
 ```
 tests/
-├── unit/                        36 suites — no server, no browser, no network
-├── e2e/                         20 suites — Playwright browser DUTs
+├── unit/                        71 suites — no server, no browser, no network
+├── e2e/                         35 suites — Playwright browser DUTs
 │   └── run_push_duts.sh         boots the 3 gunicorn instances push DUTs need
 ├── _seed.py                     shared seeder + require_own_server() guard
 ├── _canary_stub_app.py          gunicorn entry used by test_canary_sync
