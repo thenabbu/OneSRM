@@ -41,7 +41,7 @@ with sync_playwright() as p:
     check("page controlled by SW after reload", controlled)
 
     # 3) the INSTALL really precached the built bundle. This used to assert the
-    #    `opensrm-v<NN>` cache-name literal was in caches.keys(); after the P8.2
+    #    `onesrm-v<NN>` cache-name literal was in caches.keys(); after the P8.2
     #    Workbox parity swap nothing creates that cache any more (the name only
     #    survives in the activate keep-list), so the check was asserting a name
     #    rather than the thing the name stood for. The precache cache and the

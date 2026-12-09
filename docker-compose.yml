@@ -1,16 +1,18 @@
 # Pinned so moving this directory can never remount an empty volume.
+# Deliberately NOT renamed: it prefixes all seven volumes; rename it only
+# with a verified volume copy (runbook step 5).
 name: opensrm
 
 services:
-  opensrm:
-    # OPENSRM_TAG pins the deployed image tag; unset = latest (the only tag
+  onesrm:
+    # ONESRM_TAG pins the deployed image tag; unset = latest (the only tag
     # CI published before this change, so the default render is byte-identical).
-    # Rollback: set OPENSRM_TAG=<version> in /docker/opensrm/.env (NOT the
+    # Rollback: set ONESRM_TAG=<version> in /docker/onesrm/.env (NOT the
     # master /docker/.env - compose interpolates from the project env file,
-    # the /docker/opensrm/.env next to this compose file), then
-    #   docker compose pull && docker compose up -d opensrm
-    image: ghcr.io/thenabbu/opensrm:${OPENSRM_TAG:-latest}
-    container_name: opensrm
+    # the /docker/onesrm/.env next to this compose file), then
+    #   docker compose pull && docker compose up -d onesrm
+    image: ghcr.io/thenabbu/onesrm:${ONESRM_TAG:-latest}
+    container_name: onesrm
     restart: unless-stopped
     # audit 2026-09-27: stop publishing on ALL interfaces. Access is via the
     # Cloudflare tunnel; the origin was moved to this host's cloudflared
@@ -24,9 +26,9 @@ services:
       - "127.0.0.1:8083:8080"
       - "172.31.0.1:8083:8080"
     volumes:
-      - opensrm-data:/app/data
+      - onesrm-data:/app/data
     # Container hardening (non-root runtime; entrypoint.sh starts root only
-    # to chown this volume, then drops to opensrm uid 10001).
+    # to chown this volume, then drops to onesrm uid 10001).
     # read_only: the rootfs is immutable. Everything the process writes lives
     # on the volume below or on the /tmp tmpfs below that: gunicorn's arbiter
     # control socket + worker heartbeat, the Playwright driver and Chromium's
@@ -39,7 +41,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=128m
     # cap_drop ALL leaves nothing; the entrypoint needs exactly three back:
-    # CHOWN (chown -R /app/data), SETUID+SETGID (setpriv drops to opensrm).
+    # CHOWN (chown -R /app/data), SETUID+SETGID (setpriv drops to onesrm).
     # The dropped app runs with CapPrm/CapEff = 0 (proved from /proc/1/status).
     cap_drop:
       - ALL
@@ -57,7 +59,7 @@ services:
       - SQLITE_JOURNAL_MODE=${SQLITE_JOURNAL_MODE:-delete}
       # audit 2026-10-07: compose default DEBUG overrode the Dockerfile INFO —
       # prod ran DEBUG for 15 days (3,366 junk DEBUG lines). Default INFO now;
-      # set LOG_LEVEL=DEBUG in /docker/opensrm/.env (the project env file —
+      # set LOG_LEVEL=DEBUG in /docker/onesrm/.env (the project env file —
       # compose interpolates only from it, never the master /docker/.env).
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # sync cache window (README): a refresh answered from the last sync
@@ -67,8 +69,8 @@ services:
       - SRM_EGRESS_URL=${SRM_EGRESS_URL:-}
       - SRM_PROXY_TOKEN=${SRM_PROXY_TOKEN:-}
       # Error alerting (docs/runbook.md, README logging section): set
-      # NTFY_ALERT_URL in /docker/opensrm/.env (project env file) to push
-      # ERROR-level (5xx/unhandled — not WARNING) opensrm log lines to an
+      # NTFY_ALERT_URL in /docker/onesrm/.env (project env file) to push
+      # ERROR-level (5xx/unhandled — not WARNING) onesrm log lines to an
       # ntfy topic, rate-limited 1/min (app/logging_setup.py NtfyHandler).
       - NTFY_ALERT_URL=${NTFY_ALERT_URL:-}
       # Hostname(s) this deployment is served under, comma-separated
@@ -82,12 +84,12 @@ services:
       # practice; it stays for any future proxied origin. Requests to a listed
       # host are refused unless they carry the edge secret.
       - ORIGIN_HOSTNAMES=${ORIGIN_HOSTNAMES:-}
-      # audit run-1 #18: edge provenance secret — set in /docker/opensrm/.env
+      # audit run-1 #18: edge provenance secret — set in /docker/onesrm/.env
       # AND inject the same value as X-Edge-Secret from the tunnel config
       # (cloudflared originRequest.httpHeaders), together or not at all.
       - CF_EDGE_SECRET=${CF_EDGE_SECRET:-}
       # Web Push (docs/push.md): feature stays OFF until PUSH_ENABLED=1 in
-      # /docker/opensrm/.env; missing VAPID keys -> status endpoint says
+      # /docker/onesrm/.env; missing VAPID keys -> status endpoint says
       # "not configured".
       - PUSH_ENABLED=${PUSH_ENABLED:-0}
       - PUSH_DRY_RUN=${PUSH_DRY_RUN:-0}
@@ -102,7 +104,7 @@ services:
       - VAPID_SUBJECT=${VAPID_SUBJECT:-}
       # Key rotation (SECURITY.md "Key rotation"): comma-separated Fernet
       # keys, FIRST encrypts, every key decrypts. Set it in
-      # /docker/opensrm/.env (this project's compose env) - NOT /docker/.env.
+      # /docker/onesrm/.env (this project's compose env) - NOT /docker/.env.
       # Unset/empty -> DATA_DIR/fernet.key, exactly today's behaviour.
       - FERNET_KEYS=${FERNET_KEYS:-}
     # healthcheck + log rotation: SECURITY.md documents both; the live lab
@@ -111,7 +113,7 @@ services:
     # The probe runs under the same runtime user as the app (setpriv drops
     # the short-lived exec process too, so nothing in the container runs as
     # root), and its request line is demoted to DEBUG in _log_request — a
-    # 30s poll cannot fill opensrm.log the way the old GET / probe did.
+    # 30s poll cannot fill onesrm.log the way the old GET / probe did.
     healthcheck:
       test:
         - CMD
@@ -134,4 +136,4 @@ services:
         max-file: "3"
 
 volumes:
-  opensrm-data:
+  onesrm-data:

@@ -40,7 +40,7 @@ def healthz():
 
     No session, no portal contact — a probe that touched the portal would
     spend login attempts and log noise every interval (the 2026-10-07 audit
-    found healthcheck traffic was 86% of opensrm.log). The compose
+    found healthcheck traffic was 86% of onesrm.log). The compose
     healthcheck and scripts/post_deploy.sh both point here; _log_request
     demotes it to DEBUG alongside the Python-urllib UA for the same reason.
     Body stays two words: it is served through the tunnel too.

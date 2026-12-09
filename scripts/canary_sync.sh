@@ -9,7 +9,7 @@
 # Defaults target the prod container; every leg is overridable so the same
 # script runs against a local server (tests/unit/test_canary_sync.py does):
 #   CANARY_BASE   base URL                 (default https://srm.200871.xyz)
-#   CANARY_MINT   cmd <netid> -> token     (default: docker exec opensrm ... cookie mint)
+#   CANARY_MINT   cmd <netid> -> token     (default: docker exec onesrm ... cookie mint)
 #   CANARY_CHECK  cmd <netid> -> exit!=0 with the reason if attendance/marks empty
 #   CANARY_DROP   cmd <token> -> deletes the cookie
 #
@@ -20,9 +20,9 @@ NETID="${1:-}"
 [ -n "$NETID" ] || { echo "usage: canary_sync.sh <netid>" >&2; exit 2; }
 
 BASE="${CANARY_BASE:-https://srm.200871.xyz}"
-MINT="${CANARY_MINT:-docker exec opensrm python /app/scripts/canary_cookie.py mint}"
-CHECK="${CANARY_CHECK:-docker exec opensrm python /app/scripts/canary_cookie.py check}"
-DROP="${CANARY_DROP:-docker exec opensrm python /app/scripts/canary_cookie.py drop}"
+MINT="${CANARY_MINT:-docker exec onesrm python /app/scripts/canary_cookie.py mint}"
+CHECK="${CANARY_CHECK:-docker exec onesrm python /app/scripts/canary_cookie.py check}"
+DROP="${CANARY_DROP:-docker exec onesrm python /app/scripts/canary_cookie.py drop}"
 
 fail() { echo "canary: FAIL $*" >&2; exit 1; }
 

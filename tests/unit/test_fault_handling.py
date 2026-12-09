@@ -10,7 +10,7 @@ Every check here failed (or could crash prod) on origin/main:
   * api_refresh wrote fresh subjects regardless of the merge -> a hot-only
     refresh with a failed marks parse wiped stored subjects_json (R1)
   * http_scraper parsed the STALE body after a mid-scrape relogin (S25)
-  * no @app.errorhandler existed -> unhandled exceptions left no opensrm line
+  * no @app.errorhandler existed -> unhandled exceptions left no onesrm line
 
 Offline: fetch_attendance is stubbed where a route needs it; no portal calls.
 """
@@ -86,7 +86,7 @@ def t_s25():
         "'Attendance page did not load'")
 
 
-# ── unhandled exceptions: 500 JSON + one opensrm ERROR line ─────────
+# ── unhandled exceptions: 500 JSON + one onesrm ERROR line ─────────
 def t_errorhandler():
     records = []
 
@@ -108,7 +108,7 @@ def t_errorhandler():
     finally:
         logging.getLogger().removeHandler(cap)
     hits = [x for x in records if "unhandled error" in x.getMessage()]
-    assert hits, "errorhandler must emit an opensrm ERROR line with the path"
+    assert hits, "errorhandler must emit an onesrm ERROR line with the path"
 
 
 # ── B1-B4: corrupt stored rows must not 500 the dashboard ───────────
@@ -249,12 +249,12 @@ def t_refresh_preserves_subjects():
     assert _stored_subjects() == STORED_SUBJ, (
         "empty-subjects refresh must NOT overwrite stored subjects_json "
         f"(R1 wipe): got {_stored_subjects()}")
-    # the keep must be visible in opensrm.auth: netid + which columns
+    # the keep must be visible in onesrm.auth: netid + which columns
     kv_hits = [getattr(x, "kv", {}) for x in records
                if x.getMessage() == "preserve kept stored data"]
     assert any(h.get("netid") == "zz9999" and "subjects_json" in str(h.get("columns", ""))
                for h in kv_hits), (
-        f"preserve must log netid+columns to opensrm.auth, got: {kv_hits}")
+        f"preserve must log netid+columns to onesrm.auth, got: {kv_hits}")
 
 
 # ── audit run-1: attendance_json gets the same preserve contract (B6 twin) ──
@@ -328,7 +328,7 @@ for name, fn in [
     ("_jload degrades corrupt/shape-mismatched rows (B1-B4,B10)", t_jload),
     ("_fmt_score/_fmt_max tolerate junk (B9)", t_fmt),
     ("S25 content_html re-derived after relogin refetch", t_s25),
-    ("errorhandler: 500 JSON + opensrm ERROR line", t_errorhandler),
+    ("errorhandler: 500 JSON + onesrm ERROR line", t_errorhandler),
     ("corrupt stored rows: / and /api/marks stay 200 (B1-B4)", t_corrupt_rows),
     ("login preserves stored marks on empty fetch (B6)", t_login_preserves_marks),
     ("login overwrites stored marks on real data (B6)", t_login_empty_overwrites_with_data),

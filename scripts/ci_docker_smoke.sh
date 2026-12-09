@@ -14,12 +14,12 @@
 # already had an incident of that class. Restating the flags here would let
 # the two drift, so the compose file is the source of truth.
 #
-# Usage: IMAGE=opensrm:ci PORT=18080 bash scripts/ci_docker_smoke.sh
+# Usage: IMAGE=onesrm:ci PORT=18080 bash scripts/ci_docker_smoke.sh
 set -euo pipefail
 
-IMAGE=${IMAGE:-opensrm:ci}
+IMAGE=${IMAGE:-onesrm:ci}
 PORT=${PORT:-18080}
-NAME="opensrm-ci-$$"
+NAME="onesrm-ci-$$"
 NETID=zz9999
 
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
@@ -39,7 +39,7 @@ OVERRIDE=$(mktemp --suffix=.-compose.yml)
 trap 'rm -f "$OVERRIDE"; docker compose -p "osrm-ci-door" -f docker-compose.yml -f "$OVERRIDE" down -v >/dev/null 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 cat > "$OVERRIDE" <<YAML
 services:
-  opensrm:
+  onesrm:
     image: ${IMAGE}
     container_name: ${NAME}
     restart: "no"
@@ -147,7 +147,7 @@ echo "ok  compose healthcheck probe reports healthy"
 
 # 5. The OCR path must keep working without OpenCV. The image drops
 #    opencv-python-headless (153 MB of the venv) and stands a stub cv2 module in
-#    (see Dockerfile), because the only call OpenSRM makes is classification().
+#    (see Dockerfile), because the only call OneSRM makes is classification().
 #    ddddocr imports cv2 at module scope, so a bump that starts *calling* it
 #    breaks no import and no healthcheck — it breaks the first login. That is
 #    the Oct 8 failure class again, so classify here instead of waiting for it.

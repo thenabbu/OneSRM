@@ -169,7 +169,7 @@ previous tag and verifies it before it exits non-zero.
 On the box, as `ubuntu`:
 
 ```bash
-scp ops/oclab/opensrm-deploy.sh oracle:/tmp/opensrm-deploy
+scp ops/oclab/onesrm-deploy.sh oracle:/tmp/opensrm-deploy
 ssh oracle 'sudo install -m 755 /tmp/opensrm-deploy /usr/local/bin/opensrm-deploy'
 ssh-keygen -t ed25519 -N '' -f /tmp/gha
 printf 'restrict,command="/usr/local/bin/opensrm-deploy" %s\n' "$(cat /tmp/gha.pub)" \
@@ -181,7 +181,7 @@ five verbs: `status` (deployed tag and image commit), `verify` (production edge)
 `tenants` (served hostnames), `deploy <x.y.z>` and `deploy-dev <sha>`. Any other
 request is refused before it reaches a shell. This matters because the box's
 `docker` group is effectively root. The script is versioned at
-`ops/oclab/opensrm-deploy.sh`; edit there and reinstall, never on the box.
+`ops/oclab/onesrm-deploy.sh`; edit there and reinstall, never on the box.
 
 In the repository:
 

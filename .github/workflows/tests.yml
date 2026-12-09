@@ -273,7 +273,7 @@ jobs:
         with:
           context: .
           load: true
-          tags: opensrm:ci
+          tags: onesrm:ci
           cache-from: type=gha,scope=ci-image
           cache-to: type=gha,mode=max,scope=ci-image
 
@@ -322,12 +322,12 @@ jobs:
             # Skip the release this tree already IS (it may be tagged but not
             # yet re-built) - upgrading 2.11.0 to 2.11.0 tests nothing.
             [ "$t" = "$CUR" ] && { echo "  $t is the current VERSION, skipping"; continue; }
-            if docker pull "ghcr.io/thenabbu/opensrm:$t" >/dev/null 2>&1; then OLD="$t"; break; fi
+            if docker pull "ghcr.io/thenabbu/onesrm:$t" >/dev/null 2>&1; then OLD="$t"; break; fi
             echo "  $t has no pullable image, trying the next one"
           done
           [ -n "$OLD" ] || { echo "::error::no release with a pullable image - the upgrade path is untested"; exit 1; }
           echo "upgrade smoke against: $OLD"
-          OLD_IMAGE="ghcr.io/thenabbu/opensrm:$OLD" NEW_IMAGE=opensrm:ci \
+          OLD_IMAGE="ghcr.io/thenabbu/onesrm:$OLD" NEW_IMAGE=onesrm:ci \
             bash scripts/ci_upgrade_smoke.sh
 
       # The old smoke only greps the netid on /, which passes even when every
@@ -339,7 +339,7 @@ jobs:
         run: |
           NAME=osrm-scope-ci
           trap 'docker rm -f $NAME >/dev/null 2>&1 || true' EXIT
-          docker run -d --name $NAME -e SCOPE_FEATURES=all opensrm:ci >/dev/null
+          docker run -d --name $NAME -e SCOPE_FEATURES=all onesrm:ci >/dev/null
           # ponytail: retry counter is unused by design; _ keeps shellcheck quiet
           # without a disable comment swallowing future real findings.
           for _ in $(seq 1 60); do

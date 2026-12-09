@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# opensrm-deploy - the ONLY thing the CI deploy key may run on this box.
+# onesrm-deploy - the ONLY thing the CI deploy key may run on this box.
 #
 # Installed in ubuntu's authorized_keys as:
-#   restrict,command="/usr/local/bin/opensrm-deploy" ssh-ed25519 AAAA... gha-deploy
+#   restrict,command="/usr/local/bin/onesrm-deploy" ssh-ed25519 AAAA... gha-deploy
 #
 # `restrict` disables pty, agent/port/X11 forwarding and ~/.ssh/rc; `command=`
 # makes sshd run this script instead of whatever the client asked for, with the
@@ -18,8 +18,8 @@
 #   verify           check healthz, /login and HSTS through the live edge
 #   tenants          list every hostname this node serves and its upstream
 #   deploy <x.y.z>   run scripts/deploy_gated.sh from that release tag
-#   deploy-dev <sha> pull ghcr.io/thenabbu/opensrm:dev-<sha>, recreate ONLY the
-#                    opensrm-dev service (staging, srm-dev.200871.xyz), then
+#   deploy-dev <sha> pull ghcr.io/thenabbu/onesrm:dev-<sha>, recreate ONLY the
+#                    onesrm-dev service (staging, srm-dev.200871.xyz), then
 #                    check healthz, /login and HSTS on staging
 #
 # The deployer is fetched from the repo AT THE RELEASE TAG rather than kept on
@@ -27,12 +27,12 @@
 # and made rollback silently stop working.
 set -euo pipefail
 
-ENVF=/docker/opensrm/.env
+ENVF=/docker/onesrm/.env
 HEALTH_URL=https://srm.200871.xyz/healthz
 PUBLIC_URL=https://srm.200871.xyz
 DEV_HEALTH_URL=https://srm-dev.200871.xyz/healthz
 DEV_PUBLIC_URL=https://srm-dev.200871.xyz
-SNAP_DIR=/docker/opensrm/snapshots
+SNAP_DIR=/docker/onesrm/snapshots
 REPO=thenabbu/OpenSRM
 
 read -r -a ARGS <<< "${SSH_ORIGINAL_COMMAND:-}"
@@ -40,12 +40,12 @@ VERB=${ARGS[0]:-}
 
 deployed_tag() {
   local t
-  t=$(grep -E '^OPENSRM_TAG=' "$ENVF" 2>/dev/null | cut -d= -f2- || true)
+  t=$(grep -E '^ONESRM_TAG=' "$ENVF" 2>/dev/null | cut -d= -f2- || true)
   printf '%s' "${t:-unknown}"
 }
 
 running_revision() {
-  docker inspect opensrm --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true
+  docker inspect onesrm --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true
 }
 
 # The live edge, checked from the box's own egress. Cloudflare challenges
@@ -118,7 +118,7 @@ case "$VERB" in
       "https://raw.githubusercontent.com/$REPO/v$TAG/scripts/deploy_gated.sh" \
       -o "$D/deploy_gated.sh" \
       || { echo "could not fetch the deployer for v$TAG" >&2; exit 1; }
-    COMPOSE_DIR=/docker/opensrm \
+    COMPOSE_DIR=/docker/onesrm \
     HEALTH_URL="$HEALTH_URL" \
     PUBLIC_URL="$PUBLIC_URL" \
     SNAP_DIR="$SNAP_DIR" \
@@ -136,17 +136,17 @@ case "$VERB" in
       echo "refused: '$SHA' is not a hex sha" >&2
       exit 2
     fi
-    IMG="ghcr.io/thenabbu/opensrm:dev-$SHA"
+    IMG="ghcr.io/thenabbu/onesrm:dev-$SHA"
     docker pull -q "$IMG" || { echo "no such image: $IMG" >&2; exit 1; }
-    # opensrm-dev still runs the local tag the compose file names. Re-point the
+    # onesrm-dev still runs the local tag the compose file names. Re-point the
     # local name at the pulled digest rather than editing the shared compose
     # file: one less thing that a prod deploy could accidentally reconcile.
-    docker tag "$IMG" opensrm:preact-dev
+    docker tag "$IMG" onesrm:preact-dev
     # --no-deps and ONE service name, always: `up -d` without them reconciles
     # the whole project, and prod lives in the same compose file with the same
-    # .env, so it would be recreated from OPENSRM_TAG.
-    cd /docker/opensrm
-    docker compose up -d --no-deps opensrm-dev
+    # .env, so it would be recreated from ONESRM_TAG.
+    cd /docker/onesrm
+    docker compose up -d --no-deps onesrm-dev
     echo "deployed=$SHA"
     echo "waiting for staging to answer..."
     # Same proof prod demands. /healthz alone shipped a broken login page once:

@@ -77,7 +77,7 @@ jobs:
             echo "::error::secret DEPLOY_SSH_KEY is not set, so this deploy cannot authenticate."
             echo "::error::  On the box: ssh-keygen -t ed25519 -N '' -f /tmp/gha && cat /tmp/gha.pub"
             echo "::error::  Then add it to ubuntu's authorized_keys with the forced command:"
-            echo "::error::    restrict,command=\"/usr/local/bin/opensrm-deploy\" <the pubkey>"
+            echo "::error::    restrict,command=\"/usr/local/bin/onesrm-deploy\" <the pubkey>"
             echo "::error::  Then: gh secret set DEPLOY_SSH_KEY --repo $GITHUB_REPOSITORY < /tmp/gha"
             missing=1
           fi
