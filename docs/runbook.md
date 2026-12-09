@@ -22,13 +22,13 @@ note caught every one.
 | Thing | Where | Verified by |
 |---|---|---|
 | Repo | `github.com/thenabbu/OneSRM` — `dev` integrates, `main` is production | `git log origin/main`, `git log origin/dev` |
-| Compose project | `/docker/onesrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Six services: `onesrm`, `onesrm-dev`, prometheus, alertmanager, grafana, node | `ssh oracle 'ls -la /docker/onesrm/'` |
+| Compose project | `/docker/onesrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Five services: `onesrm`, `onesrm-dev`, `onesrm-prometheus`, `onesrm-alertmanager`, `onesrm-grafana` (`node` is an external network shared with Caddy, not a service) | `ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml ps'` |
 | Container | `onesrm`, **no published port**; Caddy at `/docker/caddy` reaches `onesrm:8080` over the external `node` network. Ingress is Cloudflare → Caddy, gated by a Cloudflare-IP allowlist and `X-Edge-Secret` | `ssh oracle 'docker port onesrm'` (prints nothing) |
-| Staging container | `onesrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `onesrm-dev-data`, serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml ps onesrm-dev'` |
-| Data | named volume `onesrm_onesrm-data` → `/app/data` (`srm.db`, `fernet.key`, `onesrm.log`) | `ssh oracle 'docker inspect onesrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
+| Staging container | `onesrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `opensrm_onesrm-dev-data` (Docker prefixes the volume with the compose project name, which is `opensrm`), serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml ps onesrm-dev'` |
+| Data | named volume `opensrm_onesrm-data` → `/app/data` (`srm.db`, `fernet.key`, `onesrm.log`) | `ssh oracle 'docker inspect onesrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
 | Deploy snapshots | `/docker/onesrm/snapshots/srm.predeploy-YYYYMMDD-HHMMSS.db`, one per gated deploy | `ssh oracle 'ls -1t /docker/onesrm/snapshots \| head -3'` |
-| Push tick | Hermes-host cron job `onesrm-push-tick` → `/opt/data/scripts/push-tick.sh` → `POST /internal/push/tick`; success log `/opt/data/cron/output/push-tick.log` | see [Push tick](#push-tick-scheduler-alerting-dead-man) |
-| Observability stack (optional) | repo `ops/observability/` → deploy at `/docker/onesrm-obs/`; loopback-only 9092/9093, Grafana 3100 on the LAN (password-gated) | see [Observability stack](#observability-stack-optional) |
+| Push tick | oclab cron `/etc/cron.d/onesrm-push-tick` → `/usr/local/bin/onesrm-push-tick.sh` → `POST /internal/push/tick`; success log `/var/log/onesrm-push-tick.log` | see [Push tick](#push-tick-scheduler-alerting-dead-man) |
+| Observability stack (optional) | repo `ops/observability/` → config under `/docker/onesrm/obs/`, services in the main compose project; Prometheus and Alertmanager publish **no host port**, Grafana binds `127.0.0.1:3100` (password-gated) | see [Observability stack](#observability-stack-optional) |
 | Edge | Cloudflare (proxied, Full) → Caddy → `onesrm:8080`. **No tunnel** — the box has its own public IP, which is why Caddy carries the Cloudflare-only guard | `curl -sSI https://srm.200871.xyz/healthz \| grep -iE 'cf-ray\|strict-transport'` |
 
 Note the two env files: the host also keeps a master secret registry at
@@ -233,27 +233,26 @@ the lab's paths and zone, so it does not run anywhere else.
 never touches the compose file, so every compose-level feature the repo
 documents (tag pinning, `FERNET_KEYS`, `SYNC_MIN_INTERVAL_S`,
 `SQLITE_JOURNAL_MODE`, the `/healthz` healthcheck, container hardening) is a
-no-op until the live file matches the repo copy. On 2026-10-16 the live file
-predates v1.24.0 (verified: `ssh lab 'grep -n image:
-/docker/onesrm/docker-compose.yml'` → hardcoded `:latest`, no `${ONESRM_TAG}`
-— so the documented rollback below did not work until this sync).
+no-op until the live file matches the repo copy. On 2026-10-16 the then-live
+file predated v1.24.0 (hardcoded `:latest`, no `${ONESRM_TAG}` — so the
+documented rollback below did not work until this sync).
 
 ```bash
 # 0. Snapshot first whenever the release carries migrations (see Restore for
 #    the drill). Recipe pinned in SECURITY.md "Key rotation" step 1 — an
 #    online .backup through the container (no root needed):
-ssh lab 'docker exec onesrm python -c "import sqlite3; s=sqlite3.connect(\"/app/data/srm.db\"); d=sqlite3.connect(\"/app/data/srm.predeploy.snapshot.db\"); s.backup(d); d.close(); s.close(); print(\"snapshot ok\")"'
+ssh oracle 'docker exec onesrm python -c "import sqlite3; s=sqlite3.connect(\"/app/data/srm.db\"); d=sqlite3.connect(\"/app/data/srm.predeploy.snapshot.db\"); s.backup(d); d.close(); s.close(); print(\"snapshot ok\")"'
 
 # 1. Sync the compose file from a repo checkout (backup the old one first —
-#    the .bak-<stamp> pattern already used on the lab):
-ssh lab 'cp /docker/onesrm/docker-compose.yml /docker/onesrm/docker-compose.yml.bak-$(date +%Y%m%d-%H%M%S)'
-scp docker-compose.yml lab:/docker/onesrm/docker-compose.yml
+#    the .bak-<stamp> pattern already used on the box):
+ssh oracle 'cp /docker/onesrm/docker-compose.yml /docker/onesrm/docker-compose.yml.bak-$(date +%Y%m%d-%H%M%S)'
+scp docker-compose.yml oracle:/docker/onesrm/docker-compose.yml
 
 # 2. Make sure the knobs you expect are in the PROJECT env file:
-ssh lab 'grep -c "^PUSH_ENABLED=" /docker/onesrm/.env'   # etc.
+ssh oracle 'grep -c "^PUSH_ENABLED=" /docker/onesrm/.env'   # etc.
 
 # 3. Pull + recreate + smoke:
-ssh lab 'cd /docker/onesrm && docker compose pull && docker compose up -d'
+ssh oracle 'cd /docker/onesrm && docker compose pull && docker compose up -d'
 bash scripts/post_deploy.sh   # from the checkout: prod-image SHA == main,
                               # edge purge + byte-identity, authenticated render
 ```
@@ -275,8 +274,8 @@ in the OCI `revision` label (`docker image inspect <img> --format
 '{{index .Config.Labels "org.opencontainers.image.revision"}}'`).
 
 ```bash
-ssh lab 'echo "ONESRM_TAG=1.24.0" >> /docker/onesrm/.env'   # PROJECT env file
-ssh lab 'cd /docker/onesrm && docker compose pull && docker compose up -d onesrm'
+ssh oracle 'echo "ONESRM_TAG=1.24.0" >> /docker/onesrm/.env'   # PROJECT env file
+ssh oracle 'cd /docker/onesrm && docker compose pull && docker compose up -d onesrm'
 # to ride :latest again: delete the ONESRM_TAG line, pull, up -d.
 ```
 
@@ -290,13 +289,12 @@ mode you are avoiding by restoring.
 
 ## Restore from a snapshot
 
-Snapshots: nightly `sqlite3 .backup` (online, WAL-safe) of `/app/data/srm.db`,
-gzipped, written by `08-app-state-pre-backup.sh` under `homelab-backup.timer`
-(~03:00 IST), 7 kept in `/data/ssd120/backups/onesrm/` (verified:
-`ssh lab 'systemctl status homelab-backup.timer'; ssh lab 'cat
-/etc/homelab-backup/jobs.d/06-onesrm.job'; ssh lab 'ls -1t
-/data/ssd120/backups/onesrm/'`). Backup failures alert on Telegram from the
-backup driver itself.
+Snapshots are written by `scripts/deploy_gated.sh` before every gated deploy:
+`srm.predeploy-YYYYMMDD-HHMMSS.db` in `/docker/onesrm/snapshots/` (plain, not
+gzipped; the script refuses to deploy if the snapshot has no users). There is
+no nightly backup job on oclab: the old `sqlite3 .backup` job under
+`homelab-backup.timer` (7 kept in `/data/ssd120/backups/onesrm/`) died with the
+lab on 2026-11-19.
 
 ### Restore drill — run it before you ever need a restore
 
@@ -307,11 +305,11 @@ next to the live DB's (live side read-only through the container; the temp DB
 is deleted on exit; nothing is written into the snapshot dir or the volume).
 
 ```bash
-# on the lab host (reads only):
-ssh lab 'bash -s' < scripts/restore_drill.sh              # newest snapshot
-ssh lab 'bash -s' < scripts/restore_drill.sh /data/ssd120/backups/onesrm/srm.20261016.snapshot.db.gz
+# on the box (reads only). The drill expects a gzipped snapshot:
+ssh oracle 'gzip -c /docker/onesrm/snapshots/srm.predeploy-YYYYMMDD-HHMMSS.db > /tmp/srm.snapshot.db.gz;
+            bash -s /tmp/srm.snapshot.db.gz' < scripts/restore_drill.sh
 # verdict: FAIL on integrity error or missing table; row-count deltas vs live
-# are printed as INFO (the snapshot is up to a day old — deltas are expected).
+# are printed as INFO (the snapshot predates the last deploy — deltas are expected).
 ```
 
 Drilled live 2026-10-16 (`ssh lab 'bash -s' < scripts/restore_drill.sh` →
@@ -325,12 +323,12 @@ migrations on boot; the FAIL arm is only the downgrade direction
 
 ### Full prod restore (only after a drill passed)
 
-1. `ssh lab 'docker compose stop onesrm'` (writes must stop).
+1. `ssh oracle 'cd /docker/onesrm && docker compose stop onesrm'` (writes must stop).
 2. As root, copy the drill-verified file over the volume DB:
-   `ssh lab 'sudo cp <drill.db> /var/lib/docker/volumes/onesrm_onesrm-data/_data/srm.db'`
+   `ssh oracle 'sudo cp <drill.db> /var/lib/docker/volumes/opensrm_onesrm-data/_data/srm.db'`
    — keep a copy of the file you are replacing (that DB is the thing you are
    restoring *from* a disaster; don't destroy the last witness).
-3. `docker compose start onesrm`; the entrypoint re-chowns `/app/data`.
+3. `ssh oracle 'cd /docker/onesrm && docker compose start onesrm'`; the entrypoint re-chowns `/app/data`.
 4. Re-verify: `GET /healthz` 200, then
    `docker exec onesrm python -c "…select max(version),count(*) from schema_version…"`
    matches the drill output.
@@ -346,7 +344,7 @@ Full procedure: [SECURITY.md "Key rotation"](../SECURITY.md#key-rotation)
   `FERNET_KEYS=${FERNET_KEYS:-}` environment line (repo copy has it; the lab
   copy did not before the compose sync). Until then the env entry is silently
   ignored and the file key `DATA_DIR/fernet.key` stays active (verified:
-  `ssh lab 'docker exec onesrm env | grep FERNET'` → empty while
+  `ssh oracle 'docker exec onesrm env | grep FERNET'` → empty while
   `docker exec onesrm ls -la /app/data/fernet.key` → active).
 - Env is baked at container create — every key change needs
   `docker compose up -d onesrm`, not just a file edit.
@@ -509,28 +507,24 @@ whenever the solver misreads.
 
 ## Observability stack (optional)
 
-`ops/observability/` in the repo is a self-contained metrics stack —
-**Prometheus + Grafana + Alertmanager** — that runs NEXT TO the app
-(`ops/` is in `.dockerignore`; nothing here ships inside the app image).
-Design rules, all verified live on the lab daemon 2026-10-18:
+`ops/observability/` in the repo is the metrics stack —
+**Prometheus + Grafana + Alertmanager** — deployed from `/docker/onesrm/obs/`
+as extra services of the main compose project (`ops/` is in `.dockerignore`;
+nothing here ships inside the app image). Design rules, first verified live on
+the old lab daemon 2026-10-18 and re-checked on oclab 2026-12-09:
 
-- **No existing stack to extend**: the lab had no Prometheus/Grafana/Loki/
-  ntfy containers (`docker ps`), and the classic ports are taken — 9090 is
-  Cockpit (served its login page), 3000 is dockhand. So the stack binds
-  `127.0.0.1:9092` (Prometheus) and `127.0.0.1:9093` (Alertmanager) —
-  **loopback only** — and Grafana on `0.0.0.0:3100` so it opens from any
-  LAN device at `http://<lab-ip>:3100` (password-gated: sign-up and
-  anonymous access are off, admin is the 32-hex secret file). The
-  Cloudflare tunnel is never touched — LAN exposure does not imply
-  internet exposure; home NAT has no 3100 forward.
+- **Only Grafana publishes a port, and only on the host loopback**:
+  `127.0.0.1:3100` (password-gated: sign-up and anonymous access are off,
+  admin is the secret file). Prometheus (9090) and Alertmanager (9093)
+  publish **no host port**; reach them with `docker exec` or an SSH forward to
+  the container. The Cloudflare edge never touches any of them.
 - Images pinned by tag AND digest (resolved from the registry): prometheus
   v3.13.4, alertmanager v0.34.1, grafana 13.2.4. Non-root users, `cap_drop:
   ALL`, `no-new-privileges`, `mem_limit`/`pids_limit` from a measured run
   (see the compose comments for the numbers), named volumes, retention 30d
   + 2GB size cap (the root fs had 15GiB free at design time).
-- The scrape target is the app's real container-reachable bind
-  `172.31.0.1:8083` (verified from a throwaway container: `wget -O-
-  http://172.31.0.1:8083/healthz` → `{"status":"ok"}`); `metrics_path:
+- The scrape target is the app's compose service name, `onesrm:8080`
+  (`up{job="onesrm"} == 1`); `metrics_path:
   /internal/metrics` and the `X-Metrics-Token` value comes from a mounted
   **secret file**, never inline (Prometheus `http_headers: … files:` —
   verified live: correct token scrapes `up == 1`, a deliberately-wrong
@@ -551,25 +545,27 @@ Design rules, all verified live on the lab daemon 2026-10-18:
   promtool-tested ones — the rules live in git, so Prometheus is the source
   of truth).
 
-### Bring-up (exact lab steps)
+### Bring-up (oclab)
 
-The stack is a sibling compose project. One-time, on the lab host:
+The stack is part of the main compose project now; its config, rules and
+secrets live under `/docker/onesrm/obs/`. One-time, on the box:
 
 ```bash
 # 1. enable the app's metrics endpoint (project env file, NOT the master registry)
 echo 'METRICS_SECRET=<long-random-value>' >> /docker/onesrm/.env
 cd /docker/onesrm && docker compose up -d --force-recreate onesrm   # env is baked at create: a plain up -d leaves the old container Running with the OLD env
-curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Metrics-Token: <value>' \
-  http://127.0.0.1:8083/internal/metrics                    # expect 200
+docker exec onesrm python -c "import urllib.request as u;print(u.urlopen(u.Request('http://127.0.0.1:8080/internal/metrics',headers={'X-Metrics-Token':'<value>'})).status)"
+#                                                                            expect 200 (no host port exists to curl)
 
-# 2. deploy the stack (copy ops/observability/ from the repo)
-mkdir -p /docker/onesrm-obs && cd /docker/onesrm-obs
-#    ... copy ops/observability/* here (docker-compose.yml, prometheus/, ...)
+# 2. deploy the stack config (copy ops/observability/ from the repo; the four
+#    obs services are already declared in the box compose file)
+mkdir -p /docker/onesrm/obs && cd /docker/onesrm/obs
+#    ... copy ops/observability/{prometheus,alertmanager,grafana} here
 
-# 3. create the secret files NEXT TO the compose file (never commit them —
-#    secrets/ is gitignored). ORDER MATTERS: the files must exist AND be
-#    readable by each container's uid BEFORE the first `up`, because
-#    Grafana seeds the admin password into its volume on FIRST boot only.
+# 3. create the secret files under obs/ (never commit them — secrets/ is
+#    gitignored). ORDER MATTERS: the files must exist AND be readable by each
+#    container's uid BEFORE the first `up`, because Grafana seeds the admin
+#    password into its volume on FIRST boot only.
 printf '<the METRICS_SECRET value>'  > secrets/metrics_token     # no newline
 printf '<grafana admin password>'    > secrets/grafana_admin
 printf '<the ntfy topic URL incl. the template=... params from the compose file header>' > secrets/ntfy_url
@@ -579,11 +575,11 @@ chmod 600 secrets/*
 #    (prometheus/alertmanager) and 472 (grafana) and CANNOT read a 600 file
 #    owned by your user. Hand the files over with a one-shot container
 #    (docker group membership is all that is needed, no sudo):
-docker run --rm -v "$PWD/secrets:/s" alpine:3.20 \
+docker run --rm -v /docker/onesrm/obs/secrets:/s alpine:3.20 \
   sh -c 'chown 65534:65534 /s/metrics_token /s/ntfy_url; chown 472:472 /s/grafana_admin'
 
 # 5. up
-docker compose up -d
+cd /docker/onesrm && docker compose up -d
 docker compose ps
 ```
 
@@ -595,13 +591,14 @@ volume rm <project>_grafana-data && up` again, in the right order).
 ### Access
 
 ```bash
-# Grafana — primary: any LAN device
-#   http://<lab-ip>:3100   (e.g. http://192.168.29.7:3100)
+# Grafana — loopback only on the box; forward it to your machine
 #   admin password: docker exec -u 472:472 onesrm-grafana \
 #                     cat /run/secrets/grafana_admin
-ssh -L 3100:127.0.0.1:3100 lab    # Grafana — fallback (remote/VPN), same URL
-ssh -L 9092:127.0.0.1:9092 lab    # Prometheus (loopback-only)
-ssh -L 9093:127.0.0.1:9093 lab    # Alertmanager (loopback-only)
+ssh -L 3100:127.0.0.1:3100 oracle   # then open http://localhost:3100
+
+# Prometheus / Alertmanager publish no host port — query them in the container
+ssh oracle 'docker exec onesrm-prometheus wget -qO- localhost:9090/api/v1/rules'
+ssh oracle 'docker exec onesrm-alertmanager wget -qO- localhost:9093/metrics'
 ```
 
 ### What each panel means
@@ -724,7 +721,7 @@ good one.
 
 The stack holds NO authoritative data — deleting everything loses only
 metrics history: `docker compose down -v` removes the three named volumes;
-`ops/observability/` + the secrets files in `/docker/onesrm-obs/` recreate
+`ops/observability/` + the secrets files in `/docker/onesrm/obs/` recreate
 it. The app runs with or without it (endpoint returns 401 to nothing).
 
 ## Push tick (scheduler, alerting, dead-man)
@@ -741,6 +738,12 @@ Verified 2026-11-27: ticks at 07:46, 07:47, 07:48, 07:49 and 07:50 IST, each
 `200` with `{"ok": true, "mode": "live"}`. The Prometheus gauge
 `onesrm_push_tick_last_success_timestamp_seconds` appeared in the same
 window, so the dead-man rule below has a series to watch.
+
+**Live caveat (2026-12-09):** prod still runs pre-rename `main` code, which
+emits `opensrm_*` series. `onesrm_push_tick_last_success_timestamp_seconds`
+therefore has **zero series** until a `dev`→`main` promotion ships the
+rename, and `OneSRMPushTickStale` cannot fire. `OneSRMAppDown` (which uses
+`up{job="onesrm"}`) is the only alert that works today.
 
 The two earlier schedulers are gone from the live path:
 
@@ -797,7 +800,7 @@ push monitor fed by the tick script — stays valid but is not needed.
   set `METRICS_SECRET` in `/docker/onesrm/.env` and `docker compose up -d
   --force-recreate onesrm` (the compose file passes the key through its
   `environment:` list — without that line a .env key is never injected; and
-  a plain `up -d` does not recreate, so the env stays old), copy `ops/observability/` to `/docker/onesrm-obs/`,
+  a plain `up -d` does not recreate, so the env stays old), copy `ops/observability/` to `/docker/onesrm/obs/`,
   create the three 600-mode secret files there (`metrics_token` =
   the METRICS_SECRET value, `grafana_admin`, `ntfy_url` with the template
   params — exact strings in the compose file header), hand them to the

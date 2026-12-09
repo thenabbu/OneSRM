@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo-rect.png" alt="OneSRM" width="360">
+  <img src="app/static/onesrm-wordmark.svg" alt="OneSRM" width="360">
 </p>
 
 <p align="center">
