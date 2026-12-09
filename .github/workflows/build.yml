@@ -103,7 +103,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/thenabbu/onesrm
+          images: ghcr.io/thenabbu/opensrm
           # :latest then :VERSION, and NOTHING else. A sha tag made GHCR name
           # every package version after the commit (`a9c2598`), and because a tag
           # is unique per digest the old entries kept only their sha - the page
@@ -325,6 +325,28 @@ jobs:
           # shellcheck disable=SC2086  # deliberate: both are lists of arguments
           docker buildx imagetools create $TAGARGS $SRCARGS
 
+      # Transitional dual-publish: the old package keeps receiving releases so
+      # the host's current deploy wrapper keeps working until the cutover window
+      # renames it. Removed in the first release after the window.
+      - name: Mirror the release tags onto the onesrm package
+        env:
+          TAGS: ${{ needs.meta.outputs.tags }}
+        working-directory: /tmp/digests
+        run: |
+          set -eu
+          MIRROR=""
+          while IFS= read -r t; do
+            [ -n "$t" ] || continue
+            MIRROR="$MIRROR -t ${t/ghcr.io\/thenabbu\/opensrm/ghcr.io\/thenabbu\/onesrm}"
+          done <<< "$TAGS"
+          SRCARGS=""
+          for f in *; do
+            [ -f "$f" ] || continue
+            SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
+          done
+          # shellcheck disable=SC2086  # deliberate: a list of arguments
+          docker buildx imagetools create $MIRROR $SRCARGS
+
       # A green merge only proves the API accepted it. Read the artifact.
       - name: Verify the published manifest carries both architectures
         run: |
@@ -384,6 +406,9 @@ jobs:
           done
           echo "sources:$SRCARGS"
           # shellcheck disable=SC2086  # deliberate: a list of arguments
+          docker buildx imagetools create -t "ghcr.io/thenabbu/opensrm:$SHA_TAG" -t "ghcr.io/thenabbu/opensrm:dev" $SRCARGS
+          # Transitional: staging's current wrapper still pulls the old package.
+          # shellcheck disable=SC2086
           docker buildx imagetools create -t "ghcr.io/thenabbu/onesrm:$SHA_TAG" -t "ghcr.io/thenabbu/onesrm:dev" $SRCARGS
 
       - name: Verify the dev image carries both architectures
