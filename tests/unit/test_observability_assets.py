@@ -333,9 +333,10 @@ def t_scrape_config():
     # no inline token value anywhere in the header block
     hdr = cfg[cfg.index("http_headers:"):]
     assert not re.search(r"values:\s*\[", hdr), "inline header value found"
-    # target: the app's real published address (gateway IP for containers)
-    assert re.search(r'targets:\s*\[\s*"172\.31\.0\.1:8083"\s*\]', cfg), \
-        "scrape target must be 172.31.0.1:8083 (the app's gateway bind)"
+    # target: the renamed container has no published host port; Prometheus
+    # reaches it by service name on the compose network.
+    assert re.search(r'targets:\s*\[\s*"onesrm:8080"\s*\]', cfg), \
+        "scrape target must be onesrm:8080 (the compose network name)"
 
 
 # ── 9. alertmanager: ntfy URL from a file, no topic in config ─────────────
