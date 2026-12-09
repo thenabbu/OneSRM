@@ -48,7 +48,7 @@ _journal_mode = os.environ.get("SQLITE_JOURNAL_MODE", "delete").strip().lower()
 if _journal_mode not in ("delete", "wal", "truncate", "persist", "off", "memory"):
     _journal_mode = "delete"  # unknown value -> today's default, never fail boot
 
-_tx: contextvars.ContextVar = contextvars.ContextVar("opensrm_db_tx", default=None)
+_tx: contextvars.ContextVar = contextvars.ContextVar("onesrm_db_tx", default=None)
 _sp = itertools.count()
 
 
@@ -104,8 +104,8 @@ def _record_query(sql, seconds):
         return
     from . import metrics
     verb = str(sql).lstrip().split(None, 1)[0].upper()[:12] or "other"
-    metrics.observe("opensrm_db_query_duration_seconds", seconds, verb=verb)
-    metrics.inc("opensrm_db_queries_total", verb=verb)
+    metrics.observe("onesrm_db_query_duration_seconds", seconds, verb=verb)
+    metrics.inc("onesrm_db_queries_total", verb=verb)
 
 
 # A guard for the observability endpoint itself: rendering /internal/metrics

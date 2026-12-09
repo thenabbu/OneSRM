@@ -334,5 +334,5 @@ def _portal_cooldown_remaining():
 
 
 # observability: live cooldown state for GET /internal/metrics (0 = armed off)
-metrics.gauge("opensrm_portal_cooldown_seconds",
+metrics.gauge("onesrm_portal_cooldown_seconds",
               lambda: float(portal_health.cooldown_remaining()))

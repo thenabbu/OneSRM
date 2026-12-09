@@ -25,7 +25,7 @@ note caught every one.
 | Compose project | `/docker/opensrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Six services: `opensrm`, `opensrm-dev`, prometheus, alertmanager, grafana, node | `ssh oracle 'ls -la /docker/opensrm/'` |
 | Container | `opensrm`, **no published port**; Caddy at `/docker/caddy` reaches `opensrm:8080` over the external `node` network. Ingress is Cloudflare → Caddy, gated by a Cloudflare-IP allowlist and `X-Edge-Secret` | `ssh oracle 'docker port opensrm'` (prints nothing) |
 | Staging container | `opensrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `opensrm-dev-data`, serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/opensrm/docker-compose.yml ps opensrm-dev'` |
-| Data | named volume `opensrm_opensrm-data` → `/app/data` (`srm.db`, `fernet.key`, `opensrm.log`) | `ssh oracle 'docker inspect opensrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
+| Data | named volume `onesrm_opensrm-data` → `/app/data` (`srm.db`, `fernet.key`, `opensrm.log`) | `ssh oracle 'docker inspect opensrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
 | Deploy snapshots | `/docker/opensrm/snapshots/srm.predeploy-YYYYMMDD-HHMMSS.db`, one per gated deploy | `ssh oracle 'ls -1t /docker/opensrm/snapshots \| head -3'` |
 | Push tick | Hermes-host cron job `opensrm-push-tick` → `/opt/data/scripts/push-tick.sh` → `POST /internal/push/tick`; success log `/opt/data/cron/output/push-tick.log` | see [Push tick](#push-tick-scheduler-alerting-dead-man) |
 | Observability stack (optional) | repo `ops/observability/` → deploy at `/docker/opensrm-obs/`; loopback-only 9092/9093, Grafana 3100 on the LAN (password-gated) | see [Observability stack](#observability-stack-optional) |
@@ -327,7 +327,7 @@ migrations on boot; the FAIL arm is only the downgrade direction
 
 1. `ssh lab 'docker compose stop opensrm'` (writes must stop).
 2. As root, copy the drill-verified file over the volume DB:
-   `ssh lab 'sudo cp <drill.db> /var/lib/docker/volumes/opensrm_opensrm-data/_data/srm.db'`
+   `ssh lab 'sudo cp <drill.db> /var/lib/docker/volumes/onesrm_opensrm-data/_data/srm.db'`
    — keep a copy of the file you are replacing (that DB is the thing you are
    restoring *from* a disaster; don't destroy the last witness).
 3. `docker compose start opensrm`; the entrypoint re-chowns `/app/data`.
@@ -394,7 +394,7 @@ Operator guidance:
   still down, and you lose the counter that tells you how bad it is. The max
   wait is 30 min by design.
 - To see cooldown without grepping logs, enable `/internal/metrics`
-  (below — the `opensrm_portal_cooldown_seconds` gauge).
+  (below — the `onesrm_portal_cooldown_seconds` gauge).
 
 ## Observability: canary and metrics
 
@@ -416,20 +416,20 @@ label reaches any observability asset):
 
 | Group | Series |
 |---|---|
-| HTTP | `opensrm_http_requests_total`, `opensrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
-| Sync | `opensrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
-| SCOPE | `opensrm_scope_calls_total`, `opensrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
-| Push | `opensrm_push_send_total`, `opensrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `opensrm_push_tick_total`, `opensrm_push_tick_last_success_timestamp_seconds` |
-| Database | `opensrm_db_queries_total`, `opensrm_db_query_duration_seconds` (by leading SQL verb), `opensrm_db_size_bytes`, `opensrm_db_wal_bytes`, `opensrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
-| Users | `opensrm_events_total` (event, target, uid), `opensrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
-| Tabs | `opensrm_events_total{event="tab_view"}`, `opensrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
-| Sync cost | `opensrm_sync_phase_duration_seconds` (phase=portal|scope|persist), `opensrm_sync_phase_ops_total` — one sync split by data source |
-| Wait time | `opensrm_login_duration_seconds` (a cold first login), `opensrm_refresh_duration_seconds{kind}` (cache / joined / joined_timeout / synced / synced_failed) — a first login and a cache-hit refresh are different experiences, so they are never averaged together |
-| SCOPE per op | `opensrm_scope_op_duration_seconds{op}`, `opensrm_scope_op_total{op,outcome}` — which SCOPE operation owns the seconds, and how each one ended |
-| Product | `opensrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
-| Visits & items | `opensrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `opensrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
-| Storage & freshness | `opensrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `opensrm_last_sync_age_seconds`, `opensrm_last_usage_event_age_seconds` |
-| Process | `opensrm_process_rss_bytes`, `opensrm_process_threads` |
+| HTTP | `onesrm_http_requests_total`, `onesrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
+| Sync | `onesrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
+| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
+| Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds` |
+| Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
+| Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
+| Tabs | `onesrm_events_total{event="tab_view"}`, `onesrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
+| Sync cost | `onesrm_sync_phase_duration_seconds` (phase=portal|scope|persist), `onesrm_sync_phase_ops_total` — one sync split by data source |
+| Wait time | `onesrm_login_duration_seconds` (a cold first login), `onesrm_refresh_duration_seconds{kind}` (cache / joined / joined_timeout / synced / synced_failed) — a first login and a cache-hit refresh are different experiences, so they are never averaged together |
+| SCOPE per op | `onesrm_scope_op_duration_seconds{op}`, `onesrm_scope_op_total{op,outcome}` — which SCOPE operation owns the seconds, and how each one ended |
+| Product | `onesrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
+| Visits & items | `onesrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `onesrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
+| Storage & freshness | `onesrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `onesrm_last_sync_age_seconds`, `onesrm_last_usage_event_age_seconds` |
+| Process | `onesrm_process_rss_bytes`, `onesrm_process_threads` |
 
 Guarded by the `X-Metrics-Token` header matching `METRICS_SECRET`; **unset =
 endpoint off** (bare 401). To enable: add `METRICS_SECRET=<value>` to
@@ -685,7 +685,7 @@ wrong:
 
 Every threshold was picked at design time with no production history —
 **retune from real data after a few weeks**; each rule's comment in
-`ops/observability/prometheus/rules/opensrm.yml` says what firing means:
+`ops/observability/prometheus/rules/onesrm.yml` says what firing means:
 
 | Alert | Fires when | First action |
 |---|---|---|
@@ -707,7 +707,7 @@ good one.
 
 ### Tuning
 
-- Edit `ops/observability/prometheus/rules/opensrm.yml` in a PR — the running
+- Edit `ops/observability/prometheus/rules/onesrm.yml` in a PR — the running
   stack picks changes up only via `docker compose up -d --force-recreate` (the
   lifecycle/reload endpoint is deliberately OFF:
   `--no-web.enable-lifecycle`).
@@ -739,7 +739,7 @@ attempt to `/var/log/opensrm-push-tick.log`. Both files are copied from
 
 Verified 2026-11-27: ticks at 07:46, 07:47, 07:48, 07:49 and 07:50 IST, each
 `200` with `{"ok": true, "mode": "live"}`. The Prometheus gauge
-`opensrm_push_tick_last_success_timestamp_seconds` appeared in the same
+`onesrm_push_tick_last_success_timestamp_seconds` appeared in the same
 window, so the dead-man rule below has a series to watch.
 
 The two earlier schedulers are gone from the live path:
@@ -774,8 +774,8 @@ up to ~2 min by design (the 3-failure rule).
 
 **Implemented fix — the app itself is now the heartbeat (v1.25.x):** every
 successful `POST /internal/push/tick` increments
-`opensrm_push_tick_total{outcome="ok"|"error"}` and stamps the
-`opensrm_push_tick_last_success_timestamp_seconds` gauge (same `app/metrics.py`
+`onesrm_push_tick_total{outcome="ok"|"error"}` and stamps the
+`onesrm_push_tick_last_success_timestamp_seconds` gauge (same `app/metrics.py`
 module, no PII in labels; auth-failed ticks deliberately move nothing — an
 outside prober must not be able to fake scheduler liveness). The
 observability stack's `OpenSRMPushTickStale` rule fires when the stamp goes
@@ -785,7 +785,7 @@ Both the counter and the gauge are pinned by `tests/unit/test_push_tick.py`
 (27/27) and the rule is promtool-tested both ways.
 
 Live on oclab since 2026-11-27. The observability stack runs there, and a
-direct query of `opensrm_push_tick_last_success_timestamp_seconds` through
+direct query of `onesrm_push_tick_last_success_timestamp_seconds` through
 the Prometheus container returned a fresh series, so the dead-man watches a
 real value rather than nothing. A stack-free alternative — an Uptime Kuma
 push monitor fed by the tick script — stays valid but is not needed.
