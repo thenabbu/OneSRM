@@ -59,7 +59,7 @@ from .state import (
     _set_progress,
 )
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 def _live(name):
@@ -169,7 +169,7 @@ async def _get_persistent_page(netid):
 def _pw_login_done(ok, err, attempts):
     """Record captcha attempts-per-login for the Playwright pipeline, return
     the (ok, err) passthrough. attempts=0 when rejected before any submit."""
-    metrics.observe("opensrm_captcha_attempts_per_login", attempts, pipeline="playwright")
+    metrics.observe("onesrm_captcha_attempts_per_login", attempts, pipeline="playwright")
     return ok, err
 
 
@@ -364,7 +364,7 @@ async def _fetch_rich_optimized(netid, password, cold=True):
 
         # Guard: ABC ID gate check
         if not data.get("courses"):
-            metrics.inc("opensrm_parse_empty_total", page="attendance", pipeline="playwright")
+            metrics.inc("onesrm_parse_empty_total", page="attendance", pipeline="playwright")
             raw = await page.evaluate(
                 '() => (document.getElementById("divMainDetails")||document.body).innerText || ""')
             if "ABC ID" in raw or "Aadhaar" in raw:
@@ -424,7 +424,7 @@ async def _fetch_rich_optimized(netid, password, cold=True):
         except Exception as e:
             log.warning("personal details parse failed — profile renders empty: %r", e)
         if cold and not personal:
-            metrics.inc("opensrm_parse_empty_total", page="personal", pipeline="playwright")
+            metrics.inc("onesrm_parse_empty_total", page="personal", pipeline="playwright")
 
         # Course list (from parallel fetch)
         courses = []
@@ -437,7 +437,7 @@ async def _fetch_rich_optimized(netid, password, cold=True):
         except Exception as e:
             log.warning("course list parse failed — subjects missing from dashboard: %r", e)
         if cold and not courses:
-            metrics.inc("opensrm_parse_empty_total", page="courses", pipeline="playwright")
+            metrics.inc("onesrm_parse_empty_total", page="courses", pipeline="playwright")
 
         # Marks (from parallel fetch)
         marks = []
@@ -476,7 +476,7 @@ async def _fetch_rich_optimized(netid, password, cold=True):
         except Exception as e:
             log.warning("marks/component parse failed — marks render empty: %r", e)
         if not marks:
-            metrics.inc("opensrm_parse_empty_total", page="marks", pipeline="playwright")
+            metrics.inc("onesrm_parse_empty_total", page="marks", pipeline="playwright")
 
         # End-sem schedule: official 126 table wins; scribe rows fill the rest.
         # Key present ONLY when the merge produced rows — same contract as
@@ -494,7 +494,7 @@ async def _fetch_rich_optimized(netid, password, cold=True):
         pass
 
 def _error_class(err):
-    """Low-cardinality failure class for opensrm_sync_total's error label —
+    """Low-cardinality failure class for onesrm_sync_total's error label —
     enough to tell 'the portal changed' (parse) from 'our user typed wrong'
     (auth) from 'we are rate-limited' (rate) without unbounded cardinality."""
     e = (err or "").lower()
@@ -523,18 +523,18 @@ def _sync_result(pipeline, res, t0):
         res = sync_error("internal", "pipeline returned a non-dict result")
     ok = bool(res.get("ok"))
     elapsed = time.monotonic() - t0
-    metrics.inc("opensrm_sync_total", pipeline=pipeline,
+    metrics.inc("onesrm_sync_total", pipeline=pipeline,
                 result="ok" if ok else "error",
                 # typed results carry kind (the KIND_STATUS vocabulary — that IS
                 # the error class); the message-wording fallback covers bare
                 # dicts/stubs that predate the typed results
                 error="" if ok else (res.get("kind") or _error_class(res.get("error"))))
-    metrics.observe("opensrm_sync_duration_seconds", elapsed, pipeline=pipeline)
+    metrics.observe("onesrm_sync_duration_seconds", elapsed, pipeline=pipeline)
     # The portal span of the sync: every return from fetch_attendance lands
     # here, so this is the ONE place the portal's own wall time is known.
     # Measured against the same t0 the total uses, so the dashboard can show
     # "portal is N% of the sync" without a second clock.
-    metrics.observe("opensrm_sync_phase_duration_seconds", elapsed, phase="portal")
+    metrics.observe("onesrm_sync_phase_duration_seconds", elapsed, phase="portal")
     return res
 
 
@@ -594,7 +594,7 @@ def fetch_attendance(netid, password, authorized=False, attempt=None):
     # Queue priority: login (authorized=False, /api/login) ahead of refresh
     # (authorized=True, /api/refresh) — FIFO inside each.
     if not _scrape_admit(1 if authorized else 0, attempt, netid, _sync_queue_wait_s()):
-        metrics.inc("opensrm_scrape_lock_rejections_total", op="sync")
+        metrics.inc("onesrm_scrape_lock_rejections_total", op="sync")
         return sync_error("busy", "Sync in progress. Try again in about a minute.", retry_after=60)
     try:
         # audit 2026-09-27: reset HERE (one pipeline at a time, under its own
@@ -741,7 +741,7 @@ def fetch_attendance(netid, password, authorized=False, attempt=None):
         # drive two logins. Held through the zombie cleanup in the except
         # block (released in finally), so a fallback never overlaps another.
         if not _pw_lock.acquire(timeout=max(1, int(deadline - time.monotonic()))):
-            metrics.inc("opensrm_scrape_lock_rejections_total", op="sync")
+            metrics.inc("onesrm_scrape_lock_rejections_total", op="sync")
             return _sync_result("playwright",
                                 sync_error("busy", "Sync in progress. Try again in about a minute.",
                                            retry_after=60),

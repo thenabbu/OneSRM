@@ -14,9 +14,9 @@ fi
 # Everything above runs as ROOT for one reason only: the prod volume predates
 # non-root, so /app/data ships root-owned and only root can fix it (compose
 # cap_drop: ALL leaves CHOWN for this line, SETUID/SETGID for the next one).
-# chown BEFORE the drop so the app — running as opensrm — can write srm.db,
-# secret, fernet.key, timetable.json and opensrm.log into the volume.
-chown -R opensrm:opensrm /app/data
+# chown BEFORE the drop so the app — running as onesrm — can write srm.db,
+# secret, fernet.key, timetable.json and onesrm.log into the volume.
+chown -R onesrm:onesrm /app/data
 
 # setpriv execs CMD in place: PID 1 becomes the app itself, uid 10001, with
 # CapPrm/CapEff zeroed (verified: /proc/1/status Uid 10001, CapEff 0000000000000000).

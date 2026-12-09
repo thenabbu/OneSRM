@@ -65,7 +65,7 @@ jobs:
 
       # The VERSION file is the single source of release truth (app badge +
       # pyproject + uv.lock all mirror it) - tag the image with it too so a
-      # deploy can pin/roll back: ghcr.io/thenabbu/opensrm:<VERSION>.
+      # deploy can pin/roll back: ghcr.io/thenabbu/onesrm:<VERSION>.
       - name: Read VERSION
         id: version
         run: |
@@ -90,7 +90,7 @@ jobs:
             # an explicit request, never a side effect.
             RELEASED="${{ inputs.republish }}"
             echo "dispatch: republish=${RELEASED} (VERSION $V)"
-          elif docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$V" >/dev/null 2>&1; then
+          elif docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$V" >/dev/null 2>&1; then
             RELEASED=false
             echo "VERSION unchanged (:$V is already published): nothing is published"
           else
@@ -147,11 +147,11 @@ jobs:
           V="$(cat VERSION)"
           echo "sha_tag=dev-$SHORT" >> "$GITHUB_OUTPUT"
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "staging image: ghcr.io/thenabbu/opensrm:dev-$SHORT (VERSION $V, not bumped)"
+          echo "staging image: ghcr.io/thenabbu/onesrm:dev-$SHORT (VERSION $V, not bumped)"
 
   # One leg per CPU architecture, each on a NATIVE runner, then a manifest list
   # that points at both. Without this the package is amd64-only and
-  # `docker pull ghcr.io/thenabbu/opensrm:<tag>` on the arm64 oclab VPS dies with
+  # `docker pull ghcr.io/thenabbu/onesrm:<tag>` on the arm64 oclab VPS dies with
   # "no matching manifest for linux/arm64/v8" - which is why that box had to
   # build from source on 2 vCPUs instead of pulling.
   #
@@ -196,7 +196,7 @@ jobs:
           # A dev push has no `released` output at all (meta did not run), so it
           # publishes whenever meta-dev resolved tags.
           if [ "${{ needs.meta.outputs.released }}" = "true" ] || [ -n "${{ needs.meta-dev.outputs.sha_tag }}" ]; then
-            echo "mode=type=image,name=ghcr.io/thenabbu/opensrm,push-by-digest=true,name-canonical=true,push=true" >> "$GITHUB_OUTPUT"
+            echo "mode=type=image,name=ghcr.io/thenabbu/onesrm,push-by-digest=true,name-canonical=true,push=true" >> "$GITHUB_OUTPUT"
           else
             echo "mode=type=cacheonly" >> "$GITHUB_OUTPUT"
           fi
@@ -241,7 +241,7 @@ jobs:
       - name: Pushed image is labelled with this commit
         if: needs.meta.outputs.released == 'true'
         run: |
-          img="ghcr.io/thenabbu/opensrm@${{ steps.build.outputs.digest }}"
+          img="ghcr.io/thenabbu/onesrm@${{ steps.build.outputs.digest }}"
           # docker inspect reads the LOCAL store and never pulls, so a digest
           # that exists only in the registry answers "no such object" - which is
           # exactly what the step one line above just pushed. Pull it first.
@@ -279,7 +279,7 @@ jobs:
     # skipped on a main build, and a skipped ancestor propagates skip through
     # the graph. Without always() this job reported "skipped" on EVERY main
     # build, which GitHub counts as a green run - so the release tagged, the
-    # deploy pulled, and ghcr.io/thenabbu/opensrm:<VERSION> was never created.
+    # deploy pulled, and ghcr.io/thenabbu/onesrm:<VERSION> was never created.
     if: always() && needs.meta.outputs.released == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -318,19 +318,41 @@ jobs:
           SRCARGS=""
           for f in *; do
             [ -f "$f" ] || continue
-            SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
+            SRCARGS="$SRCARGS ghcr.io/thenabbu/onesrm@$(cat "$f")"
           done
           echo "tags:    $TAGARGS"
           echo "sources: $SRCARGS"
           # shellcheck disable=SC2086  # deliberate: both are lists of arguments
           docker buildx imagetools create $TAGARGS $SRCARGS
 
+      # Transitional dual-publish: the old package keeps receiving releases so
+      # the host's current deploy wrapper keeps working until the cutover window
+      # renames it. Removed in the first release after the window.
+      - name: Mirror the release tags onto the onesrm package
+        env:
+          TAGS: ${{ needs.meta.outputs.tags }}
+        working-directory: /tmp/digests
+        run: |
+          set -eu
+          MIRROR=""
+          while IFS= read -r t; do
+            [ -n "$t" ] || continue
+            MIRROR="$MIRROR -t ${t/ghcr.io\/thenabbu\/opensrm/ghcr.io\/thenabbu\/onesrm}"
+          done <<< "$TAGS"
+          SRCARGS=""
+          for f in *; do
+            [ -f "$f" ] || continue
+            SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
+          done
+          # shellcheck disable=SC2086  # deliberate: a list of arguments
+          docker buildx imagetools create $MIRROR $SRCARGS
+
       # A green merge only proves the API accepted it. Read the artifact.
       - name: Verify the published manifest carries both architectures
         run: |
           set -eu
           REF="${{ needs.meta.outputs.version }}"
-          docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$REF" \
+          docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$REF" \
             --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' \
             | tee /tmp/platforms.txt
           grep -q amd64 /tmp/platforms.txt || { echo "::error::amd64 missing from :$REF"; exit 1; }
@@ -380,18 +402,21 @@ jobs:
           SRCARGS=""
           for f in *; do
             [ -f "$f" ] || continue
-            SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
+            SRCARGS="$SRCARGS ghcr.io/thenabbu/onesrm@$(cat "$f")"
           done
           echo "sources:$SRCARGS"
           # shellcheck disable=SC2086  # deliberate: a list of arguments
           docker buildx imagetools create -t "ghcr.io/thenabbu/opensrm:$SHA_TAG" -t "ghcr.io/thenabbu/opensrm:dev" $SRCARGS
+          # Transitional: staging's current wrapper still pulls the old package.
+          # shellcheck disable=SC2086
+          docker buildx imagetools create -t "ghcr.io/thenabbu/onesrm:$SHA_TAG" -t "ghcr.io/thenabbu/onesrm:dev" $SRCARGS
 
       - name: Verify the dev image carries both architectures
         env:
           SHA_TAG: ${{ needs.meta-dev.outputs.sha_tag }}
         run: |
           set -eu
-          docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm:$SHA_TAG" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' | tee /tmp/platforms.txt
+          docker buildx imagetools inspect "ghcr.io/thenabbu/onesrm:$SHA_TAG" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' | tee /tmp/platforms.txt
           grep -q amd64 /tmp/platforms.txt || { echo "::error::amd64 missing from :$SHA_TAG"; exit 1; }
           grep -q arm64 /tmp/platforms.txt || { echo "::error::arm64 missing from :$SHA_TAG"; exit 1; }
 

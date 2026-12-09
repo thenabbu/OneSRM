@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Drop OpenCV: 153 MB of the 410 MB venv that the captcha path never uses.
 # ddddocr pulls opencv-python-headless in, and that wheel is cv2.abi3.so plus a
 # .libs dir holding libopenblas and the whole ffmpeg stack. The only call
-# OpenSRM makes is DdddOcr(beta=True).classification(), which runs on
+# OneSRM makes is DdddOcr(beta=True).classification(), which runs on
 # PIL + numpy + onnxruntime; cv2 is touched only by ddddocr's detection and
 # slide engines, and neither is ever constructed here. Verified by running the
 # same captcha through the full image and through a pruned one: identical read.
@@ -47,7 +47,7 @@ RUN SP=$(/app/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])
 ENV PATH="/app/.venv/bin:$PATH"
 # Headless shell only, cache-mounted so uv.lock bumps don't force a 278MB
 # re-download. ffmpeg is dropped afterwards: Playwright only uses it for video
-# recording, which OpenSRM never does. Empty /ms-playwright (off) still copies
+# recording, which OneSRM never does. Empty /ms-playwright (off) still copies
 # through so the runtime stage's COPY has a source either way.
 RUN --mount=type=cache,target=/root/.cache/ms-playwright,sharing=locked \
     mkdir -p /ms-playwright \
@@ -64,10 +64,10 @@ FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd3190
 # and the chromium symlink below (0 = the shipped default).
 ARG WITH_PLAYWRIGHT=0
 
-LABEL org.opencontainers.image.title="OpenSRM" \
+LABEL org.opencontainers.image.title="OneSRM" \
       org.opencontainers.image.description="Self-hosted attendance dashboard for the SRM Student Portal" \
-      org.opencontainers.image.url="https://github.com/thenabbu/OpenSRM" \
-      org.opencontainers.image.source="https://github.com/thenabbu/OpenSRM" \
+      org.opencontainers.image.url="https://github.com/thenabbu/OneSRM" \
+      org.opencontainers.image.source="https://github.com/thenabbu/OneSRM" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.vendor="thenabbu"
 
@@ -124,7 +124,7 @@ RUN if [ "$WITH_PLAYWRIGHT" = "1" ]; then \
 ENV CHROMIUM_PATH=/usr/local/bin/chromium
 ENV PATH="/app/.venv/bin:/usr/local/bin:/usr/bin:/bin"
 ENV LOG_LEVEL=INFO
-# the process is dropped to opensrm, whose passwd entry has no home dir, so
+# the process is dropped to onesrm, whose passwd entry has no home dir, so
 # HOME would stay /root and gunicorn's arbiter logs
 # "Control server error: Permission denied: '/root/.gunicorn'" on every boot.
 # /tmp is the tmpfs the hardened compose mounts — writable in both phases.
@@ -139,11 +139,11 @@ COPY . .
 #
 # No USER directive: entrypoint.sh must start as ROOT to chown the data volume
 # (every existing volume is root-owned from the root-era image), then it drops
-# to opensrm with setpriv and execs CMD in place — so PID 1 ends up non-root
+# to onesrm with setpriv and execs CMD in place — so PID 1 ends up non-root
 # with CapEff cleared, and nothing after that line ever runs as root.
 # absolute paths: the runtime ENV PATH above drops /usr/sbin
-RUN /usr/sbin/groupadd --gid 10001 opensrm \
-    && /usr/sbin/useradd --uid 10001 --gid opensrm --no-create-home opensrm
+RUN /usr/sbin/groupadd --gid 10001 onesrm \
+    && /usr/sbin/useradd --uid 10001 --gid onesrm --no-create-home onesrm
 
 EXPOSE 8080
 

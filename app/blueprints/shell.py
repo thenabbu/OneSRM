@@ -42,8 +42,8 @@ _SCRUB = (
     # on a shell load instead (session.ts falls back to that).
     (re.compile(r'\s+data-netid="[^"]*"'), ""),
     # The student's own netid anywhere else (meta description, og:title, title).
-    (re.compile(r"(<title>OpenSRM)[^<]*(</title>)"), r"\1\2"),
-    (re.compile(r'(content="OpenSRM)[^"]*(")'), r"\1\2"),
+    (re.compile(r"(<title>OneSRM)[^<]*(</title>)"), r"\1\2"),
+    (re.compile(r'(content="OneSRM)[^"]*(")'), r"\1\2"),
     (re.compile(r'(content=")[^"]*(")<!-- netid in description -->'), r"\1\2"),
 )
 

@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 
 from . import captcha_dataset, metrics
 
-log = logging.getLogger("opensrm.portal")
+log = logging.getLogger("onesrm.portal")
 
 PORTAL_HOST = "sp.srmist.edu.in"
 BASE_PATH = "/srmiststudentportal"
@@ -357,14 +357,14 @@ def preflight(netid):
     ctx = _prepare(opener, base, xheaders)
     if not ctx["ocr"]:
         log.warning("preflight empty ocr netid=%s — not stored", netid)
-        metrics.inc("opensrm_preflight_total", outcome="wasted")  # OCR produced nothing usable
+        metrics.inc("onesrm_preflight_total", outcome="wasted")  # OCR produced nothing usable
         return
     now = time.time()
     if len(_PREFLIGHT) >= _PREFLIGHT_MAX:  # opportunistic prune of stale entries
         for k in [k for k, v in _PREFLIGHT.items() if now - v["ts"] > 180]:
             _PREFLIGHT.pop(k, None)
     _PREFLIGHT[netid] = {"opener": opener, "jar": jar, "ctx": ctx, "ts": now}
-    metrics.inc("opensrm_preflight_total", outcome="ready")
+    metrics.inc("onesrm_preflight_total", outcome="ready")
     log.info("preflight ready netid=%s ocr=%s age=0ms", netid, ctx["ocr"])
 
 
@@ -374,9 +374,9 @@ def take_preflight(netid, max_age=150):
     if not p:
         return None
     if time.time() - p["ts"] > max_age:
-        metrics.inc("opensrm_preflight_total", outcome="wasted")  # stored but never consumed
+        metrics.inc("onesrm_preflight_total", outcome="wasted")  # stored but never consumed
         return None
-    metrics.inc("opensrm_preflight_total", outcome="consumed")
+    metrics.inc("onesrm_preflight_total", outcome="consumed")
     log.debug("preflight consumed netid=%s age_ms=%d", netid, int((time.time() - p["ts"]) * 1000))
     return p
 
@@ -668,7 +668,7 @@ def _post_login(opener, ctx, netid, password, base, xheaders, helpers, on_step=N
 def _login_done(ok, err, attempts):
     """Record captcha attempts-per-login for the HTTP pipeline, return the
     (ok, err) passthrough. One attempt == one prepared submit (OCR+POST)."""
-    metrics.observe("opensrm_captcha_attempts_per_login", attempts, pipeline="http")
+    metrics.observe("onesrm_captcha_attempts_per_login", attempts, pipeline="http")
     return ok, err
 
 
@@ -1524,7 +1524,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
 
     data = parse_attendance(content_html)
     if not data.get("courses"):
-        metrics.inc("opensrm_parse_empty_total", page="attendance", pipeline="http")
+        metrics.inc("onesrm_parse_empty_total", page="attendance", pipeline="http")
         if "ABC ID" in content_html or "Aadhaar" in content_html:
             return sync_error("markup_changed", "Portal requires ABC ID Generation first — "
                                                 "log in at sp.srmist.edu.in and complete the "
@@ -1582,7 +1582,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     # None (both unreliable) -> key omitted -> stored value preserved upstream.
     exams = _merge_exam_results(exam_results, official_rows=official_rows)
     if not exams:   # [] = clean empty window, None = unreliable — both worth counting
-        metrics.inc("opensrm_parse_empty_total", page="exams", pipeline="http")
+        metrics.inc("onesrm_parse_empty_total", page="exams", pipeline="http")
     log.debug("exam probe netid=%s candidates=%s rows=%s", netid, cands,
               len(exams) if exams is not None else None)
 
@@ -1595,7 +1595,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     except Exception as e:
         log.debug("personal parse err=%r", e)
     if cold and not personal:
-        metrics.inc("opensrm_parse_empty_total", page="personal", pipeline="http")
+        metrics.inc("onesrm_parse_empty_total", page="personal", pipeline="http")
 
     # Faculty map: read-only harvest rides the same logged-in session after the
     # JSP batch (the feedback window can be shut — the whole harvest raises and
@@ -1632,7 +1632,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     except Exception as e:
         log.debug("courses parse err=%r", e)
     if cold and not courses:
-        metrics.inc("opensrm_parse_empty_total", page="courses", pipeline="http")
+        metrics.inc("onesrm_parse_empty_total", page="courses", pipeline="http")
 
     # Marks + parallel component drilldowns
     marks, subject_map = [], {}
@@ -1669,7 +1669,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     except Exception as e:
         log.warning("marks parse err — marks return empty (stored marks now preserved by caller): %r", e)
     if not marks:
-        metrics.inc("opensrm_parse_empty_total", page="marks", pipeline="http")
+        metrics.inc("onesrm_parse_empty_total", page="marks", pipeline="http")
 
     # Portal fee page (formId 72): the dues authority now that the SCOPE
     # backend stopped publishing getStudentExamFeesDetails. A missing page
@@ -1681,7 +1681,7 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
         try:
             portal_fees = parse_fee_dues(fh)
             if not portal_fees:
-                metrics.inc("opensrm_parse_empty_total", page="fees", pipeline="http")
+                metrics.inc("onesrm_parse_empty_total", page="fees", pipeline="http")
         except Exception as e:
             log.debug("fees parse err=%r", e)
 
@@ -1708,8 +1708,8 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
         if tt:  # dict only
             out["timetable"] = tt
         else:
-            metrics.inc("opensrm_parse_empty_total", page="timetable", pipeline="http")
+            metrics.inc("onesrm_parse_empty_total", page="timetable", pipeline="http")
     except Exception as e:
         log.debug("timetable parse err=%r", e)
-        metrics.inc("opensrm_parse_empty_total", page="timetable", pipeline="http")
+        metrics.inc("onesrm_parse_empty_total", page="timetable", pipeline="http")
     return out

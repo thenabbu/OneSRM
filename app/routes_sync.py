@@ -88,9 +88,9 @@ def fetch_attendance(netid, password, **kw):
     return _s.fetch_attendance(netid, password, **kw)
 
 
-log = logging.getLogger("opensrm")
-log_auth = logging.getLogger("opensrm.auth")
-log_push = logging.getLogger("opensrm.push")
+log = logging.getLogger("onesrm")
+log_auth = logging.getLogger("onesrm.auth")
+log_push = logging.getLogger("onesrm.push")
 NETID_RE = re.compile(r"^[a-z0-9]{2,20}$")  # audit: SRM NetIDs are lowercase alnum
 
 
@@ -236,7 +236,7 @@ def _merge_fetch_result(existing, res, netid=None):
     the same absent/empty-equals-preserve contract (audit run-1), with daily_absent
     merged per month. Any column kept because the fresh payload was empty/absent
     is logged once as `preserve kept stored data netid=… columns=…` (INFO) so
-    keeps are visible in opensrm.auth instead of silent.
+    keeps are visible in onesrm.auth instead of silent.
     """
     preserved = []  # columns kept from `existing` because fresh was empty/absent
 
@@ -392,7 +392,7 @@ def persist_sync(netid, res, password=None):
     # The third span: everything this process spends writing the sync to
     # SQLite (upsert + timetable group). Portal and SCOPE are network-bound;
     # this one is disk-bound, and mixing them hides which is actually slow.
-    metrics.observe("opensrm_sync_phase_duration_seconds",
+    metrics.observe("onesrm_sync_phase_duration_seconds",
                     time.monotonic() - t_persist, phase="persist")
 
 
@@ -512,7 +512,7 @@ def api_login():
     # plus the full SCOPE set, so its distribution looks nothing like a warm
     # refresh. Mixing them averages a 3s refresh with a 40s cold login and
     # makes both numbers useless.
-    metrics.observe("opensrm_login_duration_seconds", login_ms / 1000.0)
+    metrics.observe("onesrm_login_duration_seconds", login_ms / 1000.0)
 
     # Hot/cold + audit B6: empty/absent fetch keys preserve stored cold data
     # (single shared contract — see _merge_fetch_result); the one copy of
@@ -548,7 +548,7 @@ def api_login():
 # per-netid limit still moves only once, by the runner.
 #
 # SYNC_MIN_INTERVAL_S default = 300s, chosen from the durable log: 212
-# completed syncs / 9 accounts (opensrm.log 2026-10-08..15, `http scrape
+# completed syncs / 9 accounts (onesrm.log 2026-10-08..15, `http scrape
 # complete netid=`) give 203 per-account consecutive-sync gaps — p10 299s,
 # p25 2009s, median 9852s; a 300s window absorbs 21/203 (10.3% — the
 # double-click / reload bursts) while 89.7% of real syncs sit further apart
@@ -617,15 +617,15 @@ def api_data_state():
 def _cached_sync_answer(netid, window):
     """The cached-refresh response when the last sync is younger than the
     window, else None. Single emit point: every cached answer logs one
-    key=value line, bumps opensrm_sync_cached_total and records a
+    key=value line, bumps onesrm_sync_cached_total and records a
     sync_cached usage event, so the portal traffic actually saved stays
-    observable (/internal/metrics + usage_events + opensrm.auth)."""
+    observable (/internal/metrics + usage_events + onesrm.auth)."""
     if window <= 0:
         return None
     age = _last_sync_age(netid)
     if age is None or age >= window:
         return None
-    metrics.inc("opensrm_sync_cached_total")
+    metrics.inc("onesrm_sync_cached_total")
     log_with_kv(log_auth, logging.INFO, "sync cached",
                 netid=netid, age_s=int(age), window_s=window)
     _track("sync_cached", user=netid)
@@ -657,7 +657,7 @@ def _refresh_core(netid, password, source="request"):
 
     def _wait(kind):
         try:
-            metrics.observe("opensrm_refresh_duration_seconds",
+            metrics.observe("onesrm_refresh_duration_seconds",
                             time.monotonic() - t_refresh,
                             kind=kind if source == "request" else f"auto_{kind}")
         except Exception:
@@ -673,7 +673,7 @@ def _refresh_core(netid, password, source="request"):
             flight = _sync_flights[netid] = {"done": threading.Event(),
                                              "res": None}
     if not leader:
-        metrics.inc("opensrm_sync_joined_total")
+        metrics.inc("onesrm_sync_joined_total")
         t_join = time.monotonic()
         shared = flight["done"].wait(_SYNC_FLIGHT_WAIT_S) and flight["res"] is not None
         log_with_kv(log_auth, logging.INFO, "sync joined", netid=netid,
@@ -792,7 +792,7 @@ def _run_preflight(netid):
     # an optimization, not a requirement).
     if not _scrape_lock.acquire(blocking=False):
         log.debug("preflight skipped netid=%s — scrape lock busy", netid)
-        metrics.inc("opensrm_preflight_total", outcome="busy")
+        metrics.inc("onesrm_preflight_total", outcome="busy")
         return
     try:
         from . import http_scraper
@@ -800,7 +800,7 @@ def _run_preflight(netid):
     except Exception as e:
         # audit 2026-10-07: warm-login loss was DEBUG-only — now visible at WARNING
         log.warning("preflight failed netid=%s err=%r", netid, e)
-        metrics.inc("opensrm_preflight_total", outcome="failed")
+        metrics.inc("onesrm_preflight_total", outcome="failed")
     finally:
         _scrape_release()   # A10: queue-aware handoff (wakes parked syncs)
 

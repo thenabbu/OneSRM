@@ -35,8 +35,8 @@ from contextlib import contextmanager
 
 from flask import current_app, g, has_app_context, has_request_context
 
-# opensrm.db — setup_logging's "opensrm" handler catches it by propagation
-log = logging.getLogger("opensrm.db")
+# onesrm.db — setup_logging's "onesrm" handler catches it by propagation
+log = logging.getLogger("onesrm.db")
 
 # sqlite: every connection in the app funnels through connect() (migrations and
 # push_store.get_conn() both call it). One knob pair here therefore covers
@@ -48,7 +48,7 @@ _journal_mode = os.environ.get("SQLITE_JOURNAL_MODE", "delete").strip().lower()
 if _journal_mode not in ("delete", "wal", "truncate", "persist", "off", "memory"):
     _journal_mode = "delete"  # unknown value -> today's default, never fail boot
 
-_tx: contextvars.ContextVar = contextvars.ContextVar("opensrm_db_tx", default=None)
+_tx: contextvars.ContextVar = contextvars.ContextVar("onesrm_db_tx", default=None)
 _sp = itertools.count()
 
 
@@ -104,8 +104,8 @@ def _record_query(sql, seconds):
         return
     from . import metrics
     verb = str(sql).lstrip().split(None, 1)[0].upper()[:12] or "other"
-    metrics.observe("opensrm_db_query_duration_seconds", seconds, verb=verb)
-    metrics.inc("opensrm_db_queries_total", verb=verb)
+    metrics.observe("onesrm_db_query_duration_seconds", seconds, verb=verb)
+    metrics.inc("onesrm_db_queries_total", verb=verb)
 
 
 # A guard for the observability endpoint itself: rendering /internal/metrics
@@ -344,7 +344,7 @@ def users_group_keys(netids):
 
 def delete_account_rows(netid):
     """Erase every stored row keyed by this account (docs/privacy.md) — one
-    transaction, counts returned for the opensrm.auth line.
+    transaction, counts returned for the onesrm.auth line.
 
     cookies: EVERY session of this account (all devices). Rows hold
     sha256(token) since migration 17, so the key is the netid — never the

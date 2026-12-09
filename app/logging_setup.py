@@ -1,11 +1,11 @@
-"""Structured logging setup for OpenSRM.
+"""Structured logging setup for OneSRM.
 
 Call once at startup:
     from logging_setup import setup_logging
     setup_logging()
 
 Log format:
-    2026-09-22T16:00:00 INFO opensrm.http method=GET path=/api/marks status=200 duration_ms=45
+    2026-09-22T16:00:00 INFO onesrm.http method=GET path=/api/marks status=200 duration_ms=45
 """
 import logging
 import os
@@ -15,7 +15,7 @@ import time
 import urllib.request
 
 LOG_DIR = os.environ.get("DATA_DIR", "/app/data")
-LOG_FILE = os.path.join(LOG_DIR, "opensrm.log")
+LOG_FILE = os.path.join(LOG_DIR, "onesrm.log")
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 
 
@@ -23,7 +23,7 @@ def _scrub(s):
     """Escape control chars and line separators (audit run-1 #16).
 
     request.path carries PERCENT-DECODED bytes, so %0a/%0d/%00 in any logged
-    path or message used to write raw newlines/controls into opensrm.log
+    path or message used to write raw newlines/controls into onesrm.log
     (forged log lines) and into the ntfy alert body (spoofed operator
     notifications). \\xNN keeps the byte visible for forensics without
     letting it break the line. Applies to the message and every kv value;
@@ -84,7 +84,7 @@ class NtfyHandler(logging.Handler):
             return
         self._last = now
         try:
-            msg = f"OpenSRM {record.levelname} {record.name}: {_scrub(record.getMessage())}"
+            msg = f"OneSRM {record.levelname} {record.name}: {_scrub(record.getMessage())}"
             if hasattr(record, "kv"):
                 # an alert that says only "request" tells nothing — the kv
                 # (path/status/error) IS the cause the tripwire exists for
@@ -109,14 +109,14 @@ class NtfyHandler(logging.Handler):
 def setup_logging():
     # audit 2026-10-07: levelling the ROOT at DEBUG opened every library's
     # debug channel (PIL/urllib3/asyncio: 346 junk lines in 15 prod days).
-    # Root stays at INFO; only the opensrm.* tree obeys LOG_LEVEL.
+    # Root stays at INFO; only the onesrm.* tree obeys LOG_LEVEL.
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    logging.getLogger("opensrm").setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
-    # opensrm.portal stays DEBUG even at prod INFO: the incident recipes
+    logging.getLogger("onesrm").setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
+    # onesrm.portal stays DEBUG even at prod INFO: the incident recipes
     # (invalid_captcha, step=post, silent_rejection, preflight detail) read
     # this namespace — its volume is ~190 lines/day, keep the forensics.
-    logging.getLogger("opensrm.portal").setLevel(logging.DEBUG)
+    logging.getLogger("onesrm.portal").setLevel(logging.DEBUG)
     root.handlers.clear()
     fmt = _Formatter()
     sh = logging.StreamHandler(sys.stderr)
@@ -135,11 +135,11 @@ def setup_logging():
     except OSError as e:
         # audit 2026-10-07: a missing/unwritable log file was itself silent —
         # prime suspect for "errors sometimes logged, sometimes missed"
-        logging.getLogger("opensrm").warning("log file unavailable: %r", e)
+        logging.getLogger("onesrm").warning("log file unavailable: %r", e)
     alert_url = os.environ.get("NTFY_ALERT_URL", "").strip()
     if alert_url:
-        logging.getLogger("opensrm").addHandler(NtfyHandler(alert_url))
-    logging.getLogger("opensrm").info("logging.level=%s initialized", LOG_LEVEL)
+        logging.getLogger("onesrm").addHandler(NtfyHandler(alert_url))
+    logging.getLogger("onesrm").info("logging.level=%s initialized", LOG_LEVEL)
 
 
 def log_with_kv(logger: logging.Logger, level: int, msg: str, **kv):

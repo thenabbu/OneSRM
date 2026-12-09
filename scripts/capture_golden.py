@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Deterministic golden capture of an OpenSRM revision.
+"""Deterministic golden capture of an OneSRM revision.
 
 REVISION-INDEPENDENT: --repo <path> says which checkout/worktree to capture; it
 drives BOTH the app under test and the seed script, so a detached worktree at an
@@ -10,7 +10,7 @@ The interpreter that imports the app comes from --python, else
 has no venv of its own). The resolved SHA is printed and recorded in
 metrics.json, so a capture can never be mistaken for a different revision.
 
-Produces under --out (default /opt/data/missions/opensrm-preact/captures):
+Produces under --out (default /opt/data/missions/onesrm-preact/captures):
   routes.json          9 tab ids + each visible panel's normalized outer HTML
   dom/<tab>.html       post-JS DOM of each tab panel (normalized)
   screens/<tab>-<vp>.png  full-page screenshots, 390x844 / 768x1024 / 1440x900
@@ -55,8 +55,8 @@ with no UI meaning):
      rule 2, so the sort key is the masked `-HASH` name and not the build hash
      (sorting on the real hash would put the order back at the mercy of every
      rebuild).
- 10. The VERSION badge (`OpenSRM v3.0.0` in the footer and on the login card)
-     -> `OpenSRM vX.Y.Z`. A release bump changes no behaviour, but it drifted
+ 10. The VERSION badge (`OneSRM v3.0.0` in the footer and on the login card)
+     -> `OneSRM vX.Y.Z`. A release bump changes no behaviour, but it drifted
      three goldens on every release until it was masked.
 Session tokens, random netids and CSRF-ish values do not appear in the
 captured surface (verified: logout's Set-Cookie is the fixed epoch deletion
@@ -113,12 +113,12 @@ REPO = CANONICAL
 PY = Path("/opt/data/opensrm-repo/.venv/bin/python")
 DATA_DIR = "/tmp/osrm-premig"
 NETID = "zz9999"
-METRICS_SECRET = "opensrm-capture-baseline"   # fixed constant, never rotated
+METRICS_SECRET = "onesrm-capture-baseline"   # fixed constant, never rotated
 FEATURES = "hourwise,academics,fees,placement,library,campus,profile,attendance,marks"
 TABS = ["dashboard", "attendance", "timetable", "marks",
         "campus", "academics", "fees", "settings"]
 VIEWPORTS = [("390x844", 390, 844), ("768x1024", 768, 1024), ("1440x900", 1440, 900)]
-DEFAULT_OUT = Path("/opt/data/missions/opensrm-preact/captures")
+DEFAULT_OUT = Path("/opt/data/missions/onesrm-preact/captures")
 # No /avatar entry: those two routes came from blobatar[flask] and are gone. The
 # avatar is rendered in the browser by @blobatar/preact, so there is no SVG URL
 # left to capture.
@@ -234,7 +234,7 @@ RE_EPOCH_KEY = re.compile(r'("(?:ts|fetched_at|last_fetch|updated_at|last_sync|l
 # The footer badge and the login card print VERSION. A release bump is not a UI
 # change, but unmasked it drifts three goldens (settings DOM, routes.json,
 # api/login.json) on every single release.
-RE_VERSION = re.compile(r"OpenSRM v\d+\.\d+\.\d+")
+RE_VERSION = re.compile(r"OneSRM v\d+\.\d+\.\d+")
 
 
 def normalize(s: str) -> str:
@@ -244,7 +244,7 @@ def normalize(s: str) -> str:
     """
     s = RE_VQ.sub("", s)                      # ?v=<hash> asset version queries
     s = RE_ASSET_HASH.sub(r"-HASH\2", s)      # dist build hashes in filenames
-    s = RE_VERSION.sub("OpenSRM vX.Y.Z", s)   # the VERSION badge on any page
+    s = RE_VERSION.sub("OneSRM vX.Y.Z", s)   # the VERSION badge on any page
     s = RE_PRECACHE.sub(_sort_precache, s)    # sw.js precache ORDER (after masking)
     s = RE_DT_ATTR.sub("", s)                 # sync-line data-ts/data-full epochs
     s = RE_AGOP.sub("()", s)                  # "(5m ago)" sync captions
@@ -276,7 +276,7 @@ def selftest() -> int:
         ('--mo-look-x:-1.64;', '--mo-look-x:0;'),
         ('{"ts": 1794600000, "name": "x"}', '{"ts": 0, "name": "x"}'),
         ('at 2026-11-13T21:00:00', 'at 1970-01-01T00:00:00'),
-        ('<span>OpenSRM v3.0.0</span>', '<span>OpenSRM vX.Y.Z</span>'),
+        ('<span>OneSRM v3.0.0</span>', '<span>OneSRM vX.Y.Z</span>'),
         # sw.js precache ORDER: two builds of identical source, two orders, one body
         ('L().precache(e)})([{"revision":null,"url":"/a-AAAAAAAA.js"},'
          '{"revision":null,"url":"/b-BBBBBBBB.css"}])',
@@ -576,7 +576,7 @@ def api_capture(base: str, token: str, out: Path) -> dict:
                 # which the Python clock pin cannot reach, so the label tracks the
                 # real hour and reds this gate every hour after a re-baseline.
                 # Mask it to a fixed label, like the Vite build hash above.
-                text = re.sub(r'(opensrm_activity_by_hour\{hour=")[0-9]{2}', r"\g<1>00", text)
+                text = re.sub(r'(onesrm_activity_by_hour\{hour=")[0-9]{2}', r"\g<1>00", text)
             nb = text.encode()  # sizes reflect the captured (normalized) artifact
             rec = {"path": path, "status": status, "content_type": ctype,
                    "bytes": len(nb), "body": text}
@@ -948,7 +948,7 @@ def metrics(results: dict, browser: dict, api_dir: Path, out: Path, rev: str = "
 
 
 # ── README (regenerated every run so it never goes stale) ────────────
-README_TEXT = """# OpenSRM golden capture
+README_TEXT = """# OneSRM golden capture
 
 Deterministic baseline of ONE revision of the app. `--repo` decides which
 checkout is captured, so an old SHA can be baselined from a detached worktree
@@ -1215,7 +1215,7 @@ def resolve_python(explicit) -> Path:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Deterministic golden capture of one OpenSRM revision.")
+    ap = argparse.ArgumentParser(description="Deterministic golden capture of one OneSRM revision.")
     ap.add_argument("--repo", default=str(CANONICAL),
                     help="checkout/worktree to capture (default: $OPENSRM_REPO, else "
                          "/opt/data/opensrm-repo). Drives the app AND the seed script.")
@@ -1242,7 +1242,7 @@ def main() -> int:
     global REPO, PY
     REPO = Path(args.repo).resolve()
     if not (REPO / "app" / "app.py").exists():
-        print(f"--repo {REPO} has no app/app.py — not an OpenSRM checkout")
+        print(f"--repo {REPO} has no app/app.py — not an OneSRM checkout")
         return 2
     PY = resolve_python(args.python)
     rev = git_rev(REPO)

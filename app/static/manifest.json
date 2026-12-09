@@ -1,6 +1,6 @@
 {
-  "name": "OpenSRM — Student Attendance",
-  "short_name": "OpenSRM",
+  "name": "OneSRM — Student Attendance",
+  "short_name": "OneSRM",
   "description": "Self-hosted attendance dashboard for the SRM Student Portal",
   "start_url": "/",
   "scope": "/",

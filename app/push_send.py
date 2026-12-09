@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pywebpush import WebPushException, webpush
 
-log = logging.getLogger("opensrm.push")
+log = logging.getLogger("onesrm.push")
 
 SEND_TIMEOUT = 5.0          # seconds per push-service POST
 DEFAULT_WORKERS = 8         # matches gunicorn --threads 8; period-boundary burst
@@ -67,8 +67,8 @@ def _record(job, seconds):
         cls = "error"
     else:
         cls = "retryable"
-    metrics.inc("opensrm_push_send_total", outcome=cls)
-    metrics.observe("opensrm_push_send_duration_seconds", seconds, outcome=cls)
+    metrics.inc("onesrm_push_send_total", outcome=cls)
+    metrics.observe("onesrm_push_send_duration_seconds", seconds, outcome=cls)
 
 
 def _send_one_inner(job):

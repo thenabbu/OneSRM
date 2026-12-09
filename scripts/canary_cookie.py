@@ -2,7 +2,7 @@
 """Cookie helper for scripts/canary_sync.sh: mint / check / drop.
 
 Runs inside the container by default
-(`docker exec opensrm python /app/scripts/canary_cookie.py <op> <arg>`) or
+(`docker exec onesrm python /app/scripts/canary_cookie.py <op> <arg>`) or
 locally with DATA_DIR pointed at a test DB. The netid and token are always
 ARGUMENTS — nothing identity-bearing is ever committed.
 

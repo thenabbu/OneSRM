@@ -1,4 +1,4 @@
-# Diagrams — how OpenSRM diagrams are built
+# Diagrams — how OneSRM diagrams are built
 
 Every diagram in this repo is a **pre-rendered image committed next to its
 source**, never a GitHub-rendered mermaid block. This document is the
@@ -80,7 +80,7 @@ row:
   persistence as a **persistent volume** so the DB never reads as ephemeral
   container storage.
 
-**Skin** — openSRM tokens (from DESIGN.md Appendix A; `python3` oklch→sRGB):
+**Skin** — oneSRM tokens (from DESIGN.md Appendix A; `python3` oklch→sRGB):
 
 | Role | Hex / value | Source |
 |---|---|---|

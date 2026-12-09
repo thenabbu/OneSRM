@@ -23,7 +23,7 @@ unknown slug = logged warning + ignored, unset = DEFAULT_FEATURES.
 import logging
 import os
 
-log = logging.getLogger("opensrm.scope")
+log = logging.getLogger("onesrm.scope")
 
 # copied from fixtures/ops.json - keep in sync with the WSDL if it ever moves
 OPS = {

@@ -16,7 +16,7 @@ import time
 from . import metrics
 from .db import insert_usage_event, prune_usage_events
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 _usage_prune_lock = threading.Lock()
@@ -86,10 +86,10 @@ def _track(event, target="", detail="", user=""):
         # a LAN-served dashboard. Keeping the banned name and weakening the
         # guard to fit a hashed value would remove the guard's whole point;
         # `uid` reads as an opaque handle and cannot be mistaken for a netid.
-        metrics.inc("opensrm_events_total", event=event, uid=u,
+        metrics.inc("onesrm_events_total", event=event, uid=u,
                     target=(target or "none")[:24])
         if user:
-            metrics.inc("opensrm_active_users_total", uid=u)
+            metrics.inc("onesrm_active_users_total", uid=u)
     except Exception:
         pass
 

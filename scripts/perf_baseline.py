@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OpenSRM frontend performance baseline — smoothness campaign, Phase 0.
+"""OneSRM frontend performance baseline — smoothness campaign, Phase 0.
 
 Measures the seeded dashboard under fixed CPU + network throttling so every
 later phase has real numbers to compare against. Run from the worktree root:
@@ -366,7 +366,7 @@ def run_shots(browser, base, token, shots_dir):
         pg = ctx.new_page()
         pg.goto(base + "/login", wait_until="networkidle")
         pg.wait_for_timeout(400)
-        assert "OpenSRM" in pg.title(), pg.title()
+        assert "OneSRM" in pg.title(), pg.title()
         f = shots_dir / f"baseline-{vp}-login.png"
         pg.screenshot(path=str(f))
         names.append(f.name)
@@ -435,7 +435,7 @@ def render_md(res, sha, branch, browser_ver, shot_names, shots_dir):
     IST = timezone(timedelta(hours=5, minutes=30))
     now = datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
     L = []
-    L.append("# OpenSRM frontend perf baseline")
+    L.append("# OneSRM frontend perf baseline")
     L.append("")
     L.append(f"Measured {now} on branch `{branch}` @ `{sha}` — Chromium "
              f"{browser_ver}. Throttle: {CPU_NOTE}; {NET_NOTE}.")

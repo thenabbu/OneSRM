@@ -1,8 +1,13 @@
+# Pinned so moving this directory can never remount an empty volume.
+# Deliberately NOT renamed: it prefixes all seven volumes; rename it only
+# with a verified volume copy (runbook step 5).
+name: opensrm
+
 services:
-  opensrm:
+  onesrm:
     build:
       context: .
-    image: opensrm:dev
+    image: onesrm:dev
     volumes:
       - ./app:/app/app
     environment:

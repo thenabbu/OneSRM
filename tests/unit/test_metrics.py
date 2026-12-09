@@ -61,17 +61,17 @@ def t_thread_safety():
 
     def worker():
         for _ in range(500):
-            M.inc("opensrm_sync_total", pipeline="http", result="ok", error="")
-            M.observe("opensrm_sync_duration_seconds", 0.01, pipeline="http")
+            M.inc("onesrm_sync_total", pipeline="http", result="ok", error="")
+            M.observe("onesrm_sync_duration_seconds", 0.01, pipeline="http")
 
     ts = [threading.Thread(target=worker) for _ in range(8)]
     for t in ts:
         t.start()
     for t in ts:
         t.join()
-    got = M.get("opensrm_sync_total", pipeline="http", result="ok", error="")
+    got = M.get("onesrm_sync_total", pipeline="http", result="ok", error="")
     assert got == 4000, f"8x500 incs must total 4000, got {got}"
-    assert M.hist_count("opensrm_sync_duration_seconds", pipeline="http") == 4000,         f"8x500 observes must total 4000, got {M.hist_count('opensrm_sync_duration_seconds', pipeline='http')}"
+    assert M.hist_count("onesrm_sync_duration_seconds", pipeline="http") == 4000,         f"8x500 observes must total 4000, got {M.hist_count('onesrm_sync_duration_seconds', pipeline='http')}"
 
 
 # ── sync outcome + duration via a stubbed fetch (never the network) ──────
@@ -87,9 +87,9 @@ def t_sync_counter_http_ok():
     finally:
         H.fetch = orig
     assert res.get("ok"), res
-    got = M.get("opensrm_sync_total", pipeline="http", result="ok", error="")
+    got = M.get("onesrm_sync_total", pipeline="http", result="ok", error="")
     assert got == 1, f"pipeline=http result=ok must be 1, got {got}"
-    d = M.hist_count("opensrm_sync_duration_seconds", pipeline="http")
+    d = M.hist_count("onesrm_sync_duration_seconds", pipeline="http")
     assert d == 1, f"duration timer must have 1 observation, got {d}"
 
 
@@ -104,9 +104,9 @@ def t_sync_counter_error_class():
     finally:
         H.fetch = orig
     assert not res.get("ok"), res
-    got = M.get("opensrm_sync_total", pipeline="http", result="error", error="auth")
+    got = M.get("onesrm_sync_total", pipeline="http", result="error", error="auth")
     assert got == 1, f"error class auth must be counted, got {got}"
-    other = M.get("opensrm_sync_total", pipeline="http", result="error", error="other")
+    other = M.get("onesrm_sync_total", pipeline="http", result="error", error="other")
     assert other == 0, f"no sync may fall into class other, got {other}"
 
     # typed results: kind (the KIND_STATUS vocabulary) wins as the label
@@ -118,7 +118,7 @@ def t_sync_counter_error_class():
     finally:
         H.fetch = orig
     assert not res.get("ok"), res
-    got = M.get("opensrm_sync_total", pipeline="http", result="error", error="bad_credentials")
+    got = M.get("onesrm_sync_total", pipeline="http", result="error", error="bad_credentials")
     assert got == 1, f"typed kind must win as the error label, got {got}"
 
 
@@ -144,7 +144,7 @@ def t_sync_counter_playwright():
         H.fetch, A._fetch_rich_optimized = orig_fetch, orig_pw
         A._portal_ok()
     assert not res.get("ok"), res
-    got = M.get("opensrm_sync_total", pipeline="playwright", result="error", error="captcha")
+    got = M.get("onesrm_sync_total", pipeline="playwright", result="error", error="captcha")
     assert got == 1,         f"HttpScraperError fallback must record pipeline=playwright error=captcha, got {got}"
 
 
@@ -156,7 +156,7 @@ def t_scrape_lock_rejection():
     finally:
         A._scrape_lock.release()
     assert "Sync in progress" in res.get("error", ""), res
-    got = M.get("opensrm_scrape_lock_rejections_total", op="sync")
+    got = M.get("onesrm_scrape_lock_rejections_total", op="sync")
     assert got == 1, f"a busy scrape lock must be counted, got {got}"
 
 
@@ -168,20 +168,20 @@ def t_preflight_fates():
         H._make_opener = lambda: (object(), object())
         H._prepare = lambda *a, **k: {"ocr": ""}          # OCR produces nothing
         H.preflight("zz9995")
-        assert M.get("opensrm_preflight_total", outcome="wasted") == 1,             "empty-OCR preflight must count as wasted"
+        assert M.get("onesrm_preflight_total", outcome="wasted") == 1,             "empty-OCR preflight must count as wasted"
         H._prepare = lambda *a, **k: {"ocr": "1234"}
         H.preflight("zz9995")
-        assert M.get("opensrm_preflight_total", outcome="ready") == 1,             "stored warm login must count as ready"
+        assert M.get("onesrm_preflight_total", outcome="ready") == 1,             "stored warm login must count as ready"
     finally:
         H._route, H._make_opener, H._prepare = orig
     H._PREFLIGHT["zz9995"] = {"opener": object(), "jar": object(),
                               "ctx": {"ocr": "1234"}, "ts": time.time()}
     assert H.take_preflight("zz9995") is not None, "fresh entry must be consumed"
-    assert M.get("opensrm_preflight_total", outcome="consumed") == 1,         "fresh take must count as consumed"
+    assert M.get("onesrm_preflight_total", outcome="consumed") == 1,         "fresh take must count as consumed"
     H._PREFLIGHT["zz9995"] = {"opener": object(), "jar": object(),
                               "ctx": {"ocr": "1234"}, "ts": time.time() - 999}
     assert H.take_preflight("zz9995") is None, "stale entry must be dropped"
-    assert M.get("opensrm_preflight_total", outcome="wasted") == 2,         "stale take must count as wasted (stored but never consumed)"
+    assert M.get("onesrm_preflight_total", outcome="wasted") == 2,         "stale take must count as wasted (stored but never consumed)"
     H._PREFLIGHT.pop("zz9995", None)
 
 
@@ -211,7 +211,7 @@ def t_parse_empty():
         A.parse_attendance = lambda html: {"courses": []}
         res = H.fetch("zz9994", "pw", helpers, cold=False)
         assert res.get("ok") is False and "Attendance page" in res.get("error", ""), res
-        got = M.get("opensrm_parse_empty_total", page="attendance", pipeline="http")
+        got = M.get("onesrm_parse_empty_total", page="attendance", pipeline="http")
         assert got == 1, f"attendance parse-empty must be counted, got {got}"
 
         # attendance parses, marks page parses to nothing -> sync ok, counter fires
@@ -219,7 +219,7 @@ def t_parse_empty():
         A.parse_marks = lambda html: ([], {})
         res = H.fetch("zz9994", "pw", helpers, cold=False)
         assert res.get("ok") is True, res
-        got = M.get("opensrm_parse_empty_total", page="marks", pipeline="http")
+        got = M.get("onesrm_parse_empty_total", page="marks", pipeline="http")
         assert got == 1, f"marks parse-empty must be counted, got {got}"
     finally:
         for k, v in saved.items():
@@ -231,7 +231,7 @@ def t_parse_empty():
 # ── /internal/metrics auth: unset = off, bare 401, secret works ──────────
 def t_metrics_auth():
     cap = _Cap()
-    logging.getLogger("opensrm.metrics").addHandler(cap)
+    logging.getLogger("onesrm.metrics").addHandler(cap)
     cl = A.app.test_client()
     old = os.environ.pop("METRICS_SECRET", None)
     try:
@@ -249,20 +249,20 @@ def t_metrics_auth():
         assert r.status_code == 401 and r.data == b"", \
             f"non-ASCII token must fail closed as bare 401 (audit #16 class): got {r.status_code}"
         M.reset()
-        M.inc("opensrm_sync_total", pipeline="http", result="ok", error="")
+        M.inc("onesrm_sync_total", pipeline="http", result="ok", error="")
         r = cl.get("/internal/metrics", headers={"X-Metrics-Token": "s3kr3t-metrics"})
         assert r.status_code == 200, f"valid token -> 200, got {r.status_code}"
         body = r.data.decode()
-        assert "# TYPE opensrm_sync_total counter" in body, body[:300]
-        assert 'opensrm_sync_total{error="",pipeline="http",result="ok"} 1' in body, body[:300]
-        assert "opensrm_portal_cooldown_seconds" in body, "cooldown gauge must render"
+        assert "# TYPE onesrm_sync_total counter" in body, body[:300]
+        assert 'onesrm_sync_total{error="",pipeline="http",result="ok"} 1' in body, body[:300]
+        assert "onesrm_portal_cooldown_seconds" in body, "cooldown gauge must render"
         assert r.headers["Content-Type"].startswith("text/plain"), r.headers["Content-Type"]
     finally:
         if old is None:
             os.environ.pop("METRICS_SECRET", None)
         else:
             os.environ["METRICS_SECRET"] = old
-        logging.getLogger("opensrm.metrics").removeHandler(cap)
+        logging.getLogger("onesrm.metrics").removeHandler(cap)
     hits = [r for r in cap.records if "metrics auth failed" in r.getMessage()]
     assert hits, "every metrics auth failure must log a WARNING with its reason"
 
@@ -282,7 +282,7 @@ def t_usage_retention():
     c.commit(); c.close()
 
     cap = _Cap()
-    logging.getLogger("opensrm").addHandler(cap)
+    logging.getLogger("onesrm").addHandler(cap)
     try:
         A._usage_prune_last = 0.0
         A._track("retention_probe")
@@ -330,14 +330,14 @@ def t_usage_retention():
             f"USAGE_EVENTS_RETENTION_DAYS=30 must keep 10d and drop 40d: {rows}"
     finally:
         os.environ.pop("USAGE_EVENTS_RETENTION_DAYS", None)
-        logging.getLogger("opensrm").removeHandler(cap)
+        logging.getLogger("onesrm").removeHandler(cap)
         A._usage_prune_last = 0.0
 
 
 # ── every >=400 status line carries error= (the logging-gap rule) ────────
 def t_status_line_reasons():
     cap = _Cap()
-    logging.getLogger("opensrm.http").addHandler(cap)
+    logging.getLogger("onesrm.http").addHandler(cap)
     cl = A.app.test_client()
     try:
         r404 = cl.get("/definitely-not-a-route")
@@ -350,7 +350,7 @@ def t_status_line_reasons():
         assert rtick.status_code == 401 and rtick.data == b"", \
             (rtick.status_code, rtick.data)
     finally:
-        logging.getLogger("opensrm.http").removeHandler(cap)
+        logging.getLogger("onesrm.http").removeHandler(cap)
     lines = [r for r in cap.records if r.getMessage() == "request"
              and getattr(r, "kv", {}).get("status", 0) >= 400]
     assert len(lines) >= 4, f"expected >=4 status lines, got {len(lines)}"

@@ -13,7 +13,7 @@ GH=${GH:-/opt/data/home/bin/gh}
 sha=${1:-$(git rev-parse HEAD)}
 timeout_s=${2:-900}
 interval=${3:-15}
-REPO=${REPO:-thenabbu/OpenSRM}
+REPO=${REPO:-thenabbu/OneSRM}
 
 start=$(date +%s)
 while :; do

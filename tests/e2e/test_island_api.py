@@ -99,7 +99,7 @@ def check_authenticated(token, label):
 
 def find_db(data_dir):
     """The DB that actually holds sessions. Do not assume a filename: the
-    real store here is srm.db, and an empty opensrm.sqlite3 also exists in the
+    real store here is srm.db, and an empty onesrm.sqlite3 also exists in the
     same dir, so pick by table presence, not by name."""
     for cand in sorted(os.listdir(data_dir)):
         path = os.path.join(data_dir, cand)

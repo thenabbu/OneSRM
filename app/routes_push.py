@@ -41,7 +41,7 @@ from .portal.parsers.common import _group_key
 from .reqctx import _client_ip
 from .views.attendance import _bare
 
-log = logging.getLogger("opensrm")
+log = logging.getLogger("onesrm")
 
 
 def _db_path():
@@ -54,7 +54,7 @@ def _db_path():
 PUSH_TICK_HEADER = "X-Push-Tick"
 TICK_DEADLINE_S = 20.0       # the oclab cron caller gives up at 25s (curl -m 25); keep 5s margin
 STALE_CLAIM_S = 120          # claims older than this with no outcome -> orphaned
-log_push = logging.getLogger("opensrm.push")
+log_push = logging.getLogger("onesrm.push")
 
 
 def _push_conf():
@@ -241,7 +241,7 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
 
 def push_tick():
     """The every-minute tick scheduler fires this — plain cron on oclab
-    (`/etc/cron.d/opensrm-push-tick`, source in ops/oclab/; see docs/push.md).
+    (`/etc/cron.d/onesrm-push-tick`, source in ops/oclab/; see docs/push.md).
     Secret header, no session; wrong/missing secret => bare 401 with
     no detail (nothing to probe)."""
     conf = _push_conf()
@@ -264,9 +264,9 @@ def push_tick():
     try:
         res = _run_tick(conf=conf)
     except Exception:
-        metrics.inc("opensrm_push_tick_total", outcome="error")
+        metrics.inc("onesrm_push_tick_total", outcome="error")
         raise
-    metrics.inc("opensrm_push_tick_total", outcome="ok")
+    metrics.inc("onesrm_push_tick_total", outcome="ok")
     _PUSH_TICK_LAST_OK["ts"] = time.time()
     return res
 
@@ -409,7 +409,7 @@ def push_test():
     test_id = secrets.token_hex(16)
     push_store.record_event(netid, "test_push", test_id)   # count BEFORE sending
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    payload = {"title": "OpenSRM test",
+    payload = {"title": "OneSRM test",
                "body": f"Test notification · {now:%H:%M}",
                "tag": f"test-{test_id}", "test_id": test_id, "url": "/"}
     job = push_send.send_one({"sub": subs[0], "payload": payload, "ttl": 600})

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/architecture.html — OpenSRM data flow, rev3 (geometry from boxes).
+"""Generate docs/architecture.html — OneSRM data flow, rev3 (geometry from boxes).
 
 Rev2 wrote every arrow path by hand (`M 456,176 H 432 Q 424,176 …`) for the
 pre-SCOPE node layout. When SCOPE was added the nodes moved and those numbers
@@ -23,7 +23,7 @@ Rev3 derives everything instead:
 
 Layout: two zones by tier (browser | container), sources along one row inside
 the container, the store the single terminal node bottom right.
-Dials: doc-inline 1040x640 · balanced · mixed. Skin: openSRM (unchanged).
+Dials: doc-inline 1040x640 · balanced · mixed. Skin: oneSRM (unchanged).
 
 Regen: python3 scripts/build_arch_diagram.py docs/architecture.html
        python3 <diagram-design skill>/scripts/export_png.py docs/architecture.html docs/architecture.png 2
@@ -383,7 +383,7 @@ def render(pending):
 </defs>''')
 
     for zx, zy, zw, zh, label in ((16, 80, 248, 112, "YOUR DEVICE"),
-                                  (320, 80, 696, 528, "OPENSRM · GUNICORN + FLASK + PREACT")):
+                                  (320, 80, 696, 528, "ONESRM · GUNICORN + FLASK + PREACT")):
         lw = math.ceil(text_w(label, 8, mono=True) * 1.1) + 16
         add(f'<rect x="{zx}" y="{zy}" width="{zw}" height="{zh}" rx="8" fill="rgba(255,255,255,0.02)" stroke="{RULE_A}" stroke-width="0.8"/>')
         add(f'<rect x="{zx+8}" y="{zy+2}" width="{lw}" height="12" rx="2" fill="{PAPER}"/>')
@@ -470,7 +470,7 @@ def render(pending):
     return "\n".join(out)
 
 
-DESC = ("Your browser reaches the OpenSRM container through the Cloudflare edge, and loads a Preact "
+DESC = ("Your browser reaches the OneSRM container through the Cloudflare edge, and loads a Preact "
         "island bundle that hydrates one panel inside each server-rendered page. Inside the container, "
         "Flask routes hand work to two independent sources: the portal pipeline, which fetches the SRM "
         "student portal directly or through the optional egress proxy, and the SCOPE client, which "
@@ -481,13 +481,13 @@ DESC = ("Your browser reaches the OpenSRM container through the Cloudflare edge,
 PAGE = '''<!doctype html>
 <!-- source of truth for docs/architecture.png — every connector is derived from the box
      coordinates in NODES and gated by build() before this file is written.
-     dials: doc-inline 1040x640 · balanced · mixed · skin: openSRM (DESIGN.md Appendix A)
+     dials: doc-inline 1040x640 · balanced · mixed · skin: oneSRM (DESIGN.md Appendix A)
      regen: python3 scripts/build_arch_diagram.py docs/architecture.html
             python3 <diagram-design skill>/scripts/export_png.py docs/architecture.html docs/architecture.png 2 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>OpenSRM — data flow architecture</title>
+<title>OneSRM — data flow architecture</title>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   body { margin:0; background:%(paper)s; color:%(ink)s; font-family:%(sans)s; }
@@ -501,11 +501,11 @@ PAGE = '''<!doctype html>
 </head>
 <body>
 <div class="wrap">
-  <div class="eyebrow">OpenSRM · internals</div>
+  <div class="eyebrow">OneSRM · internals</div>
   <h1>Two sources, one store — how a sync flows</h1>
   <div class="diagram-container">
     <svg viewBox="0 0 %(w)d %(h)d" width="%(w)d" height="%(h)d" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg">
-      <title id="arch-title">OpenSRM data flow — portal and SCOPE into one store</title>
+      <title id="arch-title">OneSRM data flow — portal and SCOPE into one store</title>
       <desc id="arch-desc">%(desc)s</desc>
 %(body)s
     </svg>

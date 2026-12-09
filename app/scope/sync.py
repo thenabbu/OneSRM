@@ -22,7 +22,7 @@ from app.db import save_scope_session, user_scope, user_scope_data, write_scope_
 from app.scope.client import ScopeAuthError, ScopeError, ScopeTransportError, data_op, login
 from app.scope.ops import enabled_features, ops_for
 
-log = logging.getLogger("opensrm.scope")
+log = logging.getLogger("onesrm.scope")
 
 PACE_S = 0.0  # no inter-op sleep: the backend self-paces (~25 req/s ceiling measured);
 #              the old 0.5s cost 6.5s per 14-op pass and bought nothing. Kept as a
@@ -235,9 +235,9 @@ def _fetch_pending(pending, sid):
                     # label vocabulary is closed by construction.
                     try:
                         from .. import metrics
-                        metrics.observe("opensrm_scope_op_duration_seconds",
+                        metrics.observe("onesrm_scope_op_duration_seconds",
                                         time.monotonic() - t_op, op=op)
-                        metrics.inc("opensrm_scope_op_total", op=op, outcome=kind)
+                        metrics.inc("onesrm_scope_op_total", op=op, outcome=kind)
                     except Exception:
                         pass
             with guard:
@@ -392,8 +392,8 @@ def _record_sync_phase(phase, seconds, ops):
     """
     try:
         from .. import metrics
-        metrics.observe("opensrm_sync_phase_duration_seconds", seconds, phase=phase)
-        metrics.inc("opensrm_sync_phase_ops_total", phase=phase,
+        metrics.observe("onesrm_sync_phase_duration_seconds", seconds, phase=phase)
+        metrics.inc("onesrm_sync_phase_ops_total", phase=phase,
                     bucket="0" if ops == 0 else "1-3" if ops <= 3 else "4+")
     except Exception:
         pass

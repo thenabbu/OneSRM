@@ -1,6 +1,6 @@
 # Architecture
 
-How OpenSRM is put together: the server, the client, the data path, and the
+How OneSRM is put together: the server, the client, the data path, and the
 rules that keep it from leaking data between students. Read this before you
 change the client. `DESIGN.md` governs how it looks; this file governs how it
 works.
@@ -163,7 +163,7 @@ make that work, and all three are required:
 1. **The precache.** The service worker precaches `dist/assets/*` and the
    manifest. These are content-hashed, so cache-first is safe.
 2. **The shells.** `warmShells()` (`web/src/session/shell.ts`) fetches
-   `/shell/<panel>` for each panel and stores them in the `opensrm-shell`
+   `/shell/<panel>` for each panel and stores them in the `onesrm-shell`
    cache. A shell is the panel's real markup with every personal value blanked
    server-side.
 3. **The ladder.** A navigation is network-first. When the network fails, the
@@ -200,7 +200,7 @@ follow, and every one of them is enforced somewhere you can point at:
    makes offline work. They are in IndexedDB, never in the HTTP cache, and a
    second student's netid misses the key.
 4. **`/logout` wipes everything.** It deletes every cache this origin wrote —
-   `CACHE_NAME`, `workbox-precache*` and `opensrm-shell` — and unsubscribes
+   `CACHE_NAME`, `workbox-precache*` and `onesrm-shell` — and unsubscribes
    this device's push subscription. An allow-list of caches to keep is a bug:
    the shells are what let the next student load a panel offline. The only
    caches that survive are ones this origin did not write.

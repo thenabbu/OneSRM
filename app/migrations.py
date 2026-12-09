@@ -1,4 +1,4 @@
-"""Versioned database migration system for OpenSRM.
+"""Versioned database migration system for OneSRM.
 
 Usage:
     from migrations import migrate_db
@@ -17,7 +17,7 @@ import sqlite3
 import time
 from typing import Callable
 
-log = logging.getLogger("opensrm.migrations")
+log = logging.getLogger("onesrm.migrations")
 
 _registry: list[dict] = []
 
