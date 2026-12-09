@@ -64,7 +64,7 @@ FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd3190
 # and the chromium symlink below (0 = the shipped default).
 ARG WITH_PLAYWRIGHT=0
 
-LABEL org.opencontainers.image.title="OpenSRM" \
+LABEL org.opencontainers.image.title="OneSRM" \
       org.opencontainers.image.description="Self-hosted attendance dashboard for the SRM Student Portal" \
       org.opencontainers.image.url="https://github.com/thenabbu/OpenSRM" \
       org.opencontainers.image.source="https://github.com/thenabbu/OpenSRM" \

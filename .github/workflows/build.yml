@@ -325,6 +325,30 @@ jobs:
           # shellcheck disable=SC2086  # deliberate: both are lists of arguments
           docker buildx imagetools create $TAGARGS $SRCARGS
 
+      # Dual-publish: the same manifest list, named on the new package. This is
+      # a registry-side copy of the digests that were just created - no rebuild,
+      # no second push of layers. Until a deploy points at onesrm, nothing reads
+      # these tags; a failure here cannot affect the opensrm package.
+      - name: Mirror the release tags onto the onesrm package
+        env:
+          TAGS: ${{ needs.meta.outputs.tags }}
+        working-directory: /tmp/digests
+        run: |
+          set -eu
+          MIRROR=""
+          while IFS= read -r t; do
+            [ -n "$t" ] || continue
+            MIRROR="$MIRROR -t ${t/ghcr.io\/thenabbu\/opensrm/ghcr.io\/thenabbu\/onesrm}"
+          done <<< "$TAGS"
+          SRCARGS=""
+          for f in *; do
+            [ -f "$f" ] || continue
+            SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
+          done
+          echo "mirror:$MIRROR"
+          # shellcheck disable=SC2086  # deliberate: a list of arguments
+          docker buildx imagetools create $MIRROR $SRCARGS
+
       # A green merge only proves the API accepted it. Read the artifact.
       - name: Verify the published manifest carries both architectures
         run: |
@@ -385,6 +409,9 @@ jobs:
           echo "sources:$SRCARGS"
           # shellcheck disable=SC2086  # deliberate: a list of arguments
           docker buildx imagetools create -t "ghcr.io/thenabbu/opensrm:$SHA_TAG" -t "ghcr.io/thenabbu/opensrm:dev" $SRCARGS
+          # Dual-publish the staging manifest on the new package name too.
+          # shellcheck disable=SC2086  # deliberate: a list of arguments
+          docker buildx imagetools create -t "ghcr.io/thenabbu/onesrm:$SHA_TAG" -t "ghcr.io/thenabbu/onesrm:dev" $SRCARGS
 
       - name: Verify the dev image carries both architectures
         env:
