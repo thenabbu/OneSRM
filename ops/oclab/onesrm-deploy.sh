@@ -33,7 +33,7 @@ PUBLIC_URL=https://srm.200871.xyz
 DEV_HEALTH_URL=https://srm-dev.200871.xyz/healthz
 DEV_PUBLIC_URL=https://srm-dev.200871.xyz
 SNAP_DIR=/docker/onesrm/snapshots
-REPO=thenabbu/OpenSRM
+REPO=thenabbu/OneSRM
 
 read -r -a ARGS <<< "${SSH_ORIGINAL_COMMAND:-}"
 VERB=${ARGS[0]:-}

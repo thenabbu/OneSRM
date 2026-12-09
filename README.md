@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://srm.200871.xyz"><img src="https://img.shields.io/badge/live-srm.200871.xyz-4f46e5?style=flat-square" alt="Live instance"></a>
-  <a href="https://github.com/thenabbu/OpenSRM/actions/workflows/tests.yml"><img src="https://github.com/thenabbu/OpenSRM/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/thenabbu/OneSRM/actions/workflows/tests.yml"><img src="https://github.com/thenabbu/OneSRM/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+"></a>
 </p>

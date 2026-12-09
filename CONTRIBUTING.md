@@ -7,7 +7,7 @@ Thanks for wanting to help! This guide gets you from clone to merged PR.
 ### Option A: Docker (easiest)
 
 ```bash
-git clone https://github.com/thenabbu/OpenSRM.git
+git clone https://github.com/thenabbu/OneSRM.git
 cd OpenSRM
 docker compose up -d
 # Access at http://localhost:8083
@@ -16,7 +16,7 @@ docker compose up -d
 ### Option B: Local dev (venv)
 
 ```bash
-git clone https://github.com/thenabbu/OpenSRM.git
+git clone https://github.com/thenabbu/OneSRM.git
 cd OpenSRM
 uv venv .venv && source .venv/bin/activate
 uv sync --frozen --extra browser
@@ -93,7 +93,7 @@ scripts/pr_image.sh login-shot.png
 
 That uploads to the rolling `assets` release and prints a markdown line to
 paste into the body:
-`![login-shot](https://github.com/thenabbu/OpenSRM/releases/download/assets/login-shot.png)`.
+`![login-shot](https://github.com/thenabbu/OneSRM/releases/download/assets/login-shot.png)`.
 In the browser, dragging an image into the body box does the same thing with
 GitHub's own attachment store. Same URL, no repo bytes, works in issues too.
 
