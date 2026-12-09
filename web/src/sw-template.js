@@ -1,4 +1,4 @@
-/* OpenSRM service worker — GENERATED. Do not edit app/static/sw.js by hand.
+/* OneSRM service worker — GENERATED. Do not edit app/static/sw.js by hand.
  *
  * Source: web/src/sw-template.js · built by web/workbox-config.js (workbox-build
  * injectManifest) during `pnpm build`. Edit the template, then rebuild.
@@ -218,7 +218,7 @@ registerRoute(
 // Offline ladder: /__snap/<owner>/<panel> → /shell/<panel> → /shell/dashboard →
 // /shell/ → generic 503.
 const OFFLINE_503 = new Response(
-  '<html><body style="background:#111;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center"><div><h1>OpenSRM</h1><p>You are offline and this device has no saved copy yet.</p><p>Connect to the internet and open the site once to enable offline access.</p></div></body></html>',
+  '<html><body style="background:#111;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center"><div><h1>OneSRM</h1><p>You are offline and this device has no saved copy yet.</p><p>Connect to the internet and open the site once to enable offline access.</p></div></body></html>',
   { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
 );
 
@@ -387,7 +387,7 @@ async function handlePush(event) {
   try {
     data = event.data ? event.data.json() : {};
   } catch (err) {
-    data = { title: 'OpenSRM', body: event.data ? event.data.text() : '' };
+    data = { title: 'OneSRM', body: event.data ? event.data.text() : '' };
   }
   const opts = {
     body: data.body || '',
@@ -398,7 +398,7 @@ async function handlePush(event) {
                                           // alpha-defined, circle-mask safe
     data: { url: data.url || '/' }
   };
-  const shown = self.registration.showNotification(data.title || 'OpenSRM', opts);
+  const shown = self.registration.showNotification(data.title || 'OneSRM', opts);
   let receipt = null;
   if (data.test_id) {
     receipt = shown.then(() => fetch('/api/push/receipt', {

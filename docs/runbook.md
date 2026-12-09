@@ -1,6 +1,6 @@
 # Runbook — build, deploy, rollback, restore, rotate, damp
 
-Operator guide for a self-hosted OpenSRM. The infrastructure claims below were
+Operator guide for a self-hosted OneSRM. The infrastructure claims below were
 re-verified live on **2026-11-22** against the oclab VPS (`ssh oracle`); re-run
 the command next to a claim before trusting it after any infra change.
 
@@ -387,7 +387,7 @@ origin/main -- app/state.py app/app.py`).
 Operator guidance:
 
 - The log line `portal cooldown N min after M consecutive fails` is the
-  alarm — it means the portal itself is failing, not OpenSRM. Check the
+  alarm — it means the portal itself is failing, not OneSRM. Check the
   portal in a browser before touching anything.
 - Do **not** restart the container to "clear" it: the state is in-memory so a
   restart clears it, but you then immediately re-arm it while the portal is

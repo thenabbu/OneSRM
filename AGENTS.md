@@ -1,4 +1,4 @@
-# AGENTS.md — repo facts (OpenSRM)
+# AGENTS.md — repo facts (OneSRM)
 
 Flask monolith that scrapes the SRM student portal over pure HTTP and renders
 attendance / marks / timetable dashboards. Jinja templates + a **pre-compiled**

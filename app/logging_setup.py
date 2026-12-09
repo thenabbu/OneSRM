@@ -1,4 +1,4 @@
-"""Structured logging setup for OpenSRM.
+"""Structured logging setup for OneSRM.
 
 Call once at startup:
     from logging_setup import setup_logging
@@ -84,7 +84,7 @@ class NtfyHandler(logging.Handler):
             return
         self._last = now
         try:
-            msg = f"OpenSRM {record.levelname} {record.name}: {_scrub(record.getMessage())}"
+            msg = f"OneSRM {record.levelname} {record.name}: {_scrub(record.getMessage())}"
             if hasattr(record, "kv"):
                 # an alert that says only "request" tells nothing — the kv
                 # (path/status/error) IS the cause the tripwire exists for

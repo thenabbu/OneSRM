@@ -122,7 +122,7 @@ export type OutboxRow = {
   form: Record<string, string>;     // the exact POST body that was typed
 };
 
-export class OpenSRMDB extends Dexie {
+export class OneSRMDB extends Dexie {
   attendance!: Table<Row, [string, string]>;
   marks!: Table<Row, [string, string]>;
   timetable!: Table<Row, [string, string]>;
@@ -152,7 +152,7 @@ export class OpenSRMDB extends Dexie {
   }
 }
 
-export const db = new OpenSRMDB();
+export const db = new OneSRMDB();
 
 export const PANELS = Object.keys(RECORD_SCHEMA) as Panel[];
 

@@ -1,6 +1,6 @@
 # Security Policy
 
-OpenSRM holds your SRM password so it can log in for you. This document
+OneSRM holds your SRM password so it can log in for you. This document
 explains what that means, what we protect and how, and how to report a
 problem. In short: everything sensitive is encrypted or hashed at rest, the
 browser gets a strict policy with zero third-party origins, every limit is

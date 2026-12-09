@@ -1,4 +1,4 @@
-/* OpenSRM compiled-CSS entry (DESIGN §10.1 / §10.16).
+/* OneSRM compiled-CSS entry (DESIGN §10.1 / §10.16).
    Build: scripts/build-css.sh — pinned Tailwind standalone CLI + daisyUI,
    output committed as app/static/app.css, CI re-builds and fails if stale.
    source(none) + explicit @source keeps the output DETERMINISTIC: editing

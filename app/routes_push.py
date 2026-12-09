@@ -409,7 +409,7 @@ def push_test():
     test_id = secrets.token_hex(16)
     push_store.record_event(netid, "test_push", test_id)   # count BEFORE sending
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    payload = {"title": "OpenSRM test",
+    payload = {"title": "OneSRM test",
                "body": f"Test notification · {now:%H:%M}",
                "tag": f"test-{test_id}", "test_id": test_id, "url": "/"}
     job = push_send.send_one({"sub": subs[0], "payload": payload, "ttl": 600})

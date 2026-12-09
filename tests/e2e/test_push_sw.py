@@ -114,7 +114,7 @@ with sync_playwright() as p:
 
     # ── test push: receipt POSTs server-side, after showNotification ──
     test_id = "ab" * 16
-    shown2 = push({"title": "OpenSRM test", "body": "Test notification", "tag": f"test-{test_id}",
+    shown2 = push({"title": "OneSRM test", "body": "Test notification", "tag": f"test-{test_id}",
                    "test_id": test_id, "url": "/"})
     check("test push shows notification", len(shown2) == 1, json.dumps(shown2))
     from app import push_store as S
@@ -129,7 +129,7 @@ with sync_playwright() as p:
     # ── malformed payload: still notifies (Safari revokes without visibility) ──
     shown3 = push("this is not json")
     check("malformed push still notifies via text()",
-          len(shown3) == 1 and shown3[0]["title"] == "OpenSRM" and shown3[0]["body"] == "this is not json",
+          len(shown3) == 1 and shown3[0]["title"] == "OneSRM" and shown3[0]["body"] == "this is not json",
           json.dumps(shown3))
 
     # ── notificationclick: closes, then opens the notification's url ──

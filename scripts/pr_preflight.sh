@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pr_preflight.sh — read-only pre-merge checks for OpenSRM.
+# pr_preflight.sh — read-only pre-merge checks for OneSRM.
 # Usage: bash scripts/pr_preflight.sh [--no-fetch]
 # Runs from anywhere inside the checkout. Writes nothing (fetch updates remote refs only).
 set -u
