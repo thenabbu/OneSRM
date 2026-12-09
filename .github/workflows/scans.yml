@@ -213,13 +213,13 @@ jobs:
         with:
           context: .
           load: true
-          tags: opensrm:scan
+          tags: onesrm:scan
           cache-from: type=gha,scope=ci-image
 
       - name: Trivy HIGH/CRITICAL with a fix available
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: opensrm:scan
+          image-ref: onesrm:scan
           format: table
           exit-code: 1 # blocking: a fixable HIGH/CRITICAL CVE fails the merge
           severity: HIGH,CRITICAL

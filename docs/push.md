@@ -124,8 +124,8 @@ The Prometheus rule `OpenSRMPushTickStale` fires when that stamp is more than
 
 | Field | Value |
 |-------|-------|
-| Script | `/usr/local/bin/opensrm-push-tick.sh` (repo: `ops/oclab/opensrm-push-tick.sh`) |
-| Cron file | `/etc/cron.d/opensrm-push-tick` (repo: `ops/oclab/opensrm-push-tick.cron`) |
+| Script | `/usr/local/bin/opensrm-push-tick.sh` (repo: `ops/oclab/onesrm-push-tick.sh`) |
+| Cron file | `/etc/cron.d/opensrm-push-tick` (repo: `ops/oclab/onesrm-push-tick.cron`) |
 | URL | `https://srm.200871.xyz/internal/push/tick` |
 | Method | POST (empty body is fine) |
 | Custom header | `X-Push-Tick: <value of PUSH_TICK_SECRET from /docker/opensrm/.env — never paste it anywhere else>` |
@@ -159,7 +159,7 @@ logged (only a 12-char hash prefix).
 1. Deploy with `PUSH_ENABLED` unset (off). Snapshot live DB + back up
    `docker-compose.yml` first; follow "Prod deploy + smoke" in AGENTS.md.
    Add the env vars to `/docker/opensrm/.env` (keys generated once).
-2. Install `ops/oclab/opensrm-push-tick.sh` and its cron file (see "Tick
+2. Install `ops/oclab/onesrm-push-tick.sh` and its cron file (see "Tick
    scheduler" above); watch logs — `mode: "off"` ticks should show real
    `audited` counts. Compare logged due-list against the real timetable.
 3. `PUSH_ENABLED=1` + `PUSH_DRY_RUN=1` → same audit, claims still not made.

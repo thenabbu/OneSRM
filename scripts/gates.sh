@@ -36,7 +36,7 @@ export PATH
 # excluded from the parity check and from D9 in check_docs.py.
 # Format: name|reason
 read -r -d '' CI_ONLY <<'CIEOF'
-DOCKER_BUILDKIT=1 docker build -t opensrm:ci .|needs a docker daemon and a multi-minute build; CI does this on every PR
+DOCKER_BUILDKIT=1 docker build -t onesrm:ci .|needs a docker daemon and a multi-minute build; CI does this on every PR
 bash scripts/ci_docker_smoke.sh|needs the image built above; CI job "docker"
 bash scripts/ci_upgrade_smoke.sh|needs BOTH images (a published release + the one built above); CI job "docker"
 bash scripts/deploy_gated.sh|touches LIVE prod (snapshot, recreate, rollback) and runs on the lab, never a runner
@@ -232,11 +232,11 @@ else
   # committed tests/golden/v3. --no-screens because PNG bytes encode the
   # capture host's font stack — the same line CI runs, for the same reason.
   # ~2.5 min: it seeds its own DATA_DIR and boots its own gunicorn.
-  # OPENSRM_PY: capture_golden.sh falls back to a bare `python3` when the tree has
+  # ONESRM_PY: capture_golden.sh falls back to a bare `python3` when the tree has
   # no .venv (worktrees never do), and the system python3 has no playwright — the
   # check then "fails" on ModuleNotFoundError before comparing anything.
-  run_step "golden drift (capture_golden.sh --check --no-screens)" OPENSRM_PY="$V/bin/python" \
-    env OPENSRM_PY="$V/bin/python" bash scripts/capture_golden.sh --check --no-screens
+  run_step "golden drift (capture_golden.sh --check --no-screens)" ONESRM_PY="$V/bin/python" \
+    env ONESRM_PY="$V/bin/python" bash scripts/capture_golden.sh --check --no-screens
 fi
 
 finish

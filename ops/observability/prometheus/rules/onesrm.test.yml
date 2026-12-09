@@ -25,7 +25,7 @@ tests:
               job: onesrm
             exp_annotations:
               summary: "OneSRM /internal/metrics unreachable for 5m"
-              description: "up==0 for job onesrm. App down, container restarting, or the scrape token file no longer matches METRICS_SECRET. Check: docker ps + docker logs opensrm; then the secrets/metrics_token file."
+              description: "up==0 for job onesrm. App down, container restarting, or the scrape token file no longer matches METRICS_SECRET. Check: docker ps + docker logs onesrm; then the secrets/metrics_token file."
 
   - interval: 1m
     input_series:
@@ -50,7 +50,7 @@ tests:
               severity: critical
             exp_annotations:
               summary: "No push tick for >10m"
-              description: "onesrm_push_tick_last_success_timestamp_seconds is >300s stale (for 5m). The every-minute tick scheduler is dead or disabled. On oclab, check /etc/cron.d/opensrm-push-tick, the tail of /var/log/opensrm-push-tick.log, and that cron is active."
+              description: "onesrm_push_tick_last_success_timestamp_seconds is >300s stale (for 5m). The every-minute tick scheduler is dead or disabled. On oclab, check /etc/cron.d/onesrm-push-tick, the tail of /var/log/onesrm-push-tick.log, and that cron is active."
 
   - interval: 1m
     input_series:
@@ -208,7 +208,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: "Scrape-lock rejections bursting"
-              description: ">10 sync rejections in 15m (for 5m). The portal call is holding the scrape lock too long or syncs are piling up. Check the p95 duration alert and docker logs opensrm."
+              description: ">10 sync rejections in 15m (for 5m). The portal call is holding the scrape lock too long or syncs are piling up. Check the p95 duration alert and docker logs onesrm."
 
   - interval: 1m
     input_series:
@@ -264,7 +264,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: ">5% of HTTP requests return 5xx for 15m"
-              description: "A handler is raising, not a user typing badly. Check the Errors-by-route panel for which route, then docker logs opensrm for the traceback. NtfyHandler already pages on the first 5xx, so this catches a low-grade but persistent rate."
+              description: "A handler is raising, not a user typing badly. Check the Errors-by-route panel for which route, then docker logs onesrm for the traceback. NtfyHandler already pages on the first 5xx, so this catches a low-grade but persistent rate."
 
   - interval: 1m
     input_series:

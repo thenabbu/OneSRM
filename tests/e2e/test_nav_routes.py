@@ -37,7 +37,7 @@ def seed_full():
 
     The blob comes from tests/_scope_fixture (fabricated, built from the repo's
     own fixtures). It used to import an absolute lab path
-    (/opt/data/missions/opensrm-preact/scripts/capture.py): on CI, and on any
+    (/opt/data/missions/onesrm-preact/scripts/capture.py): on CI, and on any
     clean checkout, that file does not exist, so the block silently did nothing
     and this suite failed on its own precondition.
     """

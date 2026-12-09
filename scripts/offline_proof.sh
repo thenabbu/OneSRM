@@ -52,7 +52,7 @@ _pw_ok() { ls "${1:-}"/*/chrome-headless-shell*/chrome-headless-shell >/dev/null
         || ls "${1:-}"/*/chrome-linux/chrome >/dev/null 2>&1; }
 if ! _pw_ok "$PW"; then PW=/opt/data/cache/scratch/pw-browsers; fi
 export PLAYWRIGHT_BROWSERS_PATH=$PW
-OUT=${OUT:-/opt/data/missions/opensrm-preact/notes/verify/P7-offline.md}
+OUT=${OUT:-/opt/data/missions/onesrm-preact/notes/verify/P7-offline.md}
 PASS=0
 FAIL=0
 
