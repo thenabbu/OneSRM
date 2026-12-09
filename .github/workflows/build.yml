@@ -342,8 +342,15 @@ jobs:
           SRCARGS=""
           for f in *; do
             [ -f "$f" ] || continue
+            # Skip a digest whose source tag is not readable: the historical
+            # package only receives tags from builds that still target it, and
+            # a digest written by an earlier job may have been garbage-collected
+            # or overwritten. A missing digest must not fail the release.
+            docker buildx imagetools inspect "ghcr.io/thenabbu/opensrm@$(cat "$f")" >/dev/null 2>&1 \
+              || { echo "skip: $f not available in the old package"; continue; }
             SRCARGS="$SRCARGS ghcr.io/thenabbu/opensrm@$(cat "$f")"
           done
+          [ -n "$SRCARGS" ] || { echo "nothing to mirror"; exit 0; }
           # shellcheck disable=SC2086  # deliberate: a list of arguments
           docker buildx imagetools create $MIRROR $SRCARGS
 
