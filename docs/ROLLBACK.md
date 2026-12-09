@@ -22,10 +22,10 @@ Boot-time only (it is read once in `AppConfig.from_env()`), so it needs a
 container restart, not a redeploy:
 
 ```bash
-# /docker/opensrm/.env  (or the compose environment)
+# /docker/onesrm/.env  (or the compose environment)
 PREACT_ISLANDS=0
 
-docker compose -f /docker/opensrm/docker-compose.yml up -d opensrm
+docker compose -f /docker/onesrm/docker-compose.yml up -d onesrm
 ```
 
 To put it back, delete the line (or set `PREACT_ISLANDS=1`) and restart.
@@ -70,8 +70,8 @@ The flag above turns the client layer off inside one build. Rolling back the
 **build** is a different job: pin the previous release image and recreate the
 container.
 
-`docker-compose.yml` reads the image from `${OPENSRM_TAG:-latest}`, and
-`/docker/opensrm/.env` sets it. Version tags are immutable: `build.yml`
+`docker-compose.yml` reads the image from `${ONESRM_TAG:-latest}`, and
+`/docker/onesrm/.env` sets it. Version tags are immutable: `build.yml`
 publishes `:VERSION` and `:latest` only when `VERSION` moves, so a previous
 release stays pullable. There is no `:<sha>` tag: GHCR names a package version
 after a tag it carries, so a sha tag turned the package list into random words
@@ -81,10 +81,10 @@ Read the version off the box, never from this file. This paragraph used to name
 a version and went stale: it said `2.12.1` while the box ran `2.13.1`.
 
 ```
-docker exec opensrm cat /app/VERSION                              # what runs now
-grep OPENSRM_TAG /docker/opensrm/.env                             # what compose pulls
+docker exec onesrm cat /app/VERSION                              # what runs now
+grep ONESRM_TAG /docker/onesrm/.env                             # what compose pulls
 gh release list --limit 5                                         # recent releases
-docker buildx imagetools inspect ghcr.io/thenabbu/opensrm:VERSION  # still pullable?
+docker buildx imagetools inspect ghcr.io/thenabbu/onesrm:VERSION  # still pullable?
 ```
 
 Use the deployer, not hand-edited commands. It snapshots the database first,
@@ -105,12 +105,12 @@ render check is the one that catches it.
 To do it by hand, change the tag and recreate:
 
 ```bash
-cd /docker/opensrm
+cd /docker/onesrm
 cp .env .env.bak-$(date +%F-%H%M)
-sed -i 's|^OPENSRM_TAG=.*|OPENSRM_TAG=VERSION|' .env
-docker compose pull opensrm
-docker compose up -d opensrm
-docker exec opensrm cat /app/VERSION                                       # -> VERSION
+sed -i 's|^ONESRM_TAG=.*|ONESRM_TAG=VERSION|' .env
+docker compose pull onesrm
+docker compose up -d onesrm
+docker exec onesrm cat /app/VERSION                                       # -> VERSION
 curl -sS -o /dev/null -w '%{http_code}\n' https://srm.200871.xyz/healthz    # -> 200
 ```
 

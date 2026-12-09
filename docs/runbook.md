@@ -12,7 +12,7 @@ reads as "nothing wrong".
 **Read this before running any command below:** sections that still show
 `ssh lab` were written for the homelab. The host is now `ssh oracle`, and the
 `/data/ssd120/...` backup paths no longer exist on the production box — the
-per-deploy snapshots live in `/docker/opensrm/snapshots/`. Do not run those
+per-deploy snapshots live in `/docker/onesrm/snapshots/`. Do not run those
 lines verbatim; translate the host first and re-verify the path.
 Count them with `grep -c 'ssh lab' docs/runbook.md` rather than assuming this
 note caught every one.
@@ -22,23 +22,23 @@ note caught every one.
 | Thing | Where | Verified by |
 |---|---|---|
 | Repo | `github.com/thenabbu/OneSRM` — `dev` integrates, `main` is production | `git log origin/main`, `git log origin/dev` |
-| Compose project | `/docker/opensrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Six services: `opensrm`, `opensrm-dev`, prometheus, alertmanager, grafana, node | `ssh oracle 'ls -la /docker/opensrm/'` |
-| Container | `opensrm`, **no published port**; Caddy at `/docker/caddy` reaches `opensrm:8080` over the external `node` network. Ingress is Cloudflare → Caddy, gated by a Cloudflare-IP allowlist and `X-Edge-Secret` | `ssh oracle 'docker port opensrm'` (prints nothing) |
-| Staging container | `opensrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `opensrm-dev-data`, serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/opensrm/docker-compose.yml ps opensrm-dev'` |
-| Data | named volume `onesrm_opensrm-data` → `/app/data` (`srm.db`, `fernet.key`, `opensrm.log`) | `ssh oracle 'docker inspect opensrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
-| Deploy snapshots | `/docker/opensrm/snapshots/srm.predeploy-YYYYMMDD-HHMMSS.db`, one per gated deploy | `ssh oracle 'ls -1t /docker/opensrm/snapshots \| head -3'` |
-| Push tick | Hermes-host cron job `opensrm-push-tick` → `/opt/data/scripts/push-tick.sh` → `POST /internal/push/tick`; success log `/opt/data/cron/output/push-tick.log` | see [Push tick](#push-tick-scheduler-alerting-dead-man) |
-| Observability stack (optional) | repo `ops/observability/` → deploy at `/docker/opensrm-obs/`; loopback-only 9092/9093, Grafana 3100 on the LAN (password-gated) | see [Observability stack](#observability-stack-optional) |
-| Edge | Cloudflare (proxied, Full) → Caddy → `opensrm:8080`. **No tunnel** — the box has its own public IP, which is why Caddy carries the Cloudflare-only guard | `curl -sSI https://srm.200871.xyz/healthz \| grep -iE 'cf-ray\|strict-transport'` |
+| Compose project | `/docker/onesrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Six services: `onesrm`, `onesrm-dev`, prometheus, alertmanager, grafana, node | `ssh oracle 'ls -la /docker/onesrm/'` |
+| Container | `onesrm`, **no published port**; Caddy at `/docker/caddy` reaches `onesrm:8080` over the external `node` network. Ingress is Cloudflare → Caddy, gated by a Cloudflare-IP allowlist and `X-Edge-Secret` | `ssh oracle 'docker port onesrm'` (prints nothing) |
+| Staging container | `onesrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `onesrm-dev-data`, serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml ps onesrm-dev'` |
+| Data | named volume `onesrm_onesrm-data` → `/app/data` (`srm.db`, `fernet.key`, `onesrm.log`) | `ssh oracle 'docker inspect onesrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
+| Deploy snapshots | `/docker/onesrm/snapshots/srm.predeploy-YYYYMMDD-HHMMSS.db`, one per gated deploy | `ssh oracle 'ls -1t /docker/onesrm/snapshots \| head -3'` |
+| Push tick | Hermes-host cron job `onesrm-push-tick` → `/opt/data/scripts/push-tick.sh` → `POST /internal/push/tick`; success log `/opt/data/cron/output/push-tick.log` | see [Push tick](#push-tick-scheduler-alerting-dead-man) |
+| Observability stack (optional) | repo `ops/observability/` → deploy at `/docker/onesrm-obs/`; loopback-only 9092/9093, Grafana 3100 on the LAN (password-gated) | see [Observability stack](#observability-stack-optional) |
+| Edge | Cloudflare (proxied, Full) → Caddy → `onesrm:8080`. **No tunnel** — the box has its own public IP, which is why Caddy carries the Cloudflare-only guard | `curl -sSI https://srm.200871.xyz/healthz \| grep -iE 'cf-ray\|strict-transport'` |
 
 Note the two env files: the host also keeps a master secret registry at
 `/docker/.env`, but **compose never reads it for this project** — a `${VAR}`
 that exists only there arrives empty. Every knob below goes into
-`/docker/opensrm/.env`.
+`/docker/onesrm/.env`.
 
-`OPENSRM_TAG` in that file pins production and must never be written by a
-staging path. A staging deploy names `opensrm-dev` and passes `--no-deps`, or
-compose reconciles the whole project and recreates prod from `OPENSRM_TAG`.
+`ONESRM_TAG` in that file pins production and must never be written by a
+staging path. A staging deploy names `onesrm-dev` and passes `--no-deps`, or
+compose reconciles the whole project and recreates prod from `ONESRM_TAG`.
 
 ## Configuration reference
 
@@ -84,11 +84,11 @@ Defaults are chosen for the live instance; every one is overridable.
 CI builds every green `main` push: the `tests` job (unit/docker/e2e) gates the
 publish path (`.github/workflows/build.yml`, `build` needs `[meta, meta-dev]`),
 which
-pushes `ghcr.io/thenabbu/opensrm` as `:latest` + `:<VERSION>` (from the
+pushes `ghcr.io/thenabbu/onesrm` as `:latest` + `:<VERSION>` (from the
 `VERSION` file) — and only on the push that moved `VERSION`, so a version tag
 names one immutable artifact — with OCI `version`/`revision` labels
 (verified: `git show origin/main:.github/workflows/build.yml`; live labels on
-the running container: `docker inspect opensrm --format
+the running container: `docker inspect onesrm --format
 '{{json .Config.Labels}}'` → `org.opencontainers.image.version: 1.23.0`).
 A red suite therefore blocks the image; there is no build step in the image
 itself — the CSS is pre-compiled on the dev side and committed
@@ -108,7 +108,7 @@ it on the lab by hand.
 
 What it does, in order: snapshot the DB (verified — a snapshot with no users or
 a failed integrity check aborts the deploy), pull the target **before** stopping
-anything, pin `OPENSRM_TAG` in the project `.env`, `compose up -d`, then verify
+anything, pin `ONESRM_TAG` in the project `.env`, `compose up -d`, then verify
 container health + public `/healthz` + an in-container render. Any red step
 re-pins the previous tag and recreates, then re-verifies the rollback.
 
@@ -169,14 +169,14 @@ previous tag and verifies it before it exits non-zero.
 On the box, as `ubuntu`:
 
 ```bash
-scp ops/oclab/onesrm-deploy.sh oracle:/tmp/opensrm-deploy
-ssh oracle 'sudo install -m 755 /tmp/opensrm-deploy /usr/local/bin/opensrm-deploy'
+scp ops/oclab/onesrm-deploy.sh oracle:/tmp/onesrm-deploy
+ssh oracle 'sudo install -m 755 /tmp/onesrm-deploy /usr/local/bin/onesrm-deploy'
 ssh-keygen -t ed25519 -N '' -f /tmp/gha
-printf 'restrict,command="/usr/local/bin/opensrm-deploy" %s\n' "$(cat /tmp/gha.pub)" \
+printf 'restrict,command="/usr/local/bin/onesrm-deploy" %s\n' "$(cat /tmp/gha.pub)" \
   >> ~/.ssh/authorized_keys
 ```
 
-`/usr/local/bin/opensrm-deploy` is the only program that key may run. It accepts
+`/usr/local/bin/onesrm-deploy` is the only program that key may run. It accepts
 five verbs: `status` (deployed tag and image commit), `verify` (production edge),
 `tenants` (served hostnames), `deploy <x.y.z>` and `deploy-dev <sha>`. Any other
 request is refused before it reaches a shell. This matters because the box's
@@ -235,25 +235,25 @@ documents (tag pinning, `FERNET_KEYS`, `SYNC_MIN_INTERVAL_S`,
 `SQLITE_JOURNAL_MODE`, the `/healthz` healthcheck, container hardening) is a
 no-op until the live file matches the repo copy. On 2026-10-16 the live file
 predates v1.24.0 (verified: `ssh lab 'grep -n image:
-/docker/opensrm/docker-compose.yml'` → hardcoded `:latest`, no `${OPENSRM_TAG}`
+/docker/onesrm/docker-compose.yml'` → hardcoded `:latest`, no `${ONESRM_TAG}`
 — so the documented rollback below did not work until this sync).
 
 ```bash
 # 0. Snapshot first whenever the release carries migrations (see Restore for
 #    the drill). Recipe pinned in SECURITY.md "Key rotation" step 1 — an
 #    online .backup through the container (no root needed):
-ssh lab 'docker exec opensrm python -c "import sqlite3; s=sqlite3.connect(\"/app/data/srm.db\"); d=sqlite3.connect(\"/app/data/srm.predeploy.snapshot.db\"); s.backup(d); d.close(); s.close(); print(\"snapshot ok\")"'
+ssh lab 'docker exec onesrm python -c "import sqlite3; s=sqlite3.connect(\"/app/data/srm.db\"); d=sqlite3.connect(\"/app/data/srm.predeploy.snapshot.db\"); s.backup(d); d.close(); s.close(); print(\"snapshot ok\")"'
 
 # 1. Sync the compose file from a repo checkout (backup the old one first —
 #    the .bak-<stamp> pattern already used on the lab):
-ssh lab 'cp /docker/opensrm/docker-compose.yml /docker/opensrm/docker-compose.yml.bak-$(date +%Y%m%d-%H%M%S)'
-scp docker-compose.yml lab:/docker/opensrm/docker-compose.yml
+ssh lab 'cp /docker/onesrm/docker-compose.yml /docker/onesrm/docker-compose.yml.bak-$(date +%Y%m%d-%H%M%S)'
+scp docker-compose.yml lab:/docker/onesrm/docker-compose.yml
 
 # 2. Make sure the knobs you expect are in the PROJECT env file:
-ssh lab 'grep -c "^PUSH_ENABLED=" /docker/opensrm/.env'   # etc.
+ssh lab 'grep -c "^PUSH_ENABLED=" /docker/onesrm/.env'   # etc.
 
 # 3. Pull + recreate + smoke:
-ssh lab 'cd /docker/opensrm && docker compose pull && docker compose up -d'
+ssh lab 'cd /docker/onesrm && docker compose pull && docker compose up -d'
 bash scripts/post_deploy.sh   # from the checkout: prod-image SHA == main,
                               # edge purge + byte-identity, authenticated render
 ```
@@ -263,7 +263,7 @@ Post-deploy sanity (from AGENTS.md "Prod deploy + smoke"):
 `GET /healthz` → 200 `{"status":"ok"}` (the endpoint the compose healthcheck
 polls; its request lines are DEBUG at INFO level, so their absence from
 `docker logs` means the log level, not a dead probe — check
-`docker inspect opensrm --format '{{.State.Health.Status}}'`).
+`docker inspect onesrm --format '{{.State.Health.Status}}'`).
 
 ## Rollback
 
@@ -275,13 +275,13 @@ in the OCI `revision` label (`docker image inspect <img> --format
 '{{index .Config.Labels "org.opencontainers.image.revision"}}'`).
 
 ```bash
-ssh lab 'echo "OPENSRM_TAG=1.24.0" >> /docker/opensrm/.env'   # PROJECT env file
-ssh lab 'cd /docker/opensrm && docker compose pull && docker compose up -d opensrm'
-# to ride :latest again: delete the OPENSRM_TAG line, pull, up -d.
+ssh lab 'echo "ONESRM_TAG=1.24.0" >> /docker/onesrm/.env'   # PROJECT env file
+ssh lab 'cd /docker/onesrm && docker compose pull && docker compose up -d onesrm'
+# to ride :latest again: delete the ONESRM_TAG line, pull, up -d.
 ```
 
 Prerequisite: the live compose file must carry the
-`image: ghcr.io/thenabbu/opensrm:${OPENSRM_TAG:-latest}` line (repo copy does;
+`image: ghcr.io/thenabbu/onesrm:${ONESRM_TAG:-latest}` line (repo copy does;
 the lab copy did not before the first sync — see Deploy step 1). A DB rollback
 is separate: if the bad release migrated the schema, pinning the old image
 does not un-migrate — restore the pre-deploy snapshot instead (below), and
@@ -292,10 +292,10 @@ mode you are avoiding by restoring.
 
 Snapshots: nightly `sqlite3 .backup` (online, WAL-safe) of `/app/data/srm.db`,
 gzipped, written by `08-app-state-pre-backup.sh` under `homelab-backup.timer`
-(~03:00 IST), 7 kept in `/data/ssd120/backups/opensrm/` (verified:
+(~03:00 IST), 7 kept in `/data/ssd120/backups/onesrm/` (verified:
 `ssh lab 'systemctl status homelab-backup.timer'; ssh lab 'cat
-/etc/homelab-backup/jobs.d/06-opensrm.job'; ssh lab 'ls -1t
-/data/ssd120/backups/opensrm/'`). Backup failures alert on Telegram from the
+/etc/homelab-backup/jobs.d/06-onesrm.job'; ssh lab 'ls -1t
+/data/ssd120/backups/onesrm/'`). Backup failures alert on Telegram from the
 backup driver itself.
 
 ### Restore drill — run it before you ever need a restore
@@ -309,7 +309,7 @@ is deleted on exit; nothing is written into the snapshot dir or the volume).
 ```bash
 # on the lab host (reads only):
 ssh lab 'bash -s' < scripts/restore_drill.sh              # newest snapshot
-ssh lab 'bash -s' < scripts/restore_drill.sh /data/ssd120/backups/opensrm/srm.20261016.snapshot.db.gz
+ssh lab 'bash -s' < scripts/restore_drill.sh /data/ssd120/backups/onesrm/srm.20261016.snapshot.db.gz
 # verdict: FAIL on integrity error or missing table; row-count deltas vs live
 # are printed as INFO (the snapshot is up to a day old — deltas are expected).
 ```
@@ -325,31 +325,31 @@ migrations on boot; the FAIL arm is only the downgrade direction
 
 ### Full prod restore (only after a drill passed)
 
-1. `ssh lab 'docker compose stop opensrm'` (writes must stop).
+1. `ssh lab 'docker compose stop onesrm'` (writes must stop).
 2. As root, copy the drill-verified file over the volume DB:
-   `ssh lab 'sudo cp <drill.db> /var/lib/docker/volumes/onesrm_opensrm-data/_data/srm.db'`
+   `ssh lab 'sudo cp <drill.db> /var/lib/docker/volumes/onesrm_onesrm-data/_data/srm.db'`
    — keep a copy of the file you are replacing (that DB is the thing you are
    restoring *from* a disaster; don't destroy the last witness).
-3. `docker compose start opensrm`; the entrypoint re-chowns `/app/data`.
+3. `docker compose start onesrm`; the entrypoint re-chowns `/app/data`.
 4. Re-verify: `GET /healthz` 200, then
-   `docker exec opensrm python -c "…select max(version),count(*) from schema_version…"`
+   `docker exec onesrm python -c "…select max(version),count(*) from schema_version…"`
    matches the drill output.
 
 ## Key rotation
 
 Full procedure: [SECURITY.md "Key rotation"](../SECURITY.md#key-rotation)
 (generate keys in-container, `FERNET_KEYS=<new>,<old>` in
-`/docker/opensrm/.env`, recreate, `scripts/rotate_fernet_key.py` dry-run →
+`/docker/onesrm/.env`, recreate, `scripts/rotate_fernet_key.py` dry-run →
 `--apply`, drop the old key later). Two runbook-level notes:
 
 - `FERNET_KEYS` only takes effect once the live compose file carries the
   `FERNET_KEYS=${FERNET_KEYS:-}` environment line (repo copy has it; the lab
   copy did not before the compose sync). Until then the env entry is silently
   ignored and the file key `DATA_DIR/fernet.key` stays active (verified:
-  `ssh lab 'docker exec opensrm env | grep FERNET'` → empty while
-  `docker exec opensrm ls -la /app/data/fernet.key` → active).
+  `ssh lab 'docker exec onesrm env | grep FERNET'` → empty while
+  `docker exec onesrm ls -la /app/data/fernet.key` → active).
 - Env is baked at container create — every key change needs
-  `docker compose up -d opensrm`, not just a file edit.
+  `docker compose up -d onesrm`, not just a file edit.
 
 ## Disabling sync — no switch exists
 
@@ -364,10 +364,10 @@ stop portal contact, these are the real levers, in order of blast radius:
 2. **Widen the cache window** — `SYNC_MIN_INTERVAL_S` (default 300 s; inside
    the window a refresh is answered from stored data with zero portal
    requests). Requires the compose-synced env line; read per-request, so
-   editing the env + `docker compose up -d opensrm` applies it.
+   editing the env + `docker compose up -d onesrm` applies it.
 3. **Block at the edge** — Cloudflare (tunnel/WAF) in front of :8083; the app
    never binds a LAN address, so the edge is the only door.
-4. **`docker compose stop opensrm`** — takes the whole app down, not just
+4. **`docker compose stop onesrm`** — takes the whole app down, not just
    sync. Students see downtime; the portal sees nothing.
 
 A code-level sync-disable knob is out of scope here; if ops wants one, it is a
@@ -433,7 +433,7 @@ label reaches any observability asset):
 
 Guarded by the `X-Metrics-Token` header matching `METRICS_SECRET`; **unset =
 endpoint off** (bare 401). To enable: add `METRICS_SECRET=<value>` to
-`/docker/opensrm/.env`, `docker compose up -d opensrm`, then
+`/docker/onesrm/.env`, `docker compose up -d onesrm`, then
 `curl -H "X-Metrics-Token: <value>" …/internal/metrics`. The stack below is
 the only intended consumer.
 
@@ -463,7 +463,7 @@ is best-effort and can never fail a request.
 | `captcha-dataset/failed/` | the portal answered `Invalid captcha` | the OCR text ddddocr returned |
 
 Inside the container that is `/app/data/captcha-dataset/{success,failed}` — the
-`opensrm-data` volume on the host.
+`onesrm-data` volume on the host.
 
 Only those two branches are captured. A wrong **password** is NOT a captcha
 failure (the captcha may well have been right), and a silent rate-limit
@@ -496,9 +496,9 @@ browser extension, a probe): `POST /internal/captcha` with
 failed:{...}}`.
 
 ```bash
-docker exec -e CAPTCHA_DATASET=1 opensrm printenv CAPTCHA_DATASET   # sanity
-docker exec opensrm sh -c 'ls /app/data/captcha-dataset/success | head'
-docker exec opensrm sh -c 'ls /app/data/captcha-dataset/success | wc -l;
+docker exec -e CAPTCHA_DATASET=1 onesrm printenv CAPTCHA_DATASET   # sanity
+docker exec onesrm sh -c 'ls /app/data/captcha-dataset/success | head'
+docker exec onesrm sh -c 'ls /app/data/captcha-dataset/success | wc -l;
                            ls /app/data/captcha-dataset/failed  | wc -l'
 ```
 
@@ -557,13 +557,13 @@ The stack is a sibling compose project. One-time, on the lab host:
 
 ```bash
 # 1. enable the app's metrics endpoint (project env file, NOT the master registry)
-echo 'METRICS_SECRET=<long-random-value>' >> /docker/opensrm/.env
-cd /docker/opensrm && docker compose up -d --force-recreate opensrm   # env is baked at create: a plain up -d leaves the old container Running with the OLD env
+echo 'METRICS_SECRET=<long-random-value>' >> /docker/onesrm/.env
+cd /docker/onesrm && docker compose up -d --force-recreate onesrm   # env is baked at create: a plain up -d leaves the old container Running with the OLD env
 curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Metrics-Token: <value>' \
   http://127.0.0.1:8083/internal/metrics                    # expect 200
 
 # 2. deploy the stack (copy ops/observability/ from the repo)
-mkdir -p /docker/opensrm-obs && cd /docker/opensrm-obs
+mkdir -p /docker/onesrm-obs && cd /docker/onesrm-obs
 #    ... copy ops/observability/* here (docker-compose.yml, prometheus/, ...)
 
 # 3. create the secret files NEXT TO the compose file (never commit them —
@@ -597,7 +597,7 @@ volume rm <project>_grafana-data && up` again, in the right order).
 ```bash
 # Grafana — primary: any LAN device
 #   http://<lab-ip>:3100   (e.g. http://192.168.29.7:3100)
-#   admin password: docker exec -u 472:472 opensrm-grafana \
+#   admin password: docker exec -u 472:472 onesrm-grafana \
 #                     cat /run/secrets/grafana_admin
 ssh -L 3100:127.0.0.1:3100 lab    # Grafana — fallback (remote/VPN), same URL
 ssh -L 9092:127.0.0.1:9092 lab    # Prometheus (loopback-only)
@@ -606,13 +606,13 @@ ssh -L 9093:127.0.0.1:9093 lab    # Alertmanager (loopback-only)
 
 ### What each panel means
 
-The dashboard (`opensrm-observability` uid, folder OpenSRM) is 53 panels
+The dashboard (`onesrm-observability` uid, folder OneSRM) is 53 panels
 organised as eight collapsible subsystem **rows**. Collapse the rows you are not
 looking at; a row expands only when that subsystem is in question.
 
 **Liveness** — six stat panels, the first things to read when something is
 wrong:
-- **Scrape up** — `up{job="opensrm"}`: 1 = the endpoint answered. 0 = app
+- **Scrape up** — `up{job="onesrm"}`: 1 = the endpoint answered. 0 = app
   down, restarting, or the token file stopped matching `METRICS_SECRET` (secret
   rotated on one side only).
 - **Push tick age** — seconds since the last successful
@@ -689,19 +689,19 @@ Every threshold was picked at design time with no production history —
 
 | Alert | Fires when | First action |
 |---|---|---|
-| OpenSRMAppDown | scrape down 5m | `docker ps` + `docker logs opensrm` |
-| OpenSRMPushTickStale | no tick >5m, 5m sustained | `ssh oracle`, then check `/etc/cron.d/opensrm-push-tick` and `/var/log/opensrm-push-tick.log` |
-| OpenSRMSyncFailureRatioHigh | >20% failing, ≥10 syncs/h | read the error= breakdown |
-| OpenSRMParseEmpty | any parse-empty in 1h | compare a capture vs `app/portal/parsers/` |
-| OpenSRMSyncP95TooSlow | p95 >90s for 1h | correlate lock rejections |
-| OpenSRMScrapeLockRejectionsBurst | >10 in 15m, 5m sustained | check p95 + app logs |
-| OpenSRMPortalCooldownActive | cooldown >0 for 10m | portal health / cooldown section above |
-| OpenSRMHttp5xxRatioHigh | >5% of requests 5xx, ≥20 requests, 15m | Errors-by-route panel, then `docker logs opensrm` for the traceback |
-| OpenSRMRouteLatencyDegraded | a non-sync route p95 >5s for 30m | that route's handler: slow query, lock contention or upstream timeout |
-| OpenSRMWalGrowing | WAL >256MiB for 1h | a long-lived reader is blocking checkpoints — look for a stuck sync |
-| OpenSRMRetentionNotPruning | push_sent_log or usage_events >500k rows for 2h | the push tick's retention step is failing or the prune throws |
+| OneSRMAppDown | scrape down 5m | `docker ps` + `docker logs onesrm` |
+| OneSRMPushTickStale | no tick >5m, 5m sustained | `ssh oracle`, then check `/etc/cron.d/onesrm-push-tick` and `/var/log/onesrm-push-tick.log` |
+| OneSRMSyncFailureRatioHigh | >20% failing, ≥10 syncs/h | read the error= breakdown |
+| OneSRMParseEmpty | any parse-empty in 1h | compare a capture vs `app/portal/parsers/` |
+| OneSRMSyncP95TooSlow | p95 >90s for 1h | correlate lock rejections |
+| OneSRMScrapeLockRejectionsBurst | >10 in 15m, 5m sustained | check p95 + app logs |
+| OneSRMPortalCooldownActive | cooldown >0 for 10m | portal health / cooldown section above |
+| OneSRMHttp5xxRatioHigh | >5% of requests 5xx, ≥20 requests, 15m | Errors-by-route panel, then `docker logs onesrm` for the traceback |
+| OneSRMRouteLatencyDegraded | a non-sync route p95 >5s for 30m | that route's handler: slow query, lock contention or upstream timeout |
+| OneSRMWalGrowing | WAL >256MiB for 1h | a long-lived reader is blocking checkpoints — look for a stuck sync |
+| OneSRMRetentionNotPruning | push_sent_log or usage_events >500k rows for 2h | the push tick's retention step is failing or the prune throws |
 
-The rule unit tests (`opensrm.test.yml`, run by the CI promtool step) prove
+The rule unit tests (`onesrm.test.yml`, run by the CI promtool step) prove
 each rule BOTH fires on crafted bad series and stays quiet on the matching
 good one.
 
@@ -724,17 +724,17 @@ good one.
 
 The stack holds NO authoritative data — deleting everything loses only
 metrics history: `docker compose down -v` removes the three named volumes;
-`ops/observability/` + the secrets files in `/docker/opensrm-obs/` recreate
+`ops/observability/` + the secrets files in `/docker/onesrm-obs/` recreate
 it. The app runs with or without it (endpoint returns 401 to nothing).
 
 ## Push tick (scheduler, alerting, dead-man)
 
 **Scheduler: plain cron on oclab, the box that runs production.**
-`/etc/cron.d/opensrm-push-tick` runs `/usr/local/bin/opensrm-push-tick.sh`
+`/etc/cron.d/onesrm-push-tick` runs `/usr/local/bin/onesrm-push-tick.sh`
 every minute as root. The script reads `PUSH_TICK_SECRET` from
-`/docker/opensrm/.env`, POSTs `https://srm.200871.xyz/internal/push/tick`
+`/docker/onesrm/.env`, POSTs `https://srm.200871.xyz/internal/push/tick`
 with `X-Push-Tick` and a 25 s client timeout, and appends one line per
-attempt to `/var/log/opensrm-push-tick.log`. Both files are copied from
+attempt to `/var/log/onesrm-push-tick.log`. Both files are copied from
 `ops/oclab/` in this repo.
 
 Verified 2026-11-27: ticks at 07:46, 07:47, 07:48, 07:49 and 07:50 IST, each
@@ -744,10 +744,10 @@ window, so the dead-man rule below has a series to watch.
 
 The two earlier schedulers are gone from the live path:
 
-- Hermes cron `opensrm-push-tick`, id `4352c6d4be31` — **removed**
+- Hermes cron `onesrm-push-tick`, id `4352c6d4be31` — **removed**
   2026-11-27, with its script `/opt/data/scripts/push-tick.sh` and its log.
   Nothing on the Hermes host drives the tick now.
-- cron-job.org `opensrm-push-tick`, id `8744871` — **disabled** (last run
+- cron-job.org `onesrm-push-tick`, id `8744871` — **disabled** (last run
   2026-11-04 09:50 IST). It stays as the fallback for a broken oclab host.
 
 The script is silent in the cron-mail sense (its output goes to `/dev/null`)
@@ -755,7 +755,7 @@ and it keeps no failure counter. It does not need one: the app's own gauge
 plus the Prometheus rule are the alert path, and they sit outside the process
 that fails. Failures still reach ntfy through two independent chains:
 
-1. **Stale-tick chain** — `OpenSRMPushTickStale` fires when the gauge is
+1. **Stale-tick chain** — `OneSRMPushTickStale` fires when the gauge is
    more than 300 s old for 5 m, and Alertmanager delivers it to ntfy.
 2. **App chain** — `NTFY_ALERT_URL` in the project env file makes the app
    POST its own ERROR-level (5xx/unhandled, **not** WARNING) log records to
@@ -768,7 +768,7 @@ host (or the cron job) died or the job got disabled, ticks stopped and
 **nothing alerted** — no monitor watched a missing tick anywhere (verified
 at design time: the job's `monitor_url`/`monitor_script` were null in
 `jobs.json`; Uptime Kuma had 29 monitors, zero matching
-OpenSRM/push/cron/heartbeat; Kuma's `hermes Docker` monitor only saw the
+OneSRM/push/cron/heartbeat; Kuma's `hermes Docker` monitor only saw the
 container being down, not a stopped job). A missing tick was also silent for
 up to ~2 min by design (the 3-failure rule).
 
@@ -778,7 +778,7 @@ successful `POST /internal/push/tick` increments
 `onesrm_push_tick_last_success_timestamp_seconds` gauge (same `app/metrics.py`
 module, no PII in labels; auth-failed ticks deliberately move nothing — an
 outside prober must not be able to fake scheduler liveness). The
-observability stack's `OpenSRMPushTickStale` rule fires when the stamp goes
+observability stack's `OneSRMPushTickStale` rule fires when the stamp goes
 >5 min stale for 5m sustained, and Alertmanager delivers it to ntfy — so the
 alarm lives OUTSIDE the process that fails, which was the whole point.
 Both the counter and the gauge are pinned by `tests/unit/test_push_tick.py`
@@ -794,10 +794,10 @@ push monitor fed by the tick script — stays valid but is not needed.
 
 - **Observability stack (2026-10-18)** — first bring-up on the lab follows
   the exact steps in [Observability stack](#observability-stack-optional):
-  set `METRICS_SECRET` in `/docker/opensrm/.env` and `docker compose up -d
-  --force-recreate opensrm` (the compose file passes the key through its
+  set `METRICS_SECRET` in `/docker/onesrm/.env` and `docker compose up -d
+  --force-recreate onesrm` (the compose file passes the key through its
   `environment:` list — without that line a .env key is never injected; and
-  a plain `up -d` does not recreate, so the env stays old), copy `ops/observability/` to `/docker/opensrm-obs/`,
+  a plain `up -d` does not recreate, so the env stays old), copy `ops/observability/` to `/docker/onesrm-obs/`,
   create the three 600-mode secret files there (`metrics_token` =
   the METRICS_SECRET value, `grafana_admin`, `ntfy_url` with the template
   params — exact strings in the compose file header), hand them to the
