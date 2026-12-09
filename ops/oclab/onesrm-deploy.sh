@@ -137,7 +137,10 @@ case "$VERB" in
       exit 2
     fi
     IMG="ghcr.io/thenabbu/onesrm:dev-$SHA"
-    docker pull -q "$IMG" || { echo "no such image: $IMG" >&2; exit 1; }
+    if ! docker pull -q "$IMG" 2>/dev/null; then
+      IMG="ghcr.io/thenabbu/opensrm:dev-$SHA"
+      docker pull -q "$IMG" || { echo "no such image: $IMG" >&2; exit 1; }
+    fi
     # onesrm-dev still runs the local tag the compose file names. Re-point the
     # local name at the pulled digest rather than editing the shared compose
     # file: one less thing that a prod deploy could accidentally reconcile.
