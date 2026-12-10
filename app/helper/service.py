@@ -64,7 +64,10 @@ def _subject_id(subject):
 
 
 def _key(source, subject):
-    return f"subject:{source}:{_subject_id(subject)}"
+    # v2 adds the resolved `direct` URL to every item. Payloads written before
+    # it are useless (rows would fall back to the source page and the zip would
+    # have nothing to pack), so the version sits in the key and they age out.
+    return f"v2:subject:{source}:{_subject_id(subject)}"
 
 
 def _load(key):
