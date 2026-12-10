@@ -365,6 +365,23 @@ def t_locks_are_dropped():
     patched(run)
 
 
+def t_legacy_payload_is_ignored():
+    """A pre-v2 payload has no `direct`, so rows would open the source page.
+
+    The version lives in the cache key, so an old row can never be mistaken for
+    a fresh one.
+    """
+    legacy = {"source": "dspace", "status": "ok", "fetched_at": 1, "stale": False,
+              "groups": [{"key": "papers", "label": "P", "items": [
+                  {"title": "t", "url": "http://ds/h/1", "meta": "", "kind": ""}]}]}
+    STORE["subject:dspace:21CSC201J"] = (legacy, S._now())
+    with mock.patch.object(S, "_current_app", lambda: None):
+        payloads = S.subject_payloads({"code": "21CSC201J", "name": ""}, kick=False)
+    dspace = [p for p in payloads if p["source"] == "dspace"][0]
+    assert dspace["status"] == "pending", dspace
+    assert not dspace.get("groups"), dspace
+
+
 def t_bundle_resolves_and_dedupes():
     """Two files with one title must not collide inside the zip."""
     payloads = [
@@ -456,6 +473,7 @@ for name, fn in [
     ("source_status requires fresh payloads", t_source_status_requires_fresh),
     ("idle per-key locks are dropped", t_locks_are_dropped),
     ("prewarm keys code-less subjects by group semester", t_prewarm_uses_group_semester),
+    ("a pre-v2 payload is ignored, never served", t_legacy_payload_is_ignored),
     ("bundle() resolves links and de-dupes names", t_bundle_resolves_and_dedupes),
     ("zip_iter() streams a valid archive", t_zip_iter_streams_a_valid_archive),
     ]:
