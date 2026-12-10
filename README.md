@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo-rect.png" alt="OneSRM" width="360">
+  <img src="app/static/onesrm-wordmark.svg" alt="OneSRM" width="360">
 </p>
 
 <p align="center">
@@ -95,7 +95,7 @@ Configuration and defaults: [configuration reference](docs/runbook.md#configurat
 | Layer | It is |
 |---|---|
 | App | Flask 3.1 on gunicorn with one worker and eight threads. Server-rendered pages contain every row, number and form. Preact islands add behaviour, so pages work with JavaScript off. |
-| Store | SQLite at `srm.db`, 19 migrations and schema version 20, with one row per student. |
+| Store | SQLite at `srm.db`, 20 migrations and schema version 21, with one row per student. |
 | Client | TypeScript and Preact. Nine panels share one entry module, with content-hashed chunks under `app/static/dist/`. |
 | Styling | Tailwind CSS 4.3.3 and daisyUI 5.7.46, pre-compiled by Vite. No runtime CDN or third-party font. |
 | Offline | The service worker uses network-first for shell pages with navigation preload. Versioned assets use cache-first. Rendered account pages are not cached, and logout clears every store. |

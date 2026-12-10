@@ -1027,7 +1027,7 @@ from .routes_push import (  # noqa: E402,F401 — re-exported
 # ignores it, and every failure path still returns 204 — a dropped click
 # beacon must never surface as an error in a student's console.
 _TAB_NAMES = frozenset({"dashboard", "attendance", "timetable", "marks",
-                        "campus", "academics", "fees", "settings"})
+                        "campus", "academics", "fees", "helper", "settings"})
 
 # The fixed vocabulary for "what inside a tab did they touch". A CLOSED set is
 # the whole point: `item` arrives from the browser, and an open vocabulary
@@ -1240,6 +1240,7 @@ def create_app(config=None):
     from .blueprints.auth import bp as auth_bp
     from .blueprints.dashboard import bp as dashboard_bp
     from .blueprints.feedback import bp as feedback_bp
+    from .blueprints.helper import bp as helper_bp
     from .blueprints.internal import bp as internal_bp
     from .blueprints.marks import bp as marks_bp
     from .blueprints.panels import bp as panels_bp
@@ -1248,7 +1249,7 @@ def create_app(config=None):
     from .blueprints.timetable import bp as timetable_bp
 
     for _bp in (auth_bp, dashboard_bp, marks_bp, timetable_bp,
-                push_bp, feedback_bp, internal_bp, panels_bp, shell_bp):
+                push_bp, feedback_bp, internal_bp, panels_bp, shell_bp, helper_bp):
         a.register_blueprint(_bp)
     # boot the schema on THIS app's DB: the app context below is what points
     # db.connect() at config.db_path (per-app resolution in app/db.py).
