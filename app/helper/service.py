@@ -26,6 +26,7 @@ from urllib.parse import unquote
 
 from ..db import _read, group_id, group_subjects, transaction
 from . import dspace, http, thehelpers
+from .base import title_case
 from .search import rank
 
 log = logging.getLogger("onesrm.helper")
@@ -199,6 +200,31 @@ def _error_payload():
             "fetched_at": _now(), "groups": []}
 
 
+def _attach_direct(payload, source):
+    """Resolve each item to its real file URL once, at fetch time.
+
+    Every source links a viewer page, so a click would otherwise pay an extra
+    round trip (~1.4 s). Resolving here makes open, save and zip instant and
+    lets the zip skip a second pass. A page with no file link leaves `direct`
+    empty and the card falls back to the viewer URL.
+    """
+    adapter = _ADAPTERS.get(source)
+    items = [i for g in payload.get("groups") or []
+             for i in g.get("items") or [] if i.get("url")]
+    if not adapter or not items:
+        return
+
+    def one(i):
+        try:
+            return adapter.direct(i["url"]) or ""
+        except Exception:
+            return ""
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        for i, direct in zip(items, ex.map(one, items)):
+            i["direct"] = direct
+
+
 def _fetch_subject(source, subject):
     key = _key(source, subject)
     try:
@@ -209,6 +235,8 @@ def _fetch_subject(source, subject):
     if payload is None:
         return                    # dependency not ready — leave the key pending
     payload["source"] = source
+    if payload.get("status") == "ok":
+        _attach_direct(payload, source)
     if payload.get("status") == "error":
         # A failed REFRESH must not destroy a usable cached answer. Keep it and
         # let the next visit retry; only a first-ever failure is stored (with
@@ -353,52 +381,59 @@ def _filename(title, url, kind):
     return base[:120]
 
 
-def bundle(subject, source=None, limit=BUNDLE_LIMIT):
-    """[(member_name, direct_url)] for a subject's files, resolved in parallel.
+def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT):
+    """[(member_name, url)] for one card of a subject, ready to zip.
 
-    Both sources link to a viewer page, so each item costs one extra request;
-    12 workers keep a 90-file subject near ten seconds. Items whose page does
-    not yield a direct link are dropped (the zip would otherwise carry HTML).
-    `source` narrows it to one card: a whole subject measured ~100 MB.
+    Reads the `direct` URL attached at fetch time, so building an archive costs
+    no extra requests. `source` and `group_key` narrow it to one card: a whole
+    subject measured ~297 MB, one card is 1-60 MB.
     """
-    rows = []
+    out, seen = [], set()
     for payload in subject_payloads(subject, kick=False):
         src = payload.get("source") or ""
         if source and src != source:
             continue
         for g in payload.get("groups") or []:
+            if group_key and g.get("key") != group_key:
+                continue
             for i in g.get("items") or []:
-                if i.get("url"):
-                    rows.append((src, i))
-    rows = rows[:limit]
-
-    def resolve(row):
-        source, i = row
-        adapter = _ADAPTERS.get(source)
-        try:
-            direct = adapter.direct(i["url"]) if adapter else None
-        except Exception as e:
-            log.warning("helper zip resolve failed %s: %s", i.get("url"), e)
-            direct = None
-        if not direct:
-            return None
-        label = " ".join(x for x in ((i.get("title") or "").strip(),
-                                     (i.get("meta") or "").strip()) if x)
-        return _filename(label, direct, i.get("kind")), direct
-
-    with ThreadPoolExecutor(max_workers=12) as ex:
-        resolved = [r for r in ex.map(resolve, rows) if r]
-
-    seen, out = set(), []
-    for name, url in resolved:
-        stem, dot, ext = name.rpartition(".")
-        n = 2
-        while name.lower() in seen:     # two papers can share a title
-            name = f"{stem} ({n}).{ext}"
-            n += 1
-        seen.add(name.lower())
-        out.append((name, url))
+                url = (i.get("direct") or "").strip()
+                if not url:
+                    continue        # no direct link — the zip would carry HTML
+                label = " ".join(x for x in ((title_case(i.get("title"))) or "",
+                                             (i.get("meta") or "").strip()) if x)
+                name = _filename(label, url, i.get("kind"))
+                stem, _dot, ext = name.rpartition(".")
+                n = 2
+                while name.lower() in seen:     # two papers can share a title
+                    name = f"{stem} ({n}).{ext}"
+                    n += 1
+                seen.add(name.lower())
+                out.append((name, url))
+                if len(out) >= limit:
+                    return out
     return out
+
+
+def file_name(item):
+    """The download name for one item: title + session + real extension."""
+    label = " ".join(x for x in ((title_case(item.get("title"))) or "",
+                                 (item.get("meta") or "").strip()) if x)
+    return _filename(label, item.get("direct") or item.get("url"), item.get("kind"))
+
+
+def item_at(subject, source, group_key, index):
+    """The single item a card row points at, or None."""
+    for payload in subject_payloads(subject, kick=False):
+        if (payload.get("source") or "") != source:
+            continue
+        for g in payload.get("groups") or []:
+            if (g.get("key") or "") != group_key:
+                continue
+            items = g.get("items") or []
+            if 0 <= index < len(items):
+                return items[index]
+    return None
 
 
 class _Sink(io.RawIOBase):

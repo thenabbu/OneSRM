@@ -369,19 +369,17 @@ def t_bundle_resolves_and_dedupes():
     """Two files with one title must not collide inside the zip."""
     payloads = [
         {"source": "dspace", "groups": [{"key": "papers", "label": "P", "items": [
-            {"title": "21CSC201J", "url": "http://ds/h/1", "meta": "Jun-2025", "kind": ""},
-            {"title": "21CSC201J", "url": "http://ds/h/2", "meta": "May-2023", "kind": ""},
-            {"title": "no bitstream", "url": "http://ds/h/3", "meta": "", "kind": ""}]}]},
+            {"title": "21CSC201J", "url": "http://ds/h/1", "meta": "Jun-2025",
+             "kind": "", "direct": "http://ds/bitstream/1/a.pdf"},
+            {"title": "21CSC201J", "url": "http://ds/h/2", "meta": "May-2023",
+             "kind": "", "direct": "http://ds/bitstream/2/b.pdf"},
+            {"title": "no bitstream", "url": "http://ds/h/3", "meta": "",
+             "kind": "", "direct": ""}]}]},
         {"source": "thehelpers", "groups": [{"key": "notes", "label": "N", "items": [
             {"title": "Unit 1", "url": "https://thehelpers.tech/file-viewer?document=v1.a",
-             "meta": "", "kind": ""}]}]},
+             "meta": "", "kind": "", "direct": "https://files.thehelpers.tech/u1.pdf"}]}]},
     ]
-    seen = {"http://ds/h/1": "http://ds/bitstream/1/a.pdf",
-            "http://ds/h/2": "http://ds/bitstream/2/b.pdf",
-            "https://thehelpers.tech/file-viewer?document=v1.a": "https://files.thehelpers.tech/u1.pdf"}
-    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads), \
-         mock.patch.object(S.dspace, "direct", lambda u: seen.get(u)), \
-         mock.patch.object(S.thehelpers, "direct", lambda u: seen.get(u)):
+    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads):
         out = S.bundle({"code": "21CSC201J"})
     names = [n for n, _u in out]
     assert len(out) == 3, out
@@ -390,10 +388,9 @@ def t_bundle_resolves_and_dedupes():
     assert names[1] == "21CSC201J May-2023.pdf", names
     assert names[2] == "Unit 1.pdf", names
 
-    # src= narrows the archive to one card: a whole subject measured ~100 MB.
-    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads), \
-         mock.patch.object(S.dspace, "direct", lambda u: seen.get(u)):
-        only = S.bundle({"code": "21CSC201J"}, source="dspace")
+    # src= + group= narrow the archive to one card: a whole subject measured ~297 MB.
+    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads):
+        only = S.bundle({"code": "21CSC201J"}, source="dspace", group_key="papers")
     assert [n for n, _u in only] == ["21CSC201J Jun-2025.pdf",
                                      "21CSC201J May-2023.pdf"], only
 

@@ -10,7 +10,7 @@ import re
 from flask import Response, jsonify, redirect, request
 
 from ..app import get_current_user
-from ..helper import service
+from ..helper import http, service
 from ..views.helper import _resolve
 from . import FlatBlueprint
 
@@ -64,24 +64,86 @@ def api_helper_subject():
     return _no_store(jsonify(ok=True, **service.source_status(subject)))
 
 
-def download_helper_zip():
-    """GET /helper/zip?subject=&name=&sem= -> every resolved file, as one zip.
+def _row():
+    """The item a go/save request points at: (item, subject) or (None, None)."""
+    subject = _resolve(request.args)
+    if not subject:
+        return None, None
+    try:
+        index = int(request.args.get("i") or "0")
+    except ValueError:
+        index = 0
+    item = service.item_at(subject, (request.args.get("src") or "").strip(),
+                           (request.args.get("group") or "").strip(), index)
+    return item, subject
 
-    Streamed: the archive starts arriving before the last file is fetched. The
-    first visit to a subject can take ~10 s (each item costs one extra request
-    to turn a viewer page into a direct link) and the browser shows progress.
+
+def _dest(item):
+    """The real file URL only: a viewer page would stream HTML as a download."""
+    return ((item or {}).get("direct") or "").strip()
+
+
+def _open_dest(item):
+    return _dest(item) or ((item or {}).get("url") or "").strip()
+
+
+def open_helper_file():
+    """GET /helper/go?... -> 302 to the file itself.
+
+    A plain redirect: the browser talks to the origin directly, so no bytes and
+    nothing stored on our side.
+    """
+    if not get_current_user():
+        return redirect("/login")
+    item, _subject = _row()
+    dest = _open_dest(item)
+    if item is None or not dest:
+        return _no_store(Response("Open the subject once so this link resolves.",
+                                  status=404, mimetype="text/plain"))
+    return _no_store(redirect(dest, code=302))
+
+
+def save_helper_file():
+    """GET /helper/save?... -> the file as an attachment, streamed.
+
+    Cross-origin pages cannot be forced to download from here (neither host
+    sends CORS, and DSpace is HTTP-only), so the bytes pass through us in
+    chunks and are never written to disk.
+    """
+    if not get_current_user():
+        return redirect("/login")
+    item, _subject = _row()
+    dest = _dest(item)
+    if item is None or not dest:
+        return _no_store(Response("Open the subject once so this link resolves.",
+                                  status=404, mimetype="text/plain"))
+    resp = Response(http.stream(dest), mimetype="application/octet-stream")
+    resp.headers["Content-Disposition"] = \
+        f'attachment; filename="{service.file_name(item)}"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def download_helper_zip():
+    """GET /helper/zip?...&src=&group= -> one card's files as a zip.
+
+    Streamed while it is built, so the archive starts arriving immediately and
+    nothing lands on disk. Scope it to one card: a whole subject measured
+    ~297 MB, a single card is 1-60 MB.
     """
     if not get_current_user():
         return redirect("/login")
     subject = _resolve(request.args)
     src = (request.args.get("src") or "").strip().lower()
     src = src if src in service.SOURCES else None
-    entries = service.bundle(subject, source=src) if subject else []
-    if not subject or not entries:
+    group = (request.args.get("group") or "").strip() or None
+    entries = service.bundle(subject, source=src, group_key=group) if subject else []
+    if not entries:
         return _no_store(Response("Nothing to download yet — open the subject "
                                   "once so its files are cached.", status=404,
                                   mimetype="text/plain"))
-    label = (subject.get("code") or subject.get("name") or "helper")
+    label = "-".join(x for x in ((subject.get("code") or subject.get("name") or ""),
+                                 (group or "")) if x)
     label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-")[:60] or "helper"
     resp = Response(service.zip_iter(entries), mimetype="application/zip")
     resp.headers["Content-Disposition"] = f'attachment; filename="{label}.zip"'
@@ -92,4 +154,6 @@ def download_helper_zip():
 bp.add_url_rule("/api/helper/search", methods=["GET"], view_func=api_helper_search)
 bp.add_url_rule("/api/helper/status", methods=["GET"], view_func=api_helper_status)
 bp.add_url_rule("/api/helper/subject", methods=["GET"], view_func=api_helper_subject)
+bp.add_url_rule("/helper/go", methods=["GET"], view_func=open_helper_file)
+bp.add_url_rule("/helper/save", methods=["GET"], view_func=save_helper_file)
 bp.add_url_rule("/helper/zip", methods=["GET"], view_func=download_helper_zip)

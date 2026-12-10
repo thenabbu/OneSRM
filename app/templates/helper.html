@@ -23,6 +23,13 @@
   /* without this the clipped rows still stretch the PAGE (measured 18.5k px):
      a scroll container inside a plain block propagates its overflow upward */
   contain:paint}
+/* List <-> subject is the same route with a different query, so it cannot use a
+   cross-document transition; one short rise reads as a morph. */
+@keyframes helper-morph{from{opacity:0;transform:translateY(6px) scale(.99)}
+  to{opacity:1;transform:none}}
+.helper-morph{animation:helper-morph .26s cubic-bezier(.2,.8,.2,1) both}
+.helper-morph>.wbox{animation:helper-morph .32s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){.helper-morph,.helper-morph>.wbox{animation:none}}
 </style>{% endblock %}
 {% block main %}<main class="px-2 pt-[84px] pb-24 lg:pt-[79px] lg:pb-[15px] edge-x">
   {% if helper %}
@@ -30,15 +37,9 @@
      same with JavaScript off. The only script (helper.js) exists to reload
      the page once a background fetch lands — the pending alerts carry the
      URL it should ask. #}
-  <div id="tab-helper" role="tabpanel" aria-labelledby="tab-helper-tab" data-tabpanel class="max-w-3xl mx-auto">
+  <div id="tab-helper" role="tabpanel" aria-labelledby="tab-helper-tab" data-tabpanel
+       class="max-w-3xl mx-auto{% if helper.selected %} lg:max-w-6xl{% endif %}">
     <div class="flex flex-col gap-3">
-      {% if not helper.selected %}
-      <div>
-        <h1 class="text-lg font-semibold">Helper</h1>
-        <p class="text-xs text-base-content/60 mt-1">Question papers, notes and syllabus for your subjects.</p>
-      </div>
-      {% endif %}
-
       <div class="flex items-center gap-2">
         {% if helper.selected %}
         <a href="/helper" class="btn btn-sm min-h-11 h-11 sm:h-12 shrink-0 px-3"
@@ -48,9 +49,9 @@
         </a>
         {% endif %}
         <form action="/helper" method="get" role="search" class="flex gap-2 items-stretch flex-1 min-w-0">
-          <label class="sr-only" for="helper-q">Search subjects by name or code</label>
+          <label class="sr-only" for="helper-q">Search across all subject names and codes</label>
           <input id="helper-q" name="q" type="search" value="{{ helper.q or '' }}"
-                 placeholder="Subject name or code"
+                 placeholder="Search across all subject names &amp; codes"
                  class="input input-lg text-base min-h-11 h-11 sm:h-12 flex-1 min-w-0"
                  autocomplete="off" autocapitalize="off" spellcheck="false">
           <button type="submit" class="btn btn-primary hover:bg-base-300 focus-visible:outline-accent min-h-11 h-11 sm:h-12 w-auto shrink-0 px-4">Search</button>
@@ -58,102 +59,96 @@
       </div>
 
       {% if helper.selected %}
-      {# ── one subject: papers + notes, one card per source ───────────── #}
-      <div class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-3">
-        {% if (helper.selected.code and helper.selected.code != '-') or helper.selected.semester %}
-        <div class="flex items-baseline justify-between gap-2">
-          {% if helper.selected.code and helper.selected.code != '-' %}
-          <span class="badge badge-sm badge-soft font-mono">{{ helper.selected.code }}</span>
-          {% else %}
-          <span></span>
-          {% endif %}
-          {% if helper.selected.semester %}
-          <span class="font-mono text-xs text-base-content/50 tabular-nums">Semester {{ helper.selected.semester }}</span>
-          {% endif %}
-        </div>
-        {% endif %}
-        <h1 class="text-base font-semibold leading-snug break-words">{{ helper.selected.name }}</h1>
-        <div class="flex flex-wrap items-center gap-2">
-          {% if helper.selected.syllabus %}
-          <a href="{{ helper.selected.syllabus.url }}" target="_blank" rel="noopener noreferrer"
-             class="btn btn-sm min-h-11 gap-2">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
-            Download syllabus
-          </a>
-          {% endif %}
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
-      {% for s in helper.selected.sources %}
-      <section class="wbox p-4 flex flex-col gap-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="wlabel !mb-0">{{ s.label }}</div>
-            {% if s.note %}<div class="text-xs text-base-content/50">{{ s.note }}</div>{% endif %}
+      {% set cols = helper.selected.cols %}
+      {# ── one subject: a card per content type, up to four across ────── #}
+      <div class="flex flex-col gap-3 helper-morph">
+        <div class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-wrap items-center gap-3">
+          <div class="min-w-0 flex-1">
+            {% if helper.selected.code and helper.selected.code != '-' %}
+            <span class="badge badge-sm badge-soft font-mono">{{ helper.selected.code }}</span>
+            {% endif %}
+            <h1 class="text-base font-semibold leading-snug break-words mt-1">{{ helper.selected.display_name }}</h1>
           </div>
-          {% if s.has_files %}
-          <a href="{{ s.zip_url }}" class="btn btn-sm min-h-11 shrink-0 gap-1 px-2"
-             title="Download everything in this card as one zip">
+          {% if helper.selected.syllabus_url %}
+          <a href="{{ helper.selected.syllabus_url }}" target="_blank" rel="noopener noreferrer"
+             class="btn btn-sm min-h-11 shrink-0 gap-2">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
-            <span class="font-mono text-xs">.zip</span>
-            <span class="sr-only">Download {{ s.label }} as a zip</span>
+            Syllabus
           </a>
           {% endif %}
         </div>
 
-        {% if s.status == 'pending' %}
-        <div class="alert alert-soft alert-info text-sm" role="status" data-helper-poll="{{ helper.selected.poll_url }}">Fetching {{ s.label }} — this page updates itself when it lands.</div>
-        {% elif s.status == 'error' %}
-        <div class="alert alert-soft alert-error text-sm" role="status">{{ s.error or (s.label ~ ' did not answer.') }} Try again in a few minutes.</div>
-        {% else %}
-        {% if s.groups %}
-        {% for g in s.groups %}
-        <div class="flex flex-col gap-2{% if not loop.first %} pt-3 border-t border-base-300{% endif %}">
-          <div class="flex items-baseline justify-between gap-2">
-            <span class="text-xs uppercase tracking-wide font-semibold text-base-content/70">{{ g.label }}</span>
-            <span class="font-mono text-xs text-base-content/60 tabular-nums">{{ g['items']|length }}</span>
-          </div>
-          {% if g.key == 'papers' %}
-          {# DSpace repeats the subject name in every title; the only useful
-             difference is the session, so each paper is a month-year chip. #}
-          <div class="grid grid-cols-3 sm:grid-cols-4 gap-2">
-            {% for i in g['items'] %}
-            <a href="{{ i.url }}" target="_blank" rel="noopener noreferrer"
-               title="{{ i.title }}"
-               class="btn btn-sm min-h-11 bg-base-200 border border-base-300 font-mono text-xs tabular-nums hover:bg-base-300">{{ i.meta|replace('-', ' ') }}</a>
-            {% endfor %}
-          </div>
-          {% else %}
-          {# the house scroll box: long lists scroll inside the card, never stretch the page.
-             The mask fades the cut row so it reads as "more below", not a clipped bug. #}
-          <div class="relative">
-          <ul class="flex flex-col widget-scroll helper-scroll" tabindex="0" role="group" aria-label="{{ g.label }}, {{ g['items']|length }} items">
-            {% for i in g['items'] %}
-            <li>
-              <a href="{{ i.url }}" target="_blank" rel="noopener noreferrer"
-                 class="flex items-center gap-2 min-h-11 py-2 hover:bg-base-300 rounded-md px-2">
-                <span class="min-w-0 flex-1 break-words text-sm pr-2">{{ i.title }}</span>
-                {% if i.meta or i.kind %}
-                <span class="shrink-0 max-w-[42%] truncate text-right font-mono text-xs text-base-content/50 tabular-nums"
-                      title="{{ i.meta }}{% if i.meta and i.kind %} · {% endif %}{{ i.kind|upper }}">{{ i.meta }}{% if i.meta and i.kind %} · {% endif %}{{ i.kind|upper }}</span>
-                {% endif %}
-                <svg class="w-4 h-4 shrink-0 text-base-content/50" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
-                <span class="sr-only">Opens in a new tab</span>
+        {% if helper.selected.cards %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start{% if cols >= 4 %} lg:grid-cols-4{% elif cols == 3 %} lg:grid-cols-3{% else %} lg:grid-cols-2{% endif %}">
+          {% for c in helper.selected.cards %}
+          <section class="wbox p-3 flex flex-col gap-2 min-w-0">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="wlabel !mb-0">{{ c.label }}</div>
+                <div class="text-xs text-base-content/50">{{ c.source }} · {{ c.count }}</div>
+              </div>
+              <a href="{{ c.zip_url }}" download
+                 class="btn btn-sm min-h-11 shrink-0 gap-1 px-2"
+                 title="Download this column as one zip"
+                 aria-label="Download {{ c.label }} as a zip">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+                <span class="font-mono text-xs">.zip</span>
               </a>
-            </li>
-            {% endfor %}
-          </ul>
-          </div>
-          {% endif %}
+            </div>
+
+            {% if c.key == 'papers' %}
+            {# DSpace repeats the subject name in every title; the only useful
+               difference is the session, so each paper is a month-year chip
+               with its own open and download halves. #}
+            <div class="grid grid-cols-2 gap-2">
+              {% for i in c['items'] %}
+              <div class="flex items-stretch rounded-md border border-base-300 overflow-hidden min-h-11">
+                <a href="{{ i.go_url }}" target="_blank" rel="noopener noreferrer"
+                   title="Open {{ i.title }} {{ i.meta }}"
+                   class="flex-1 min-h-11 flex items-center justify-center px-2 font-mono text-xs tabular-nums hover:bg-base-300">{{ i.meta|replace('-', ' ') }}</a>
+                {% if i.direct %}
+                <a href="{{ i.save_url }}" download
+                   class="w-11 min-h-11 shrink-0 flex items-center justify-center border-l border-base-300 hover:bg-base-300"
+                   aria-label="Download {{ i.title }} {{ i.meta }}">
+                  <svg class="w-4 h-4 text-base-content/60" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+                </a>
+                {% endif %}
+              </div>
+              {% endfor %}
+            </div>
+            {% else %}
+            {# the house scroll box: long lists scroll inside the card, never stretch the page.
+               The mask fades the cut row so it reads as "more below", not a clipped bug. #}
+            <div class="relative">
+            <ul class="flex flex-col widget-scroll helper-scroll" tabindex="0" role="group" aria-label="{{ c.label }}, {{ c.count }} items">
+              {% for i in c['items'] %}
+              <li class="flex items-stretch gap-1 min-h-11">
+                <a href="{{ i.go_url }}" target="_blank" rel="noopener noreferrer"
+                   title="Open {{ i.title }}"
+                   class="min-w-0 flex-1 min-h-11 flex items-center gap-2 py-2 px-2 rounded-md hover:bg-base-300">
+                  <span class="min-w-0 flex-1 break-words text-sm">{{ i.title }}</span>
+                  {% if i.kind %}<span class="shrink-0 font-mono text-[10px] uppercase text-base-content/40">{{ i.kind }}</span>{% endif %}
+                </a>
+                {% if i.direct %}
+                <a href="{{ i.save_url }}" download
+                   class="w-11 h-11 shrink-0 flex items-center justify-center rounded-md hover:bg-base-300"
+                   title="Download {{ i.title }}" aria-label="Download {{ i.title }}">
+                  <svg class="w-4 h-4 text-base-content/60" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+                </a>
+                {% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            </div>
+            {% endif %}
+          </section>
+          {% endfor %}
         </div>
-        {% endfor %}
-        {% else %}
-        <div class="alert alert-soft alert-info text-sm">Nothing from {{ s.label }} for this subject yet. The source has no files for it right now.</div>
         {% endif %}
+
+        {% if helper.selected.poll_url %}
+        <div class="alert alert-soft alert-info text-sm" role="status" data-helper-poll="{{ helper.selected.poll_url }}">Still fetching from one source — this page updates itself when it lands.</div>
         {% endif %}
-      </section>
-      {% endfor %}
       </div>
 
       {% else %}
@@ -163,7 +158,7 @@
       {% endif %}
 
       {% if helper.q and (helper.query_hits or not helper.catalog_pending) %}
-      <section class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-2">
+      <section class="bg-base-200 border border-base-300 rounded-box p-4 flex flex-col gap-2 helper-morph">
         <div class="flex items-baseline justify-between gap-2">
           <h2 class="text-sm font-semibold">Search results</h2>
           {% if helper.query_hits %}<span class="font-mono text-xs text-base-content/50 tabular-nums">{{ helper.query_hits|length }}</span>{% endif %}
@@ -175,9 +170,9 @@
             <a href="{{ h.href }}" class="flex items-center gap-2 min-h-11 py-2 hover:bg-base-300">
               <span class="min-w-0 flex-1 break-words">
                 {% if h.code and h.code != '-' %}<span class="font-mono text-xs text-base-content/60">{{ h.code }}</span>{% endif %}
-                <span class="block text-sm leading-snug">{{ h.name }}</span>
+                <span class="block text-sm leading-snug">{{ h.display or h.name }}</span>
               </span>
-              {% if h.semester %}<span class="shrink-0 font-mono text-xs text-base-content/50 tabular-nums">Sem {{ h.semester }}</span>{% endif %}
+              <svg class="w-4 h-4 shrink-0 text-base-content/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5"/></svg>
             </a>
           </li>
           {% endfor %}
@@ -189,17 +184,16 @@
       {% endif %}
 
       {% if helper.subjects %}
-      <section class="flex flex-col gap-2">
+      <section class="flex flex-col gap-2 helper-morph">
         <div class="flex items-baseline justify-between gap-2">
           <h2 class="text-sm font-semibold uppercase tracking-wide text-base-content/70">Your subjects</h2>
-          {% if helper.semester %}<span class="font-mono text-xs text-base-content/50 tabular-nums">Semester {{ helper.semester }}</span>{% endif %}
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {% for s in helper.subjects %}
           <a href="{{ s.href }}" class="group bg-base-200 border border-base-300 rounded-box p-4 min-h-11 hover:bg-base-300 flex items-start gap-2">
             <span class="min-w-0 flex-1">
               {% if s.code and s.code != '-' %}<span class="block font-mono text-xs text-base-content/60">{{ s.code }}</span>{% endif %}
-              <span class="block text-sm font-semibold leading-snug mt-1 break-words">{{ s.name }}</span>
+              <span class="block text-sm font-semibold leading-snug mt-1 break-words">{{ s.display or s.name }}</span>
               <span class="block font-mono text-xs text-base-content/50 tabular-nums mt-1">{% if s.stats %}{{ s.stats }}{% else %}no files yet{% endif %}</span>
             </span>
             <svg class="w-4 h-4 shrink-0 mt-1 text-base-content/40 group-hover:text-base-content/70" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5"/></svg>
