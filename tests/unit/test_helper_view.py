@@ -75,10 +75,24 @@ def t_href_encodes():
     assert "%26" in href or "Data+Structures" in href, href
 
 
-def _payload(source, status="ok", stale=False, fetched=0):
+def _payload(source, status="ok", stale=False, fetched=0, groups=None):
+    if groups is None:
+        groups = [{"key": "a", "label": "A",
+                   "items": [{"title": "x", "url": "u", "meta": "", "direct": ""}]}]
     return {"source": source, "status": status, "error": "", "fetched_at": fetched,
-            "stale": stale, "groups": [{"key": "a", "label": "A",
-                                        "items": [{"title": "x", "url": "u", "meta": ""}]}]}
+            "stale": stale, "groups": groups}
+
+
+def _groups_for(source):
+    """The cards each source really returns: dspace papers, thehelpers three."""
+    if source == "dspace":
+        keys = [("papers", "Question papers")]
+    else:
+        keys = [("pyqs", "PYQs"), ("notes", "Notes"), ("examStrategies", "Exam strategies")]
+    return [{"key": k, "label": lab,
+             "items": [{"title": "unit 1", "url": "u", "meta": "", "kind": "pdf",
+                        "direct": "https://files.example/a.pdf"}]}
+            for k, lab in keys]
 
 
 def t_selected_pending_polls():
@@ -94,15 +108,28 @@ def t_selected_stale_polls():
     with mock.patch.object(V.service, "subject_payloads", lambda s, kick=False: payloads):
         got = V._selected(dict(ENTRY))
     assert got["poll_url"], got
-    assert all(s["note"].endswith("refreshing") for s in got["sources"]), got["sources"]
+    assert got["cards"], got
+    assert all(c["note"].endswith("refreshing") for c in got["cards"]), got["cards"]
 
 
 def t_selected_fresh_no_poll():
-    payloads = [_payload("dspace"), _payload("thehelpers")]
+    payloads = [_payload("dspace", groups=_groups_for("dspace")),
+                _payload("thehelpers", groups=_groups_for("thehelpers"))]
     with mock.patch.object(V.service, "subject_payloads", lambda s, kick=False: payloads):
         got = V._selected(dict(ENTRY))
     assert got["poll_url"] == "", got
-    assert [s["label"] for s in got["sources"]] == ["DSpace question papers", "THE HELPER"]
+    # one card per content type, sources merged, empties dropped
+    assert [c["label"] for c in got["cards"]] == [
+        "Question papers", "Previous year papers", "Notes", "Exam strategies"], got["cards"]
+    assert got["cols"] == 4, got["cols"]
+
+
+def t_title_case_only_touches_upper_names():
+    assert V._title("DATA STRUCTURES AND ALGORITHMS") == "Data Structures and Algorithms"
+    assert V._title("OPERATING SYSTEMS") == "Operating Systems"
+    assert V._title("AI AND ML") == "AI and ML"
+    assert V._title("Data Structures") == "Data Structures"      # already cased
+    assert V._title("21CSC201J") == "21CSC201J"                 # a code is left alone
 
 
 def t_view_shape_and_polls():
@@ -148,6 +175,7 @@ for name, fn in [
     ("_selected: a pending source sets the poll URL", t_selected_pending_polls),
     ("_selected: stale sources poll and say refreshing", t_selected_stale_polls),
     ("_selected: fresh sources do not poll", t_selected_fresh_no_poll),
+    ("_title: title-cases ALL-CAPS names only", t_title_case_only_touches_upper_names),
     ("helper_view: catalogue pending + subject rows", t_view_shape_and_polls),
     ("helper_view: the offline shell blanks the model", t_shell_blanks_helper),
 ]:

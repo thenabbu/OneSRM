@@ -15,9 +15,12 @@ from urllib.parse import urlencode
 
 from ..db import group_id, group_subjects
 from ..helper import service
+from ..helper.base import title_case as _title
 from ..portal.parsers.common import _semester_int
 
 SOURCE_LABELS = {"dspace": "DSpace question papers", "thehelpers": "THE HELPER"}
+CARD_LABELS = {"papers": "Question papers", "pyqs": "Previous year papers",
+               "notes": "Notes", "examStrategies": "Exam strategies"}
 _CODE_RE = re.compile(r"^[0-9]{2}[A-Z]{3}[0-9]{3}[A-Z]?$")
 
 
@@ -97,7 +100,7 @@ def _subjects(group_key, semester):
         if entry:
             subject["href"] = entry.get("href")
         ready, stats = _counts(subject)
-        out.append({"code": code, "name": name, "href": _href(subject),
+        out.append({"code": code, "name": name, "display": _title(name), "href": _href(subject),
                     "ready": ready, "stats": stats})
     return out
 
@@ -127,42 +130,59 @@ def _resolve(args):
 
 
 def _selected(subject):
-    """The detail view: one section per source, all shaped identically.
+    """The detail view: ONE card per content type, across both sources.
 
-    Thehelpers' single-file `syllabus` group is lifted to the header as a
-    button (one file does not deserve a whole card) and left out of `groups`.
+    Four cards at most (papers, PYQs, notes, strategies). Empty ones are
+    dropped, so a subject with three sources renders three equal columns and
+    the grid centres them. Thehelpers' single-file `syllabus` group becomes a
+    header button instead of a card.
     """
-    sources = []
+    cards = []
     syllabus = None
-    zip_base = _href(subject).replace("/helper?", "/helper/zip?", 1)
+    base = {"subject": subject.get("code") or "", "name": subject.get("name") or "",
+            "sem": subject.get("semester") or ""}
+    pending = False
     for payload in service.subject_payloads(subject):
+        src = payload.get("source") or ""
         ts = payload.get("fetched_at") or 0
         note = ("updated " + _age(ts)) if ts else ""
         if payload.get("stale"):
             note = (note + " \u00b7 refreshing") if note else "refreshing"
-        groups = payload.get("groups") or []
-        for g in groups:
-            if g.get("key") == "syllabus" and g.get("items") and syllabus is None:
-                syllabus = g["items"][0]
-        shown = [g for g in groups if g.get("key") != "syllabus"]
-        sources.append({
-            "source": payload.get("source") or "",
-            "label": SOURCE_LABELS.get(payload.get("source"), payload.get("source") or ""),
-            "status": payload.get("status") or "pending",
-            "error": payload.get("error") or "",
-            "stale": bool(payload.get("stale")),
-            "note": note,
-            "groups": shown,
-            "has_files": any(g.get("items") for g in shown),
-            "zip_url": zip_base + "&src=" + (payload.get("source") or ""),
-        })
-    pending = any(s["status"] == "pending" or s.get("stale") for s in sources)
+        if payload.get("status") == "pending" or payload.get("stale"):
+            pending = True
+        for g in payload.get("groups") or []:
+            key = g.get("key") or ""
+            items = g.get("items") or []
+            if key == "syllabus":
+                if items and syllabus is None:
+                    syllabus = items[0]
+                continue
+            if not items:
+                continue                 # empty card would leave a dead column
+            q = urlencode({**base, "src": src, "group": key})
+            rows = []
+            for n, i in enumerate(items):
+                row = dict(i)
+                row["go_url"] = f"/helper/go?{q}&i={n}"
+                row["save_url"] = f"/helper/save?{q}&i={n}"
+                rows.append(row)
+            cards.append({
+                "key": key,
+                "label": CARD_LABELS.get(key, g.get("label") or key),
+                "source": SOURCE_LABELS.get(src, src),
+                "note": note,
+                "items": rows,
+                "count": len(rows),
+                "zip_url": "/helper/zip?" + q,
+            })
     poll = ""
     if pending:
         poll = "/api/helper/subject?" + urlencode(
-            {"code": subject.get("code") or "", "name": subject.get("name") or "",
-             "sem": subject.get("semester") or ""})
-    return {**subject, "sources": sources, "poll_url": poll, "syllabus": syllabus}
+            {"code": base["subject"], "name": base["name"], "sem": base["sem"]})
+    return {**subject, "cards": cards, "cols": min(4, max(1, len(cards))),
+            "display_name": _title(subject.get("name")),
+            "syllabus_url": (syllabus or {}).get("direct") or (syllabus or {}).get("url") or "",
+            "poll_url": poll, "syllabus": syllabus}
 
 
 def helper_view(netid, group_key, personal_data, args):
@@ -180,7 +200,8 @@ def helper_view(netid, group_key, personal_data, args):
         "q": q,
         "catalog_pending": catalog_pending,
         "poll_url": "/api/helper/status" if catalog_pending else "",
-        "query_hits": [_entry(h) | {"href": _href(h)} for h in hits],
+        "query_hits": [_entry(h) | {"href": _href(h), "display": _title(h.get("name"))}
+                       for h in hits],
         "semester": semester,
         "subjects": _subjects(group_key, semester),
         "selected": _selected(selected) if selected else None,
