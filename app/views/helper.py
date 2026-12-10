@@ -173,6 +173,8 @@ def _selected(subject):
                 "note": note,
                 "items": rows,
                 "count": len(rows),
+                # a zip of nothing would download a 404 as a file named "zip"
+                "direct_count": sum(1 for i in rows if i.get("direct")),
                 "zip_url": "/helper/zip?" + q,
             })
     poll = ""
