@@ -17,6 +17,23 @@ class HelperError(Exception):
     """A fetch that the adapter reports as a short user-facing error."""
 
 
+def stream(url, timeout=45.0, chunk=65536, referer=None, ua=UA):
+    """Yield a remote file in chunks without holding it in memory."""
+    headers = {"User-Agent": ua, "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
+    resp = urllib.request.urlopen(urllib.request.Request(url, headers=headers),
+                                  timeout=timeout)
+    try:
+        while True:
+            block = resp.read(chunk)
+            if not block:
+                return
+            yield block
+    finally:
+        resp.close()
+
+
 def fetch(url, *, binary=False, timeout=20.0, retries=2, referer=None, ua=UA,
           max_bytes=None):
     headers = {"User-Agent": ua, "Accept": "*/*"}

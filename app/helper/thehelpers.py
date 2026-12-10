@@ -263,13 +263,18 @@ def _expand(entries, budget):
 
 
 _FILE_RE = re.compile(
-    r'https://files\.thehelpers\.tech/[^"\'\s]+?\.(?:pdf|docx?|pptx?|xlsx?|zip|txt|png|jpe?g)', re.I)
+    r'https://files\.thehelpers\.tech/(?!_share/)[^"\'\s]+?'
+    r'\.(?:pdf|docx?|pptx?|xlsx?|zip|txt|png|jpe?g)', re.I)
+# The viewer embeds a Drive copy too, with the ampersand escaped as \u0026.
+_DRIVE_RE = re.compile(
+    r'https://drive\.google\.com/uc\?export=download(?:&|\\u0026)id=([\w-]{10,})')
 
 
 def direct(url):
-    """The files.thehelpers.tech URL behind a /file-viewer page, or None.
+    """The real file behind a /file-viewer page, or None.
 
-    Rows link to the viewer, not the file; a zip has to unpack one more level.
+    Rows link to the viewer, not the file. Prefer the CDN copy (the raw file);
+    fall back to the Google Drive copy when the file only lives there.
     """
     if not (url or "").strip():
         return None
@@ -278,7 +283,10 @@ def direct(url):
     except http.HelperError:
         return None
     m = _FILE_RE.search(page or "")
-    return m.group(0) if m else None
+    if m:
+        return m.group(0)
+    m = _DRIVE_RE.search(page or "")
+    return f"https://drive.google.com/uc?export=download&id={m.group(1)}" if m else None
 
 
 def lookup(subject, entry=None):
