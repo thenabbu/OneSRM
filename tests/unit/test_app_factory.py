@@ -131,11 +131,13 @@ EXPECTED = {
     "/api/nav",
     # offline shell: the PII-free markup the service worker caches
     "/shell/", "/shell/dashboard", "/shell/attendance", "/shell/timetable", "/shell/marks",
-    "/shell/campus", "/shell/academics", "/shell/fees",
+    "/shell/campus", "/shell/academics", "/shell/fees", "/shell/helper",
     "/shell/settings",
     # P3.1: nine real panel routes
     "/attendance", "/timetable", "/marks", "/campus",
-    "/academics", "/fees", "/settings",
+    "/academics", "/fees", "/settings", "/helper", "/helper/go", "/helper/save", "/helper/zip",
+    # Helper tab: suggestion search + background-fill polling
+    "/api/helper/search", "/api/helper/status", "/api/helper/subject",
 }
 got = {r.rule for r in a1.url_map.iter_rules()}
 check("factory: every app route registered", got == EXPECTED,
@@ -193,6 +195,7 @@ EXPECTED_EP = {
     "/shell/campus": {("shell_campus", "shell_campus")},
     "/shell/academics": {("shell_academics", "shell_academics")},
     "/shell/fees": {("shell_fees", "shell_fees")},
+    "/shell/helper": {("shell_helper", "shell_helper")},
     "/shell/settings": {("shell_settings", "shell_settings")},
     "/api/account/delete": {("account_delete", "account_delete")},
     "/logout": {("logout", "logout")},
@@ -203,7 +206,14 @@ EXPECTED_EP = {
     "/campus": {("campus", "campus")},
     "/academics": {("academics", "academics")},
     "/fees": {("fees", "fees")},
+    "/helper": {("helper", "helper")},
+    "/helper/go": {("open_helper_file", "open_helper_file")},
+    "/helper/save": {("save_helper_file", "save_helper_file")},
+    "/helper/zip": {("download_helper_zip", "download_helper_zip")},
     "/settings": {("settings", "settings")},
+    "/api/helper/search": {("api_helper_search", "api_helper_search")},
+    "/api/helper/status": {("api_helper_status", "api_helper_status")},
+    "/api/helper/subject": {("api_helper_subject", "api_helper_subject")},
 }
 got_ep = {}
 for r in a1.url_map.iter_rules():
