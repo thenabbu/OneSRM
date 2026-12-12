@@ -134,7 +134,14 @@ def _origin_host_guard():
 _CROSS_SITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 # session-authenticated POSTs served through the tunnel (see above);
 # the push tick is secret-header auth, same exemption for the same reason.
-_CROSS_SITE_EXEMPT = ("/internal/push/tick", "/internal/captcha", "/marks/tag")
+# A NATIVE FORM POST sends `Origin: null` (the document is not a fetch context),
+# so the Origin arm can never verify it — Chromium does this for a plain
+# same-origin <form method="post">, which is how the Faculty tab's room and
+# subject forms work with JavaScript off. Sec-Fetch-Site still leads and still
+# says same-origin, so the exemption costs nothing: the handler checks the
+# session itself and SameSite=Lax refuses the cookie cross-site.
+_CROSS_SITE_EXEMPT = ("/internal/push/tick", "/internal/captcha", "/marks/tag",
+                      "/faculty/room", "/faculty/taught")
 
 
 def _cross_site_guard():

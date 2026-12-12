@@ -251,6 +251,18 @@ jobs:
       # read UNREACHABLE, a broken page must read REAL UI REGRESSION.
       - name: test_vision_verify (a provider outage is not a UI regression)
         run: .venv/bin/python tests/unit/test_vision_verify.py
+      # Faculty tab: the shared srmup mirror. No network — parse works from
+      # saved dumps, the merge suite runs in-memory sqlite, search is pure.
+      - name: test_faculty_parse (RSC payload + October dump seed)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_parse.py
+      - name: test_faculty_search (fuzzy ranking, typo net, same-name people)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_search.py
+      - name: test_faculty_merge (never-delete, blank-never-clears, field history)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_merge.py
+      - name: test_faculty_tab (page model, community writes, offline shell PII)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_tab.py
+      - name: test_faculty_refresh (roster, matching, backoff, detail URLs)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_refresh.py
 
   docker:
     runs-on: ubuntu-latest
@@ -630,7 +642,8 @@ jobs:
             test_widget_parity_dut \
             test_page_chrome_dut \
             test_scope_first_paint \
-            test_island_api
+            test_island_api \
+            test_faculty_nav
 
       - name: test_dash_fit (dashboard fit DUT, self-booting)
         if: matrix.leg == 'browser'

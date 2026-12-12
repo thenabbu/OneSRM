@@ -39,6 +39,7 @@
 - **Timetable and exams.** The app keeps the portal's official grid and shows exam time, hall and seat when the portal publishes them.
 - **Class reminders.** Web Push sends reminders a few minutes before class. Each device has its own lead time, and reminders work while the app is closed.
 - **Campus feeds.** Placement, library, hostel, transport and notices appear only when their source has data.
+- **Faculty directory.** Search every SRMIST professor by name, with a typo-tolerant match, their department, email and phone. The list is mirrored locally, so a person srmup drops is kept rather than lost, and students fill in the room and the subject they know them from.
 
 ## The part that was hard
 
@@ -95,7 +96,7 @@ Configuration and defaults: [configuration reference](docs/runbook.md#configurat
 | Layer | It is |
 |---|---|
 | App | Flask 3.1 on gunicorn with one worker and eight threads. Server-rendered pages contain every row, number and form. Preact islands add behaviour, so pages work with JavaScript off. |
-| Store | SQLite at `srm.db`, 20 migrations and schema version 21, with one row per student. |
+| Store | SQLite at `srm.db`, 21 migrations and schema version 22, with one row per student. |
 | Client | TypeScript and Preact. Nine panels share one entry module, with content-hashed chunks under `app/static/dist/`. |
 | Styling | Tailwind CSS 4.3.3 and daisyUI 5.7.46, pre-compiled by Vite. No runtime CDN or third-party font. |
 | Offline | The service worker uses network-first for shell pages with navigation preload. Versioned assets use cache-first. Rendered account pages are not cached, and logout clears every store. |
