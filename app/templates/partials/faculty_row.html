@@ -1,0 +1,18 @@
+{# One search/browse row. Shared by results, suggestions, your-teachers and
+   most-opened so the four lists can never drift in anatomy. #}
+<div class="fac-row">
+  <a class="fac-hit" href="/faculty?p={{ r.key }}" data-track-item="faculty-open">
+    {# Initials, never the portal photo: `profile_photo` is an http://srmsetu.in
+       URL, and an HTTPS page refuses to render it — 188 records would show a
+       broken-image glyph. The URL stays in the table; the tab paints initials. #}
+    <span class="fac-avatar" aria-hidden="true">{{ r.initials }}</span>
+    <span class="min-w-0 flex-1">
+      <span class="block text-sm font-medium break-words">{{ r.name }}</span>
+      <span class="block text-xs text-base-content/60 break-words">
+        {{ r.designation }}{% if r.designation and r.dept %} · {% endif %}{{ r.dept }}
+      </span>
+    </span>
+    {% if r.phone %}<span class="shrink-0 font-mono text-xs text-base-content/50 tabular-nums hidden sm:block">{{ r.phone[:5] }} {{ r.phone[5:] }}</span>{% endif %}
+    <svg class="w-4 h-4 shrink-0 text-base-content/40" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 5l5 5-5 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </a>
+</div>
