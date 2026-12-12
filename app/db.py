@@ -356,7 +356,10 @@ def delete_account_rows(netid):
     component_tags is class-scoped (no netid by design): a per-student
     fallback key (net:<netid>|...) is private to the account and dies;
     a shared row keeps the class-wide confirmation but loses this
-    student's confirmed_by attribution."""
+    student's confirmed_by attribution.
+    faculty_rooms / faculty_taught are the shared directory's community half:
+    every claim is ATTRIBUTED, so a deleted account's claims go with it. The
+    directory records themselves carry no netid and stay."""
     counts = {}
     with transaction() as c:
         counts["cookies"] = c.execute("DELETE FROM cookies WHERE netid=?",
@@ -381,6 +384,10 @@ def delete_account_rows(netid):
         counts["component_tags"] += c.execute(
             "UPDATE component_tags SET confirmed_by='' WHERE confirmed_by=?",
             (netid,)).rowcount
+        counts["faculty_rooms"] = c.execute(
+            "DELETE FROM faculty_rooms WHERE netid=?", (netid,)).rowcount
+        counts["faculty_taught"] = c.execute(
+            "DELETE FROM faculty_taught WHERE netid=?", (netid,)).rowcount
         counts["users"] = c.execute("DELETE FROM users WHERE netid=?",
                                     (netid,)).rowcount
     return counts

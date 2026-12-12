@@ -115,7 +115,7 @@ def normalize_record(raw, source=""):
     """
     if not isinstance(raw, dict):
         return None
-    name = normalize_name(raw.get("name"))
+    name = normalize_name(raw.get("name") or raw.get("full_name"))
     if not name:
         return None
     rec = {
@@ -135,15 +135,28 @@ def normalize_record(raw, source=""):
     return rec
 
 
+# Upstream spells the same fact several ways depending on the endpoint: the
+# list carries `contact`, the detail page carries `contact`, the merged dataset
+# carries `phone`, and a harvested profile carries `__url` instead of a slug.
+# `wants()` is what stops an endpoint that simply lacks a field from being read
+# as "upstream cleared it".
+_ALIASES = {
+    "phone": ("contact", "phone"),
+    "official_email": ("official_email", "email"),
+    "detail_url": ("detail_url", "__url", "detail_page"),
+    "slug": ("slug", "__url"),
+    "name": ("name", "full_name"),
+}
+
+
 def wants(raw, field):
     """Did the caller actually supply `field`? Absent is not the same as blank.
 
-    The seed dumps have no `detail_url` key at all; treating that as "" would
-    log a spurious clear on the first live sweep.
+    Without the alias table this answered False for the seed's `contact` key,
+    so a filtered seed wrote 255 people with no phone number at all — the exact
+    data the October dumps exist to preserve.
     """
-    if field == "detail_url":
-        return "detail_url" in raw or "__url" in raw
-    return field in raw
+    return any(key in raw for key in _ALIASES.get(field, (field,)))
 
 
 def department_label(code, records=()):
