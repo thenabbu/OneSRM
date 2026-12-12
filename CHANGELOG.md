@@ -2,6 +2,72 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.2.0
+
+### What changed
+
+- **helper**: add a study-resources tab for papers, notes and strategies
+- **helper**: two-column sources, per-source zip, session chips, syllabus action
+- **helper**: four columns, direct file open/download, per-column zip
+- promote: v3.2.0 with the Helper study-resources tab
+
+### Internal
+
+- **ci**: a missing mirror digest must not fail the release
+- **ci**: verify the package the build actually publishes
+- **ci**: publish the canonical image under onesrm
+- refresh v3 baseline after helper tab + dist rebuild
+- true up the runbook and README for OneSRM
+- record the 3.1.5 alerting resolution
+- **helper**: never serve a pre-v2 payload, gate the zip on real files
+
+## v3.1.5
+
+### What changed
+
+- **deploy**: fall back to the public package while onesrm is private
+
+### Internal
+
+- **brand**: rename the product surfaces to OneSRM (phase A)
+- **brand**: finish phase A in tests and build tooling
+- index the phase A screenshots so the image gate passes
+- **brand**: rename the service worker caches, IndexedDB and package (phase B)
+- **brand**: close the phase B audit findings
+- pin the compose project name and dual-publish the image (phase C0)
+- **obs**: rename metrics, alerts and dashboards to onesrm (phase C1)
+- **runtime**: rename compose, deploy chain and cron to onesrm (phase C2)
+- **ci**: let the upgrade smoke pull pre-rename releases
+- point live repo URLs at thenabbu/OneSRM (phase D)
+- finish the residual rename in live docs and scripts
+- **ci**: keep publishing the old package until the cutover window
+- **obs**: scrape the renamed onesrm service
+- **obs**: scrape the app by service name, not the retired gateway
+- pin the scrape target the cutover actually uses
+
+## v3.1.4
+
+### Internal
+
+- apply the dependabot batch (pip 3, web 5) and clear the minimatch advisory
+- regenerate golden sw.js manifest hash after bundle rebuild
+
+## v3.1.3
+
+### What changed
+
+- **scope**: speak the scope_sdk 0.2.5 aps1 transport
+- **scope**: keep /marks and /timetable alive when the portal is down
+
+### Internal
+
+- name the CD workflows and environments after their target
+- **ci**: serialise the two deploys, verify staging fully, retarget the credential
+- production has no reviewer gate - a promotion is the approval
+- retire the maintenance Worker and srm-origin
+- rebaseline the sw manifest; trim fallback-caption whitespace
+- SCOPE_FEATURES default now includes the timetable fallback
+
 ## v3.1.2
 
 ### Internal
