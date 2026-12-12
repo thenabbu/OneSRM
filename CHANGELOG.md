@@ -2,6 +2,22 @@
 
 Generated from git history by scripts/release_notes.py. Every GitHub Release body is the same rendering.
 
+## v3.3.0
+
+### What changed
+
+- **faculty**: a shared srmup directory with search, contact details and student-filled rooms
+- **faculty**: close ten data-integrity holes an adversarial pass found
+- **faculty**: commit the detail slice, and stop re-requesting a dead page
+- **faculty**: a native form POST is refused as cross-site, so claims never saved
+- **faculty**: every teacher on the form, phones that fill, and a sweep that backs off
+- promote: v3.3.0 with the Faculty directory tab
+
+### Internal
+
+- run the tab suites on a runner, not just on this machine
+- **fees**: read the portal's <th> header outside <tr>, stop calling zero dues drift
+
 ## v3.2.0
 
 ### What changed
