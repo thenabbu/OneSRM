@@ -52,33 +52,14 @@ def _row(r, labels):
     }
 
 
-def _staff_names(faculty_map):
-    """Teacher names out of the mid-sem feedback map: `[[staff_id, 'Name-Mode']]`.
-
-    The portal suffixes the mode on the name (`X-Theory`); the id is the
-    portal's own staff id, not the srmup employee_id, so it cannot be joined —
-    the name is the only bridge and it is why the match is fuzzy.
-    """
-    out = []
-    for entry in (faculty_map or {}).values():
-        for _sid, raw in (entry.get("staff") or []):
-            name = (raw or "").split("-")[0].strip()
-            if name and name.lower() != "unknown":
-                out.append(name)
-    return out
-
-
 def _your_teachers(conn, index, labels, faculty_map):
+    """The student's own teachers, in the order the feedback form names them."""
     seen, out = set(), []
-    for name in _staff_names(faculty_map):
-        hits = search.query(index, name, limit=1)
-        if not hits or hits[0].get("score", 0) < 200:
-            continue                    # a guess below the prefix tier is not a match
-        r = hits[0]
-        if r["id"] in seen:
-            continue
-        seen.add(r["id"])
-        out.append(_row(r, labels))
+    for name in contract.staff_names(faculty_map):
+        h = search.best(index, name)
+        if h and h["id"] not in seen:
+            seen.add(h["id"])
+            out.append(_row(h, labels))
     return out
 
 

@@ -184,6 +184,33 @@ def usable_summary(text):
     return s
 
 
+_NOISE_STAFF = {"unknown", "na", "n/a", "-", ""}
+
+
+def staff_names(faculty_map):
+    """Teacher names out of a mid-sem feedback map: `{subject: {staff: [[id, 'Name-Mode']]}}`.
+
+    The portal suffixes the teaching mode onto the name (`X-Theory`) and pads
+    names with double spaces (`Dr.Priyanka  Gupta`), so the name is normalised
+    here and nowhere else. A subject whose staff rows are ALL id "0" is the
+    harvester's "portal listed nobody" placeholder, not a person.
+
+    `staff_id` is the portal's own id and cannot be joined to srmup's
+    employee_id, so the name is the only bridge between a feedback form and the
+    directory.
+    """
+    out = []
+    for entry in (faculty_map or {}).values():
+        pairs = [(sid, nm) for sid, nm in (entry.get("staff") or [])]
+        if not pairs or all(str(sid) == "0" for sid, _ in pairs):
+            continue
+        for _sid, raw in pairs:
+            name = " ".join((raw or "").split("-")[0].split())
+            if name and name.lower() not in _NOISE_STAFF:
+                out.append(name)
+    return out
+
+
 def cycle_label(now=None):
     """The semester cycle community data expires into: 'YYYY-odd'/'YYYY-even'.
 
