@@ -26,6 +26,11 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "tests"))
+
+import faculty_fixtures  # noqa: E402
+
+FACULTY_DUMPS = faculty_fixtures.srmup_dumps()
 
 TMP = tempfile.mkdtemp(prefix="osrm-faculty-tab-")
 os.environ["DATA_DIR"] = TMP   # test_audit_findings: no test DBs in-tree
@@ -36,7 +41,7 @@ import app.app as A  # noqa: E402
 import app.db as DB  # noqa: E402
 from app.faculty import refresh, store  # noqa: E402
 
-SEED_DIR = "/opt/data/faculty"
+SEED_DIR = FACULTY_DUMPS
 NETID = "zz9999"
 
 FAILS = []

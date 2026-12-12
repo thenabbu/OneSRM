@@ -13,7 +13,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('DATA_DIR', '/tmp/osrm-faculty-nav')
+import faculty_fixtures  # noqa: E402
 from _seed import mint_token, require_own_server, seed
+
+FACULTY_DUMPS = faculty_fixtures.srmup_dumps()
 from playwright.sync_api import sync_playwright
 
 from app import app as A
@@ -24,7 +27,7 @@ seed(with_payload=False)
 with A.app.app_context():
     import app.db as DB
     from app.faculty import refresh, store
-    refresh.seed('/opt/data/faculty')
+    refresh.seed(FACULTY_DUMPS)
     with DB.transaction():
         store.meta_set(DB.db(), 'list_refreshed_at', int(time.time()))
 TOK = mint_token()
