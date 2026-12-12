@@ -770,29 +770,38 @@ def parse_fee_dues(html):
     """StudentFeePayment.jsp -> rows in the getStudentExamFeesDetails shape.
 
     Header-driven on purpose: the portal reorders columns without notice, and
-    a positional parser would silently swap Raised for Paid. An empty page
-    ("No fee Due Raised") returns [] — a real zero-dues answer, not a failure.
-    Never raises; junk rows are skipped.
+    a positional parser would silently swap Raised for Paid. Two empty answers,
+    and they are NOT the same: a recognised table with no dues row ("No fee Due
+    Raised") returns [], while a page whose header we cannot find returns None.
+    The caller preserves stored rows on None — storing [] there would tell a
+    student who owes money that nothing is due. Never raises; junk rows skipped.
     """
-    idx, out = None, []
-    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
-        # The header is <th>, the rows are <td>. _cells reads only <td>, so
-        # the header row is extracted here as well — otherwise the labels are
-        # invisible and every row is skipped (measured: parser returned []).
+    html = html or ""
+    # The portal writes its <th> labels straight inside <thead> with NO <tr>
+    # around them (measured live 2026-12-12), so a header scan that only reads
+    # row contents never sets idx and silently drops every real dues row — the
+    # 2026-11-06 capture holds a ₹3150 Exam Fees row this bug reported as "no dues".
+    heads = [re.sub(r"<[^>]+>", "", c).replace("&nbsp;", " ").strip().lower()
+             for c in re.findall(r"<th[^>]*>(.*?)</th>", html, re.S)]
+    idx = {}
+    for key, label in _FEE_COLS:
+        for i, c in enumerate(heads):
+            if label in c and key not in idx:
+                idx[key] = i
+    if "amounttopay" not in idx:
+        return None                     # column contract gone: not a zero-dues answer
+
+    out = []
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S):
+        # Data cells only. A header row is <th>-only, and _fee_num() on a
+        # header label is a trap: it strips the &#8377; entity down to "8377"
+        # and books a phantom ₹8,377 charge.
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)
+        if not tds:
+            continue
+
         cells = [re.sub(r"<[^>]+>", "", c).replace("&nbsp;", " ").strip()
-                 for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S)]
-        if not any(cells):
-            continue
-        low = [c.lower() for c in cells]
-        if idx is None:
-            if not any("amount to pay" in c for c in low):
-                continue        # header row lives in the table head, not here
-            idx = {}
-            for key, label in _FEE_COLS:
-                for i, c in enumerate(low):
-                    if label in c and key not in idx:
-                        idx[key] = i
-            continue
+                 for c in tds]
 
         def at(key, _cells=cells, _idx=idx):
             i = _idx.get(key)
@@ -1674,13 +1683,14 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     # Portal fee page (formId 72): the dues authority now that the SCOPE
     # backend stopped publishing getStudentExamFeesDetails. A missing page
     # (hot sync / cold disabled) or a dead session leaves this None -> the
-    # caller preserves the stored rows. [] is a real zero-dues answer.
+    # caller preserves the stored rows. [] is a real zero-dues answer, so only
+    # None (header contract gone) is drift worth alerting on.
     portal_fees = None
     fh = parallel_html.get("72", "")
     if fh and "youLogin" not in fh:
         try:
             portal_fees = parse_fee_dues(fh)
-            if not portal_fees:
+            if portal_fees is None:
                 metrics.inc("onesrm_parse_empty_total", page="fees", pipeline="http")
         except Exception as e:
             log.debug("fees parse err=%r", e)
