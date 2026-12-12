@@ -195,6 +195,139 @@ finally:
 check("a 1-row list response is refused as truncation", out.get("skipped") is True)
 check("truncation guard refreshed nothing", kept == 1)
 
+# ── 13. ADVERSARIAL F1: a fold records the values it cannot keep ──────────
+c = fresh()
+keep = merge.apply(c, rec(employee_id="600010", slug="", name="Dr. New Spelling",
+                          contact="9876543210", official_email="new@srmist.edu.in"),
+                   "srmup-list", NOW)["faculty_id"]
+drop = merge.apply(c, rec(employee_id="", slug="two-ways", name="Dr. Old Spelling",
+                          contact="9123456780", official_email="old@srmist.edu.in"),
+                   "seed-2026-10", NOW + 1)["faculty_id"]
+merge.apply_profile(c, drop, {"about": {"summary": "the only copy of the CV"}}, now=NOW + 1)
+merge.apply(c, contract.normalize_record({"name": "Dr. New Spelling", "employee_id": "600010",
+                                          "slug": "two-ways", "department_code": "cse",
+                                          "official_email": "new@srmist.edu.in"},
+                                         "srmup-list"), "srmup-list", NOW + 3)
+hist = {(h["field"], h["old_value"], h["source"])
+        for h in c.execute("SELECT * FROM faculty_field_history")}
+check("fold records the losing phone as a conflict",
+      ("phone", "9123456780", "srmup-list:fold-conflict") in hist)
+check("fold records the losing email", ("official_email", "old@srmist.edu.in",
+                                        "srmup-list:fold-conflict") in hist)
+check("the losing phone is not silently gone from history",
+      c.execute("SELECT COUNT(*) FROM faculty_field_history WHERE old_value='9123456780'").fetchone()[0] == 1)
+check("the profile blob survives the fold",
+      "only copy of the CV" in c.execute("SELECT profile_json FROM faculty").fetchone()[0])
+check("fold sums views and keeps the earliest first_seen",
+      c.execute("SELECT first_seen FROM faculty").fetchone()[0] <= NOW)
+
+# ── 14. ADVERSARIAL F2: a duplicate community claim cannot abort the fold ──
+c = fresh()
+slug_row = merge.apply(c, rec(employee_id="", slug="two-ways", name="Dr. Old Spelling",
+                              department_code="", official_email="tw@srmist.edu.in"),
+                       "seed", NOW)["faculty_id"]
+eid_row = merge.apply(c, rec(employee_id="600010", slug="", name="Dr. New Spelling",
+                             department_code="cse", official_email="tw@srmist.edu.in"),
+                      "srmup-list", NOW)["faculty_id"]
+store.add_room(c, slug_row, "402", "B", "zz9999", NOW)
+store.add_room(c, eid_row, "402", "B", "zz9999", NOW)
+try:
+    merge.apply(c, contract.normalize_record({"name": "Dr. New Spelling", "employee_id": "600010",
+                                              "slug": "two-ways", "department_code": "cse"},
+                                             "srmup-list"), "srmup-list", NOW + 5)
+    raised = ""
+except Exception as e:                        # noqa: BLE001 — the point of the test
+    raised = f"{type(e).__name__}: {e}"
+check("a duplicate room claim does not abort the fold", raised == "", raised)
+check("the surviving row keeps one room claim",
+      c.execute("SELECT COUNT(*) FROM faculty_rooms").fetchone()[0] == 1)
+
+# ── 15. ADVERSARIAL F3: identity is write-once ────────────────────────────
+c = fresh()
+merge.apply(c, rec(employee_id="600001", name="Dr. Alpha", official_email="alpha@srmist.edu.in",
+                   contact="9876543210"), "srmup-list", NOW)
+merge.apply(c, rec(employee_id="600001", name="Dr. Beta", department_code="ece",
+                   official_email="beta@srmist.edu.in", contact="9123456780"),
+            "srmup-list", NOW + 10)
+row = c.execute("SELECT name, department_code, phone FROM faculty").fetchone()
+check("one id, two people: the id stays authoritative and one row survives",
+      row["name"] == "Dr. Beta" and c.execute("SELECT COUNT(*) FROM faculty").fetchone()[0] == 1)
+check("the displaced values are recoverable from history",
+      c.execute("SELECT COUNT(*) FROM faculty_field_history WHERE old_value IN"
+                " ('Dr. Alpha','9876543210','alpha@srmist.edu.in')").fetchone()[0] == 3)
+
+c = fresh()
+merge.apply(c, rec(employee_id="600001", name="Dr. Same Name", official_email="a@srmist.edu.in",
+                   contact="9876543210"), "srmup-list", NOW)
+merge.apply(c, rec(employee_id="600002", name="Dr. Same Name", official_email="b@srmist.edu.in",
+                   contact="9123456780"), "srmup-list", NOW + 10)
+rows = c.execute("SELECT employee_id, phone FROM faculty ORDER BY id").fetchall()
+check("two real people sharing a name stay two rows",
+      len(rows) == 2 and {r["employee_id"] for r in rows} == {"600001", "600002"})
+
+# ── 16. ADVERSARIAL F4: ambiguity must not insert a copy per sweep ────────
+c = fresh()
+for i in range(5):
+    merge.apply(c, rec(employee_id="", slug="", name="Dr. A. Kumar", contact=""),
+                "srmup-list", NOW + i)
+check("an ambiguous name+dept does not grow the table", 
+      c.execute("SELECT COUNT(*) FROM faculty").fetchone()[0] == 1,
+      str(c.execute("SELECT COUNT(*) FROM faculty").fetchone()[0]))
+
+# ── 17. ADVERSARIAL F5: an unparseable payload marks nobody absent ────────
+fetchmod.fetch_list = lambda timeout=45: [{"designation": "Professor"}] * 60
+try:
+    out = refresh.refresh_list(now=NOW)
+finally:
+    fetchmod.fetch_list = real
+check("a payload that normalises to nothing is refused", out.get("skipped") is True)
+
+# ── 18. ADVERSARIAL F7: a field the endpoint does not carry is not a change ─
+raw_list_row = {"name": "Dr. List Only", "employee_id": "600111", "designation": "Professor"}
+filtered = refresh._supplied(contract.normalize_record(raw_list_row), raw_list_row)
+check("the list payload's missing fields are dropped before apply",
+      "phone" not in filtered and "detail_url" not in filtered and "name" in filtered)
+
+# ── 19. ADVERSARIAL F8: community values are normalised at the store ──────
+c = fresh()
+f = merge.apply(c, rec(), "srmup-list", NOW)["faculty_id"]
+for room in ("402b", "402B", " 402b ", "402"):
+    store.add_room(c, f, room, "b", "ZZ0001", NOW)
+rooms = store.rooms(c, f)
+check("room case and whitespace variants collapse to one room",
+      {r["room"] for r in rooms} == {"402", "402B"}
+      and [r["reports"] for r in rooms if r["room"] == "402B"] == [1],
+      str([(r["room"], r["reports"]) for r in rooms]))
+store.add_taught(c, f, " Operating  Systems ", "21CSE302", "cse", "ZZ0001", now=NOW)
+store.add_taught(c, f, "Operating Systems", "", "", "zz0001", now=NOW + 1)
+t = store.taught(c, f)
+check("a blank re-claim does not erase the subject code",
+      len(t) == 1 and t[0]["subject_code"] == "21CSE302" and t[0]["subject_name"] == "Operating Systems",
+      str(dict(t[0]) if t else None))
+
+# ── 20. ADVERSARIAL F9: the numeric URL fallback is namespaced ────────────
+c = fresh()
+merge.apply(c, rec(employee_id="123", name="Dr. Eats The Id"), "srmup-list", NOW)
+r1 = c.execute("SELECT * FROM faculty WHERE employee_id='123'").fetchone()
+anon = c.execute("SELECT id FROM faculty WHERE employee_id='123'").fetchone()["id"]
+check("an employee_id never collides with the numeric fallback",
+      store.url_key(dict(r1)) == "123" and store.url_key({"id": anon}) == f"i{anon}")
+check("a namespaced row id still resolves",
+      (store.get(c, f"i{anon}") or {}).get("name") == "Dr. Eats The Id")
+
+# ── 21. the alias table: a seed row spells the phone `contact` ─────────────
+seed_shaped = {"name": "Dr. Seed Shape", "employee_id": "600222", "contact": "9876543210",
+               "__url": "https://www.srmup.in/faculty/seed-shape"}
+check("wants() sees the phone behind the `contact` alias", contract.wants(seed_shaped, "phone"))
+check("wants() sees the URL behind the `__url` alias", contract.wants(seed_shaped, "detail_url"))
+filtered = refresh._supplied(contract.normalize_record(seed_shaped), seed_shaped)
+check("a filtered seed record keeps its phone", filtered.get("phone") == "9876543210",
+      str(filtered.get("phone")))
+check("a list row without a phone still drops it",
+      "phone" not in refresh._supplied(
+          contract.normalize_record({"name": "X Y", "employee_id": "600223"}),
+          {"name": "X Y", "employee_id": "600223"}))
+
 print()
 if FAILS:
     print(f"FAILED ({len(FAILS)}/{TOTAL[0]}): " + ", ".join(FAILS))

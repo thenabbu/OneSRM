@@ -9,6 +9,13 @@ import time
 
 from .contract import clean_text, cycle_label, normalize_dept_code
 
+
+# Community values are free text from a form. Normalise at the STORE, not only at
+# the route: '402B' and '402b' are one room, and a netid that arrives in another
+# case would double-count the same student's claim.
+def _val(value, limit):
+    return clean_text(value, limit)
+
 INDEX_COLS = ("id, employee_id, slug, name, name_norm, designation, department,"
               " department_code, official_email, phone, profile_photo, srmup_present, views")
 
@@ -34,17 +41,22 @@ def get(conn, key):
     k = clean_text(key, 80)
     if not k:
         return None
-    r = conn.execute("SELECT * FROM faculty WHERE employee_id=? AND employee_id<>''", (k,)).fetchone()
-    if not r and k.isdigit():
-        r = conn.execute("SELECT * FROM faculty WHERE id=?", (int(k),)).fetchone()
+    r = conn.execute("SELECT * FROM faculty WHERE employee_id=?", (k,)).fetchone()
+    if not r and k[:1] == "i" and k[1:].isdigit():
+        r = conn.execute("SELECT * FROM faculty WHERE id=?", (int(k[1:]),)).fetchone()
     if not r:
         r = conn.execute("SELECT * FROM faculty WHERE slug=?", (k.lower(),)).fetchone()
     return dict(r) if r else None
 
 
 def url_key(row):
-    """The public identifier: employee_id when known, else slug, else row id."""
-    return row.get("employee_id") or row.get("slug") or str(row.get("id") or "")
+    """The public identifier: employee_id, else slug, else a namespaced row id.
+
+    The `i` prefix keeps the numeric fallback out of the employee_id namespace:
+    a three-digit employee id and a three-digit row id would otherwise resolve
+    to the same URL, and the employee row always won.
+    """
+    return row.get("employee_id") or row.get("slug") or f"i{row.get('id') or ''}"
 
 
 def top_viewed(conn, limit=6):
@@ -112,7 +124,8 @@ def add_room(conn, fid, room, block, netid, now=None):
     conn.execute("INSERT INTO faculty_rooms(faculty_id, room, block, netid, created_at)"
                  " VALUES(?,?,?,?,?) ON CONFLICT(faculty_id, room, block, netid)"
                  " DO UPDATE SET created_at=excluded.created_at, retracted=0",
-                 (fid, room, block, netid, now))
+                 (fid, _val(room, 20).upper(), _val(block, 20).upper(),
+                  _val(netid, 20).lower(), now))
 
 
 # --- community: what the professor teaches ---------------------------------
@@ -127,12 +140,16 @@ def taught(conn, fid):
 
 def add_taught(conn, fid, subject_name, subject_code, branch, netid, cycle=None, now=None):
     now = int(now or time.time())
+    # A later claim with a blank code must not erase the code an earlier claim
+    # supplied (rule 2, applied to community data): COALESCE keeps the old one.
     conn.execute("INSERT INTO faculty_taught(faculty_id, subject_name, subject_code, branch,"
                  " semester_cycle, netid, created_at) VALUES(?,?,?,?,?,?,?)"
                  " ON CONFLICT(faculty_id, subject_name, semester_cycle, netid)"
-                 " DO UPDATE SET created_at=excluded.created_at, subject_code=excluded.subject_code,"
-                 " branch=excluded.branch, retracted=0",
-                 (fid, subject_name, subject_code, branch, cycle or cycle_label(), netid, now))
+                 " DO UPDATE SET created_at=excluded.created_at,"
+                 " subject_code=COALESCE(NULLIF(excluded.subject_code,''), subject_code),"
+                 " branch=COALESCE(NULLIF(excluded.branch,''), branch), retracted=0",
+                 (fid, _val(subject_name, 80), _val(subject_code, 20).upper(),
+                  _val(branch, 40), cycle or cycle_label(), _val(netid, 20).lower(), now))
 
 
 def split_taught(rows):

@@ -29,6 +29,18 @@ MIN_LIST_ROWS = 50
 _RUNNING = threading.Lock()
 
 
+def _supplied(rec, raw):
+    """Drop the keys the caller did not actually supply.
+
+    `normalize_record` always emits every contract field, so without this an
+    endpoint that simply does not carry `contact` (the list, since Oct 2026)
+    logs an `:absent` row for it on every sweep — ~1000 rows a week at 259
+    people, which buries real changes in the history panel.
+    """
+    keep = {"name", "name_norm", "_source"}
+    return {k: v for k, v in rec.items() if k in keep or contract.wants(raw, k)}
+
+
 def refresh_list(now=None):
     """Upsert every directory row, then mark the ones srmup dropped."""
     now = int(now or time.time())
@@ -43,10 +55,17 @@ def refresh_list(now=None):
             rec = contract.normalize_record(row, "srmup-list")
             if not rec:
                 continue
-            res = merge.apply(conn, rec, "srmup-list", now)
+            res = merge.apply(conn, _supplied(rec, row), "srmup-list", now)
             seen.append(res["faculty_id"])
             new += res["action"] == "insert"
             changed += bool(res["changed"])
+        # Guard on what APPLIED, not on what arrived: a payload whose rows all
+        # fail normalisation (an upstream key rename) would otherwise mark the
+        # whole directory absent and flood the history with 259 fake removals.
+        if len(seen) < MIN_LIST_ROWS:
+            log.warning("faculty list normalised to %d rows — refusing to mark anyone absent",
+                        len(seen))
+            return {"rows": len(raw), "skipped": True}
         gone = merge.mark_absent(conn, seen, "srmup-list", now)
         store.meta_set(conn, "list_refreshed_at", now)
     log.info("faculty list: %d rows, %d new, %d changed, %d gone",
@@ -71,11 +90,17 @@ def refresh_details(limit=DETAIL_BUDGET, now=None):
         except Exception as e:                  # one dead page must not stop the slice
             log.warning("faculty detail failed for %s: %s", url, str(e)[:120])
             continue
-        rec = contract.normalize_record({**profile, "detail_url": url}, "srmup-detail")
+        payload = {**profile, "detail_url": url}
+        rec = contract.normalize_record(payload, "srmup-detail")
         with transaction():
+            fid = row["id"]
             if rec:
-                merge.apply(conn, rec, "srmup-detail", now)
-            merge.apply_profile(conn, row["id"], profile, "srmup-detail", now)
+                # The apply can FOLD this row into the one that owns its
+                # employee_id, which deletes the id we selected. Re-resolve from
+                # the result or the profile we just spent a request on is
+                # written to a row that no longer exists.
+                fid = merge.apply(conn, _supplied(rec, payload), "srmup-detail", now)["faculty_id"]
+            merge.apply_profile(conn, fid, profile, "srmup-detail", now)
         done += 1
     if done:
         with transaction():
@@ -100,7 +125,7 @@ def seed(dirpath, now=None):
             rec = contract.normalize_record(raw, "seed-2026-10")
             if not rec:
                 continue
-            res = merge.apply(conn, rec, "seed-2026-10", now)
+            res = merge.apply(conn, _supplied(rec, raw), "seed-2026-10", now)
             new += res["action"] == "insert"
             if raw.get("profile"):
                 merge.apply_profile(conn, res["faculty_id"], raw["profile"], "seed-2026-10", now)
@@ -132,7 +157,11 @@ def kick_if_stale(conn):
         finally:
             _RUNNING.release()
 
-    threading.Thread(target=run, daemon=True, name="faculty-refresh").start()
+    try:
+        threading.Thread(target=run, daemon=True, name="faculty-refresh").start()
+    except RuntimeError:
+        _RUNNING.release()      # thread start failed: never leak the lock
+        raise
     return True
 
 
