@@ -261,6 +261,8 @@ jobs:
         run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_merge.py
       - name: test_faculty_tab (page model, community writes, offline shell PII)
         run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_tab.py
+      - name: test_faculty_refresh (roster, matching, backoff, detail URLs)
+        run: PYTHONPATH=. DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_faculty_refresh.py
 
   docker:
     runs-on: ubuntu-latest

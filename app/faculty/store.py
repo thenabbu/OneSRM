@@ -88,9 +88,11 @@ def labels(conn):
 
 def stats(conn):
     r = conn.execute("SELECT COUNT(*) total, COALESCE(SUM(srmup_present),0) present,"
-                     " COALESCE(SUM(1-srmup_present),0) absent FROM faculty").fetchone()
+                     " COALESCE(SUM(1-srmup_present),0) absent,"
+                     " COALESCE(SUM(phone<>''),0) phones FROM faculty").fetchone()
     m = {k: v for k, v in conn.execute("SELECT key, value FROM faculty_meta").fetchall()}
     return {"total": r["total"], "present": r["present"], "absent": r["absent"],
+            "phones": r["phones"],
             "list_refreshed_at": int(m.get("list_refreshed_at") or 0),
             "detail_refreshed_at": int(m.get("detail_refreshed_at") or 0)}
 

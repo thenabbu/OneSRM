@@ -88,6 +88,32 @@ def _claim(qtokens, toks, ok):
     return walk(0)
 
 
+def name_tokens(name):
+    """Comparable name parts: no honorifics, no punctuation, nothing one-letter."""
+    return {t for t in (name or "").lower().replace(".", " ").split()
+            if len(t) > 1 and t not in _NOISE}
+
+
+def same_person(a, b):
+    """One name's parts contain the other's.
+
+    Accepts 'Ashutosh Kumar Maurya' against 'Dr. Ashutosh Maurya' — the same
+    person with a middle name short. Refuses 'Amit Garg' against 'Amit Kukker' —
+    one shared token is a coincidence, not an identity. A flat score cut cannot
+    tell those apart, because both land on the same fuzzy rung.
+    """
+    ta, tb = name_tokens(a), name_tokens(b)
+    return bool(ta and tb and (ta <= tb or tb <= ta))
+
+
+def best(index, name):
+    """The row this name means, or None. The one place the guess is made."""
+    for h in query(index, name, limit=4):
+        if h.get("score", 0) >= 500 or same_person(h.get("name"), name):
+            return h
+    return None
+
+
 def query(index, q, limit=20):
     """Ranked rows for a typed query, best first; a blank query matches nothing."""
     raw = _split(q)
