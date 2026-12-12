@@ -1,5 +1,5 @@
 {
-  "name": "OneSRM — Student Attendance",
+  "name": "OneSRM",
   "short_name": "OneSRM",
   "description": "Self-hosted attendance dashboard for the SRM Student Portal",
   "start_url": "/",
