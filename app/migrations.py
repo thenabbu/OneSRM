@@ -369,3 +369,70 @@ def m021_helper_cache(conn):
         key TEXT PRIMARY KEY,
         data TEXT NOT NULL,
         fetched_at INTEGER NOT NULL DEFAULT 0)""")
+
+@migration(version=22, description="faculty directory mirror: shared srmup records, field history, community rooms and taught subjects")
+def m021_faculty(conn):
+    # Shared, not per-user: one sweep serves every account, so the tab works
+    # for a student who has never synced the portal. `srmup_present=0` is how
+    # a record the upstream stopped listing survives instead of being deleted
+    # (README's contract: our copy never loses data the source drops).
+    conn.execute("""CREATE TABLE IF NOT EXISTS faculty (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        employee_id TEXT UNIQUE,
+        slug TEXT UNIQUE,
+        name TEXT NOT NULL DEFAULT '',
+        name_norm TEXT NOT NULL DEFAULT '',
+        designation TEXT NOT NULL DEFAULT '',
+        department TEXT NOT NULL DEFAULT '',
+        department_code TEXT NOT NULL DEFAULT '',
+        official_email TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        profile_photo TEXT NOT NULL DEFAULT '',
+        detail_url TEXT NOT NULL DEFAULT '',
+        profile_json TEXT NOT NULL DEFAULT '',
+        profile_fetched_at INTEGER NOT NULL DEFAULT 0,
+        srmup_present INTEGER NOT NULL DEFAULT 1,
+        srmup_gone_since INTEGER,
+        first_seen INTEGER NOT NULL DEFAULT 0,
+        last_seen INTEGER NOT NULL DEFAULT 0,
+        views INTEGER NOT NULL DEFAULT 0,
+        last_viewed INTEGER)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_faculty_name ON faculty(name_norm)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_faculty_dept ON faculty(department_code)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS faculty_field_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        faculty_id INTEGER NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+        field TEXT NOT NULL,
+        old_value TEXT NOT NULL DEFAULT '',
+        new_value TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        observed_at INTEGER NOT NULL DEFAULT 0)""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ffh_person"
+                 " ON faculty_field_history(faculty_id, observed_at)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS faculty_rooms (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        faculty_id INTEGER NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+        room TEXT NOT NULL,
+        block TEXT NOT NULL DEFAULT '',
+        netid TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT 0,
+        retracted INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(faculty_id, room, block, netid))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_frooms_person"
+                 " ON faculty_rooms(faculty_id, retracted)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS faculty_taught (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        faculty_id INTEGER NOT NULL REFERENCES faculty(id) ON DELETE CASCADE,
+        subject_name TEXT NOT NULL,
+        subject_code TEXT NOT NULL DEFAULT '',
+        branch TEXT NOT NULL DEFAULT '',
+        semester_cycle TEXT NOT NULL DEFAULT '',
+        netid TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT 0,
+        retracted INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(faculty_id, subject_name, semester_cycle, netid))""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ftaught_person"
+                 " ON faculty_taught(faculty_id, semester_cycle)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS faculty_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT '')""")

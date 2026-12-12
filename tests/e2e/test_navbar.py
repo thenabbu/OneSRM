@@ -251,7 +251,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(300)
     check('desktop: no horizontal overflow', d['overflow'] <= 0, str(d['overflow']))
     check('desktop: every page is in the navbar, and no phone dock leaks onto the page',
-          d['navTabs'] == ['dashboard', 'timetable', 'marks', 'attendance', 'helper', 'settings']
+          d['navTabs'] == ['dashboard', 'timetable', 'marks', 'attendance', 'helper', 'faculty', 'settings']
           and d['dockAnchor'] == 'none' and d['dockBox'] == {'w': 0, 'h': 0},
           f"{d['navTabs']} anchor={d['dockAnchor']} dock={d['dockBox']}")
     # DESIGN.md §5: uniform 15px edge — main and navbar share .edge-x, whose
