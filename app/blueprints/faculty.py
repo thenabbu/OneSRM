@@ -77,7 +77,10 @@ def post_room():
     key = (request.form.get("p") or "").strip()[:80]
     room = _valid_text(request.form.get("room"), 20)
     block = _valid_text(request.form.get("block"), 20)
-    if not _same_origin() or not room:
+    if not _same_origin():
+        # Distinct from a bad value: this request did not come from our own page.
+        return {"error": "cross-site request refused"}, 403
+    if not room:
         return _back(key, "bad")
     if _too_fast(netid):
         return _back(key, "slow")
@@ -99,7 +102,9 @@ def post_taught():
     name = _valid_text(request.form.get("subject_name"), 80)
     code = _valid_text(request.form.get("subject_code"), 20)
     branch = _valid_text(request.form.get("branch"), 40)
-    if not _same_origin() or not name:
+    if not _same_origin():
+        return {"error": "cross-site request refused"}, 403
+    if not name:
         return _back(key, "bad")
     if _too_fast(netid):
         return _back(key, "slow")
