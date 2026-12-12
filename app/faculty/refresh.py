@@ -89,22 +89,31 @@ def refresh_details(limit=DETAIL_BUDGET, now=None):
             profile = fetch.fetch_profile(url)
         except Exception as e:                  # one dead page must not stop the slice
             log.warning("faculty detail failed for %s: %s", url, str(e)[:120])
+            # Push the retry a whole TTL out: a slug that 404s on the rebuilt
+            # path (the sitemap is the authority, the short form is not) would
+            # otherwise be re-requested on every run, for ever.
+            with transaction():
+                db().execute("UPDATE faculty SET profile_fetched_at=? WHERE id=?", (now, row["id"]))
             continue
         payload = {**profile, "detail_url": url}
         rec = contract.normalize_record(payload, "srmup-detail")
         with transaction():
+            # db(), not the connection this function opened: outside a request
+            # `transaction()` owns a FRESH connection, and writing through the
+            # outer one left every profile uncommitted and silently lost.
+            tx = db()
             fid = row["id"]
             if rec:
                 # The apply can FOLD this row into the one that owns its
                 # employee_id, which deletes the id we selected. Re-resolve from
                 # the result or the profile we just spent a request on is
                 # written to a row that no longer exists.
-                fid = merge.apply(conn, _supplied(rec, payload), "srmup-detail", now)["faculty_id"]
-            merge.apply_profile(conn, fid, profile, "srmup-detail", now)
+                fid = merge.apply(tx, _supplied(rec, payload), "srmup-detail", now)["faculty_id"]
+            merge.apply_profile(tx, fid, profile, "srmup-detail", now)
         done += 1
     if done:
         with transaction():
-            store.meta_set(conn, "detail_refreshed_at", now)
+            store.meta_set(db(), "detail_refreshed_at", now)
     log.info("faculty details: %d/%d refreshed", done, len(due))
     return {"due": len(due), "done": done}
 
@@ -156,6 +165,14 @@ def kick_if_stale(conn):
             log.warning("faculty background refresh failed: %s", str(e)[:160])
         finally:
             _RUNNING.release()
+        # Then spend one bounded slice of detail pages. Without this the tab
+        # would render a directory whose profiles have no About, education or
+        # publications until somebody ran the CLI — the list endpoint carries
+        # none of that. 40 pages at the module's 1 req/s, once a month each.
+        try:
+            refresh_details(limit=DETAIL_BUDGET)
+        except Exception as e:
+            log.warning("faculty detail slice failed: %s", str(e)[:160])
 
     try:
         threading.Thread(target=run, daemon=True, name="faculty-refresh").start()
