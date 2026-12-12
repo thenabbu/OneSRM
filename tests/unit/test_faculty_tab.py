@@ -183,6 +183,35 @@ def t_room_write():
     assert n == 1, f"expected exactly 1 faculty_rooms row, got {n}"
 
 
+def t_browser_shaped_write():
+    """A native form POST as a BROWSER sends it: Origin null, Sec-Fetch-Site same-origin.
+
+    Chromium sends `Origin: null` for a plain same-origin <form method="post">,
+    and the global cross-site guard (app/edge.py) refuses an Origin it cannot
+    verify. The Faculty paths are in its exempt list for that reason; without
+    the exemption a real user's room claim is a 403 JSON body in a blank tab —
+    which is exactly what a Playwright submit found, and what a header-less test
+    client can never see.
+    """
+    key, _ = _first_person()
+    time.sleep(2.1)                       # the per-netid write floor
+    r = CLIENT.post("/faculty/room", data={"p": key, "room": "110", "block": "A"},
+                    headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 302, f"browser-shaped POST refused: {r.status_code} {r.get_data(as_text=True)[:120]}"
+    assert "saved=room" in (r.headers.get("Location") or ""), r.headers.get("Location")
+
+
+def t_cross_site_write_refused():
+    """...and a genuinely cross-site POST is still refused, exemption or not."""
+    key, _ = _first_person()
+    time.sleep(2.1)
+    r = CLIENT.post("/faculty/room", data={"p": key, "room": "999", "block": "Z"},
+                    headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403, f"a cross-site POST must be refused, got {r.status_code}"
+    n = _one("SELECT COUNT(*) FROM faculty_rooms WHERE room='999'")[0]
+    assert n == 0, "a cross-site POST wrote a row"
+
+
 def t_taught_write():
     # The route has its own 2s per-netid write floor; t_room_write just spent it.
     time.sleep(2.1)
@@ -244,6 +273,8 @@ for name, fn in [
     ("profile: Reach them / Room / Teaches + mailto: link", t_profile),
     ("POST /faculty/room: 302 saved=room, confirmation, 1 row", t_room_write),
     ("POST /faculty/taught: 302 saved=taught, subject on the page", t_taught_write),
+    ("POST as a browser sends it (Origin null) is accepted", t_browser_shaped_write),
+    ("a cross-site POST is still refused (403)", t_cross_site_write_refused),
     ("/shell/faculty: panel shape, no phone numbers, no names", t_shell_no_leak),
     ("anonymous GET /faculty -> /login, body has no panel", t_anon_get),
     ("anonymous POST /faculty/room -> /login, writes nothing", t_anon_post),
