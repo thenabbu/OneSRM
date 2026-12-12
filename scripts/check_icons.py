@@ -154,11 +154,17 @@ def validate(root: str) -> list[str]:
 
     declared: dict[str, tuple[int, int]] = {}
     for entry in icons:
-        name = os.path.basename(entry['src'])
+        # The src carries ?v=<n> so Chrome treats a new logo as a new icon URL
+        # (it does not re-download an unchanged icons field). The file on disk
+        # has no query string.
+        name = os.path.basename(entry['src'].split('?')[0])
         path = os.path.join(static, name)
         if not os.path.exists(path):
             bad(f'{name} exists', entry['src'])
             continue
+        if '?v=' not in entry['src']:
+            bad(f'{name} carries a ?v= token',
+                'Chrome does not re-fetch an icon whose URL is unchanged')
         try:
             want = tuple(int(v) for v in entry['sizes'].split('x'))
         except ValueError:
@@ -345,12 +351,12 @@ def self_test() -> list[str]:
             src.resize((w, h), Image.LANCZOS).save(os.path.join(static, f'apple-splash-{w}x{h}.png'))
 
         def write_tree(splash_media=(375, 667, 2), declared_512='512x512'):
-            icons = [{'src': f'/static/{n}', 'sizes': f'{s[0]}x{s[1]}', 'type': 'image/png',
+            icons = [{'src': f'/static/{n}?v=1', 'sizes': f'{s[0]}x{s[1]}', 'type': 'image/png',
                       'purpose': ('maskable' if 'maskable' in n else 'any')}
                      for n, s in marks.items()
                      if n not in ('apple-touch-icon.png', 'icon-badge.png', 'logo-rect.png')]
             for e in icons:
-                if e['src'].endswith('icon-512.png'):
+                if 'icon-512.png' in e['src']:
                     e['sizes'] = declared_512
             json.dump({'icons': icons}, open(os.path.join(static, 'manifest.json'), 'w'))
             dw, dh, sf = splash_media
@@ -378,6 +384,16 @@ def self_test() -> list[str]:
         clean = validate(tmp)
         if clean:
             problems.append(f'positive control broken: a clean fixture failed {clean[:3]}')
+
+        # The rename rule: an icon URL with no ?v= token is a URL Chrome will
+        # never re-fetch once the icons field was applied.
+        write_tree()
+        man_path = os.path.join(static, 'manifest.json')
+        man = json.load(open(man_path))
+        man['icons'][0]['src'] = man['icons'][0]['src'].split('?')[0]
+        json.dump(man, open(man_path, 'w'))
+        if not any('carries a ?v= token' in f for f in validate(tmp)):
+            problems.append('positive control broken: an icon src without ?v= passed')
 
         write_tree(declared_512='512x513')
         if not any('real pixels == manifest' in f for f in validate(tmp)):
