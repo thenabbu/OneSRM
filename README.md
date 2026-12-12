@@ -39,6 +39,7 @@
 - **Timetable and exams.** The app keeps the portal's official grid and shows exam time, hall and seat when the portal publishes them.
 - **Class reminders.** Web Push sends reminders a few minutes before class. Each device has its own lead time, and reminders work while the app is closed.
 - **Campus feeds.** Placement, library, hostel, transport and notices appear only when their source has data.
+- **Faculty directory.** Search every SRMIST professor by name, with a typo-tolerant match, their department, email and phone. The list is mirrored locally, so a person srmup drops is kept rather than lost, and students fill in the room and the subject they know them from.
 
 ## The part that was hard
 
