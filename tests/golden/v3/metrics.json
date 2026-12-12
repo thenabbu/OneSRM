@@ -1,7 +1,7 @@
 {
   "api": {
     "/": {
-      "bytes": 56853,
+      "bytes": 57738,
       "content_type": "text/html; charset=utf-8",
       "status": 200
     },
@@ -185,6 +185,11 @@
       "content_type": "text/html; charset=utf-8",
       "status": 404
     },
+    "/static/faculty.js": {
+      "bytes": 1545,
+      "content_type": "text/javascript; charset=utf-8",
+      "status": 200
+    },
     "/static/favicon.ico": {
       "bytes": 4353,
       "content_type": "image/vnd.microsoft.icon",
@@ -248,17 +253,18 @@
   },
   "pages": {
     "/": {
-      "dom_nodes": 371,
-      "html_bytes": 56853,
-      "js_bytes": 49233,
+      "dom_nodes": 377,
+      "html_bytes": 57738,
+      "js_bytes": 50778,
       "js_files": [
         "/static/dist/assets/app-HASH.js",
+        "/static/faculty.js",
         "/static/helper.js",
         "/static/perf.js",
         "/static/push.js",
         "/static/sw.js"
       ],
-      "script_tags": 6
+      "script_tags": 7
     },
     "/login": {
       "dom_nodes": null,
@@ -273,7 +279,7 @@
       "script_tags": 3
     }
   },
-  "revision": "bfbcab35",
+  "revision": "1ad80b9f",
   "tabs": {
     "academics": {
       "panel_dom_nodes": 623,
@@ -293,7 +299,7 @@
     },
     "fees": {
       "panel_dom_nodes": 64,
-      "panel_html_bytes": 5541
+      "panel_html_bytes": 5601
     },
     "marks": {
       "panel_dom_nodes": 62,
@@ -301,7 +307,7 @@
     },
     "settings": {
       "panel_dom_nodes": 120,
-      "panel_html_bytes": 11737
+      "panel_html_bytes": 12037
     },
     "timetable": {
       "panel_dom_nodes": 54,
@@ -309,10 +315,10 @@
     }
   },
   "totals": {
-    "api_bytes": 603217,
+    "api_bytes": 605647,
     "dom_nodes_all_panels": 2081,
-    "dom_nodes_page": 371,
-    "html_bytes": 74601,
-    "js_bytes": 54110
+    "dom_nodes_page": 377,
+    "html_bytes": 75486,
+    "js_bytes": 55655
   }
 }

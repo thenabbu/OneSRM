@@ -155,6 +155,10 @@ def shell_helper():
     return api_shell("helper")
 
 
+def shell_faculty():
+    return api_shell("faculty")
+
+
 def shell_settings():
     return api_shell("settings")
 
@@ -171,4 +175,5 @@ bp.add_url_rule("/shell/campus", view_func=shell_campus)
 bp.add_url_rule("/shell/academics", view_func=shell_academics)
 bp.add_url_rule("/shell/fees", view_func=shell_fees)
 bp.add_url_rule("/shell/helper", view_func=shell_helper)
+bp.add_url_rule("/shell/faculty", view_func=shell_faculty)
 bp.add_url_rule("/shell/settings", view_func=shell_settings)

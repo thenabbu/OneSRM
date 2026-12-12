@@ -43,12 +43,13 @@ ROUTES = {
     "/academics": "academics",
     "/fees": "fees",
     "/helper": "helper",
+    "/faculty": "faculty",
     "/settings": "settings",
 }
 GATED = ("/campus", "/academics", "/fees")
 # A seeded zz9999 always has these (timetable slots, marks, personal details),
 # so the gate must not touch them.
-PLENTY_ANYWAY = ("/", "/attendance", "/timetable", "/marks", "/helper", "/settings")
+PLENTY_ANYWAY = ("/", "/attendance", "/timetable", "/marks", "/helper", "/faculty", "/settings")
 
 PASS = FAIL = 0
 

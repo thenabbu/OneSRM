@@ -51,6 +51,7 @@ from .attendance_island import pole as _att_pole
 from .campus import campus_view
 from .dashboard_island import block as _island_block
 from .dashboard_island import props as _island_props
+from .faculty import faculty_view as faculty_tab_view
 from .fees import _fees_view
 from .helper import helper_view
 from .layout import LAYOUT, WIDGETS, session_netid
@@ -90,7 +91,7 @@ _PII_KEYS = (
     "courses", "monthly", "hourwise", "fees", "campus", "academics",
     "schedule", "marks_view", "marks_summary", "exams", "faculty_view",
     "fb_plan", "attendance", "has_budgets", "dash", "wctx",
-    "last", "last_epoch", "hours_old", "helper",
+    "last", "last_epoch", "hours_old", "helper", "directory",
 )
 
 
@@ -335,6 +336,7 @@ def presentation(vm):
         push_state=_push_ssr_state(netid),
         campus=vm["campus"],
         helper=vm.get("helper"),
+        directory=vm.get("directory"),
         nav_on=nav_on(vm),
         campus_props=_shell_off(vm, campus_island.block(campus_island.props(vm["campus"]))),
         # P7.1: whose IndexedDB rows this page may read. See layout.session_netid.
@@ -516,6 +518,12 @@ def panel_data(netid, active_panel="dashboard"):
     # but no other panel renders it).
     helper = (helper_view(netid, group_key, personal_data, request.args)
               if active_panel == "helper" else None)
+    # Faculty tab: the SHARED directory, not per-student portal data. Built only
+    # on its own route — the model runs a search index refresh, and every other
+    # panel should not pay for it. Key `directory` because `faculty` is already
+    # the dashboard's teachers card (`faculty_view` below).
+    directory = (faculty_tab_view(netid, request.args, faculty_map)
+                 if active_panel == "faculty" else None)
     return dict(
         # ── panels the API serves (app/blueprints/panels.py) ──
         courses=courses,          # /api/attendance: code, pct, budgets, tints
@@ -533,7 +541,7 @@ def panel_data(netid, active_panel="dashboard"):
         faculty_view=faculty_view, fb_plan=fb_plan, group_key=group_key,
         attendance=attendance, has_budgets=has_budgets, dash=dash,
         layout=layout, wctx=_wctx, last=last, last_epoch=last_epoch,
-        hours_old=hours_old, helper=helper,
+        hours_old=hours_old, helper=helper, directory=directory,
     )
 
 
@@ -592,6 +600,10 @@ def fees():
 
 def helper():
     return index("helper")
+
+
+def faculty():
+    return index("faculty")
 
 
 def settings():
