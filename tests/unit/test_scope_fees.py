@@ -369,13 +369,15 @@ def t_garbage_amounts_never_crash_or_print_none():
 def t_portal_fee_page_parses_by_header():
     """StudentFeePayment.jsp -> the SCOPE dues shape, mapped by header LABEL.
 
-    The header row is the live one (verified 2026-11-30). The data row is
-    synthetic: both available accounts render "No fee Due Raised", so this
-    pins the column mapping, not real money.
+    The header cells are the live ones, and they sit straight inside <thead>
+    with NO <tr> around them (measured live 2026-12-12). A parser that only
+    looks for the header inside a <tr> never sees it and drops every real row.
+    The data row is synthetic: both available accounts render "No fee Due
+    Raised", so this pins the column mapping, not real money.
     """
     from app.http_scraper import parse_fee_dues
     html = (
-        "<table><thead><tr>"
+        "<table><thead>"
         "<th></th><th>Fee Type</th><th>Year / Month</th>"
         "<th>Raised Amount (&#8377;)</th>"
         "<th>Last Date for Fee Payment - Without Late Fee</th>"
@@ -385,7 +387,7 @@ def t_portal_fee_page_parses_by_header():
         "<th>Fee + Late Fee + Penalty (&#8377;)</th>"
         "<th>Paid amount (&#8377;)</th><th>Concession amount (&#8377;)</th>"
         "<th>Amount To Pay (&#8377;)</th><th>Minimum amount allowed (&#8377;)</th>"
-        "<th>Enter Amount to Pay (&#8377;)</th></tr></thead><tbody><tr>"
+        "<th>Enter Amount to Pay (&#8377;)</th></thead><tbody><tr>"
         "<td></td><td>Exam Fees</td><td>NOVEMBER-2026</td>"
         "<td>3,150.00</td><td>23-11-2026</td><td>24-11-2026</td><td>4,150.00</td>"
         "<td>24-11-2026</td><td>5,150.00</td><td>0.00</td><td>0.00</td>"
@@ -400,6 +402,17 @@ def t_portal_fee_page_parses_by_header():
     assert r["lastdateforfeepaymentwithoutlatefee"] == "23-11-2026", r
     assert r["penaltydate"] == "24-11-2026", r
     assert r["feewithlatefee"] == 4150.0, r      # "Fee + Late Fee(", not the penalty column
+
+
+def t_portal_fee_page_unreadable_header_is_not_zero_dues():
+    """No header to map = None, never []. [] tells a student who owes money
+    that nothing is due, so the caller must preserve the stored rows and page."""
+    from app.http_scraper import parse_fee_dues
+    # the real 2026-11-06 capture shape minus its <thead>: a real ₹3150 row,
+    # no column labels anywhere -> unreadable, not empty
+    html = ("<table><tbody><tr><td></td><td>Exam Fees</td><td>NOVEMBER-2026</td>"
+            "<td align=\"right\"> 3150.00</td><td>23-11-2026</td></tr></tbody></table>")
+    assert parse_fee_dues(html) is None
 
 
 def t_portal_fee_page_empty_is_zero_dues():
@@ -448,6 +461,8 @@ TESTS = [
     ("year header never duplicates the total", t_year_header_never_duplicates_the_total),
     ("garbage amounts never crash or print None", t_garbage_amounts_never_crash_or_print_none),
     ("portal fee page parses by header label", t_portal_fee_page_parses_by_header),
+    ("portal fee page without a header is None, not zero dues",
+     t_portal_fee_page_unreadable_header_is_not_zero_dues),
     ("portal fee page empty = zero dues", t_portal_fee_page_empty_is_zero_dues),
     ("portal fees are the dues authority when the SCOPE op is gone",
      t_portal_fees_are_the_dues_authority_when_scope_op_is_gone),

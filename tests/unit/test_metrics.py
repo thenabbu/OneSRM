@@ -221,6 +221,24 @@ def t_parse_empty():
         assert res.get("ok") is True, res
         got = M.get("onesrm_parse_empty_total", page="marks", pipeline="http")
         assert got == 1, f"marks parse-empty must be counted, got {got}"
+
+        # fees: a recognised no-dues page IS [] and must not page anyone; a
+        # header-less page is None -> preserve what we stored and count it
+        no_dues = ("<table><thead><th>Fee Type</th><th>Year / Month</th>"
+                   "<th>Amount To Pay (&#8377;)</th></thead><tbody><tr>"
+                   "<td colspan=14>No fee Due Raised</td></tr></tbody></table>")
+        H._jsp_post = lambda o, b, x, p, fid: (fid, no_dues if fid == "72"
+                                               else "<html>%s</html>" % fid)
+        assert H.fetch("zz9994", "pw", helpers, cold=True).get("ok") is True
+        got = M.get("onesrm_parse_empty_total", page="fees", pipeline="http")
+        assert got == 0, f"zero dues is not drift — must not be counted, got {got}"
+
+        H._jsp_post = lambda o, b, x, p, fid: (
+            fid, "<table><tbody><tr><td>Exam Fees</td><td>3150.00</td></tr></tbody></table>"
+            if fid == "72" else "<html>%s</html>" % fid)
+        assert H.fetch("zz9994", "pw", helpers, cold=True).get("ok") is True
+        got = M.get("onesrm_parse_empty_total", page="fees", pipeline="http")
+        assert got == 1, f"an unreadable fees page must be counted, got {got}"
     finally:
         for k, v in saved.items():
             setattr(H, k, v)
