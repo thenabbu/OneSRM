@@ -75,14 +75,19 @@ _BUCKET_SETS = {
     # and one bucket layout has to distinguish those two populations.
     "onesrm_scope_op_duration_seconds": (0.05, 0.1, 0.25, 0.5, 0.8, 1, 2, 3,
                                           5, 8, 10, 15, 30),
-    # How long a student WAITS, split by what they were doing. Two distinct
-    # experiences live behind one "sync" word: a fresh login (days of data,
-    # every op cold) and a refresh by someone already signed in (usually a
-    # warm path or an outright cache hit). Mixing them averages a 3s refresh
-    # with a 40s cold login and hides both.
-    "onesrm_login_duration_seconds": (0.5, 1, 2, 3, 5, 8, 12, 20, 30, 45, 60, 90, 150),
-    "onesrm_refresh_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5,
-                                         8, 12, 20, 30, 45, 60, 90, 150),
+    # One terminal outcome per accepted login/refresh attempt: the same
+    # histogram answers "how long did the student wait" split by what they got.
+    # A cold login runs 0.5-150s, a cache-hit refresh answers in <10ms, so one
+    # bucket set has to span both.
+    "onesrm_operation_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 3,
+                                          5, 8, 12, 20, 30, 45, 60, 90, 150),
+    # how old the data behind a cache-hit refresh was (SYNC_MIN_INTERVAL_S is
+    # 300s; the top buckets cover a window left wide open by ops)
+    "onesrm_refresh_cache_age_seconds": (1, 5, 15, 30, 60, 120, 180, 300, 600,
+                                         1800, 3600, 7200, 86400),
+    # wait for an in-flight sync of the same account, BEFORE any work starts
+    "onesrm_refresh_lock_wait_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5,
+                                         10, 30, 60),
     # Total span of one visit: first request of a session to the last one
     # before the gap exceeds SESSION_GAP_S. Open-ended at the top because a
     # tab left open all afternoon is real, not an error.
@@ -102,6 +107,11 @@ _HELP = {
     "onesrm_http_requests_total": "HTTP responses by route template, method and status class.",
     "onesrm_item_views_total": "In-tab item interactions by item and tab.",
     "onesrm_parse_empty_total": "Portal pages parsed with nothing usable, by page and pipeline.",
+    "onesrm_parse_total": "Portal parses by feature and outcome (valid_empty is not a failure).",
+    "onesrm_operation_total": "Accepted login/refresh attempts by operation and terminal outcome.",
+    "onesrm_operation_duration_seconds": "Wall time to a terminal outcome, by operation and outcome.",
+    "onesrm_refresh_cache_age_seconds": "Age of the stored data a cache-hit refresh served.",
+    "onesrm_refresh_lock_wait_seconds": "Refresh wait for an in-flight sync of the same account.",
     "onesrm_preflight_total": "Login preflights by fate (ready/wasted/consumed/busy/failed).",
     "onesrm_push_send_total": "Push send attempts by outcome class.",
     "onesrm_push_tick_total": "Authenticated push tick invocations by result.",
@@ -115,9 +125,7 @@ _HELP = {
     "onesrm_captcha_attempts_per_login": "CAPTCHA attempts per login, by pipeline.",
     "onesrm_db_query_duration_seconds": "SQLite statement latency, by verb.",
     "onesrm_http_request_duration_seconds": "HTTP handler duration by route template and method.",
-    "onesrm_login_duration_seconds": "Login wall time from request to terminal result.",
     "onesrm_push_send_duration_seconds": "Push provider call latency by outcome.",
-    "onesrm_refresh_duration_seconds": "Signed-in refresh wall time, by result kind.",
     "onesrm_scope_call_duration_seconds": "SCOPE round-trip latency by operation.",
     "onesrm_scope_op_duration_seconds": "Per-operation SCOPE latency inside a sync.",
     "onesrm_sync_duration_seconds": "Whole sync wall time by pipeline.",
