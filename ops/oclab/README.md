@@ -129,9 +129,10 @@ manifest's stops the run; after re-verifying the new key against the off-host
 copy, re-run once with `ALLOW_KEY_ROTATION=1`.
 
 Schedule — install the 04:15 IST slot; nothing schedules this job yet (checked
-on the lab host 2026-12-14 with `ls /etc/cron.d`, `crontab -l` and
-`systemctl list-timers --all`). `.env` is not read by cron, so pin the
-timezone; the optional second run takes RPO from 24 h to 12 h:
+on the lab host 2026-12-14: `/etc/cron.d`, `/etc/crontab`,
+`/var/spool/cron/crontabs`, `/etc/systemd/system/timers.target.wants`). `.env`
+is not read by cron, so pin the timezone; the optional second run takes RPO
+from 24 h to 12 h:
 
 ```cron
 CRON_TZ=Asia/Kolkata
