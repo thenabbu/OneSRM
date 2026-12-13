@@ -85,3 +85,44 @@ A healthy line looks like this:
 `mode` must be `live` in production, and `ok` must be `true`. An `audited`
 count of 0 means that no device has reminders switched on, which is data
 rather than a fault.
+
+## onesrm-public-probe (runs OFF oclab)
+
+The public service probe. Despite living in this directory, it is the one file
+here that must **not** be installed on oclab: it watches `srm.200871.xyz` from
+outside, so a dead OneSRM host cannot silence it. It runs on the lab host today
+(see `docs/runbook.md#independent-checks-off-box-probe-and-watchdog` for the
+checks, the state file, the exit codes and the two secret ntfy topics).
+
+Install on the machine that is **not** oclab, as root:
+
+```bash
+scp ops/oclab/onesrm-public-probe.sh lab:/tmp/
+scp ops/oclab/units/onesrm-public-probe.service ops/oclab/units/onesrm-public-probe.timer lab:/tmp/
+ssh lab 'sudo install -m 755 /tmp/onesrm-public-probe.sh /usr/local/bin/onesrm-public-probe.sh'
+ssh lab 'sudo install -m 644 /tmp/onesrm-public-probe.service /tmp/onesrm-public-probe.timer /etc/systemd/system/'
+ssh lab 'sudo systemctl daemon-reload && sudo systemctl enable --now onesrm-public-probe.timer'
+```
+
+Without systemd timers, install `ops/oclab/units/onesrm-public-probe.cron` as
+`/etc/cron.d/onesrm-public-probe` (mode 644 root:root) instead. Never both.
+
+Then create the operator topic file, which is a secret and never lives in the
+repo:
+
+```bash
+ssh lab 'sudo install -d -m 700 /etc/onesrm-public-probe'
+ssh lab 'sudo sh -c "printf %s \"<the operator ntfy topic URL>\" > /etc/onesrm-public-probe/ntfy_url"'
+ssh lab 'sudo chmod 600 /etc/onesrm-public-probe/ntfy_url'
+```
+
+Verify before trusting it:
+
+```bash
+ssh lab 'sudo /usr/local/bin/onesrm-public-probe.sh; echo $?'          # 0 while healthy
+ssh lab 'sudo /usr/local/bin/onesrm-public-probe.sh --selftest; echo $?'  # 0, and it touches nothing
+ssh lab 'sudo cat /var/lib/onesrm-public-probe/state.json'
+```
+
+A `2` means the topic file is missing or unreadable — the probe refuses to run
+without delivery, because a check that cannot page is not a check.

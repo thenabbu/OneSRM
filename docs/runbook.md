@@ -642,6 +642,81 @@ ssh oracle 'docker exec onesrm-prometheus wget -qO- localhost:9090/api/v1/rules'
 ssh oracle 'docker exec onesrm-alertmanager wget -qO- localhost:9093/metrics'
 ```
 
+### Independent checks (off-box probe and watchdog)
+
+Two paths exist so a dead OneSRM host still produces a page. Both are
+deliberately outside Alertmanager's app route.
+
+**The public probe runs off the OneSRM host.** It is installed on the lab
+host, never on oclab: a probe that dies with the box it watches has proved
+nothing. It checks, in order and each capped at 10 s: DNS, the TLS handshake,
+`GET /healthz` == 200, `GET /login` == 200 with no redirect, and that the login
+body is the real form rather than a maintenance or interstitial page. Two
+consecutive failures page; the first pass after a paging streak sends one
+recovery message.
+
+Install (on the lab host, as root):
+
+```bash
+scp ops/oclab/onesrm-public-probe.sh <lab>:/tmp/
+scp ops/oclab/units/onesrm-public-probe.service ops/oclab/units/onesrm-public-probe.timer <lab>:/tmp/
+ssh <lab> 'sudo install -m 755 /tmp/onesrm-public-probe.sh /usr/local/bin/onesrm-public-probe.sh'
+ssh <lab> 'sudo install -m 644 /tmp/onesrm-public-probe.service /tmp/onesrm-public-probe.timer /etc/systemd/system/'
+ssh <lab> 'sudo systemctl daemon-reload && sudo -S -p '' systemctl enable --now onesrm-public-probe.timer'
+```
+
+`ops/oclab/units/onesrm-public-probe.cron` is the fallback where systemd timers
+are unavailable (`/etc/cron.d/onesrm-public-probe`, mode 644 root:root). Run
+the timer OR the cron entry, never both.
+
+State is one small JSON file, written atomically, at
+`/var/lib/onesrm-public-probe/state.json` (the unit's `StateDirectory`
+creates it). `--state PATH` overrides it. The file holds the consecutive
+failure count, whether the current streak has already paged, the message count
+and the last check time; deleting it just restarts the streak count.
+
+Exit codes: **0** healthy, or one failure still inside the grace window
+(systemd treats it as success), **1** confirmed failing streak (the alert has
+already been sent, and `SuccessExitStatus=0 1` keeps an outage from showing as
+a crashed unit), **2** misconfigured — no topic file, unknown argument — which
+is the only state that should mark the unit failed.
+
+**Two ntfy topics, both secrets.** The probe posts to its own operator topic,
+read from `PROBE_NTFY_URL_FILE` (default
+`/etc/onesrm-public-probe/ntfy_url`); Alertmanager keeps
+`/etc/alertmanager/secrets/ntfy_url` for app alerts. They are separate on
+purpose: a broken Prometheus or Alertmanager must not be able to silence the
+probe. Neither URL is in the tree, and `tests/unit/test_observability_assets.py`
+fails if one is ever pasted in.
+
+**Watchdog.** The `OneSRMWatchdog` rule (`expr: vector(1)`, no `for:`) fires
+forever, and the Alertmanager route `alertname="Watchdog"` sends it to the
+`heartbeat` receiver only. That receiver reads a third secret file,
+`/etc/alertmanager/secrets/watchdog_url`. Point it at a **missed-ping**
+service — a dead-man endpoint that pages when the ping stops. A plain ntfy topic
+only displays the pings; it is not an alarm on its own.
+
+Timing: `group_wait 10s`, `group_interval 5m`, `repeat_interval 10m`. The repeat
+is an exact multiple of the group interval on purpose: a re-send lands on a
+group tick instead of rounding to one, and two group ticks per beat tolerate one
+delayed delivery before the missed-ping service can call the heartbeat late.
+Expect a page within roughly 10–15 minutes of the heartbeat stopping.
+
+Test a missed ping without breaking anything: stop the Alertmanager container
+for 20 minutes and wait. The Watchdog messages stop, and the missed-ping service
+must page. Then start the container and confirm the pings resume. To test the
+watchdog rule alone, `amtool alert add Watchdog severity=heartbeat` inside the
+Alertmanager container sends one manual beat — that proves the receiver, not the
+absence detection.
+
+**Rollback.** Probe: `sudo systemctl disable --now onesrm-public-probe.timer`
+(or delete `/etc/cron.d/onesrm-public-probe`), then remove
+`/usr/local/bin/onesrm-public-probe.sh`. Alertmanager: `ops/oclab/onesrm-obs-apply.sh`
+backs the deployed bundle up before it copies a new one — restore that backup,
+`docker compose up -d alertmanager`, and the single-route config is back. The
+app's own alert route is untouched by this section, so app alerting never
+depends on the rollback order.
+
 ### What each panel means
 
 The dashboard (`onesrm-observability` uid, folder OneSRM) is 53 panels

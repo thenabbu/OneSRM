@@ -365,3 +365,34 @@ tests:
       - eval_time: 150m
         alertname: OneSRMRetentionNotPruning
         exp_alerts: []
+
+  # ── OneSRMWatchdog ─────────────────────────────────────────────────
+  # `alertname` in alert_rule_test selects the rule by its DECLARED name; the
+  # emitted alertname is asserted in exp_labels. Both are needed: the rule name
+  # is OneSRMWatchdog, the label the Alertmanager route matches is Watchdog.
+  # No input_series: `vector(1)` has no dependency, and with no `for:` it fires
+  # on the first evaluation — exactly the property the missed-ping path needs.
+  - interval: 1m
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: OneSRMWatchdog
+        exp_alerts:
+          - exp_labels:
+              alertname: Watchdog
+              severity: heartbeat
+            exp_annotations:
+              summary: "OneSRM monitoring heartbeat"
+              description: "Always firing, on purpose. Silence at the heartbeat receiver means Prometheus, Alertmanager or the host is gone; that missing ping is the page. See docs/runbook.md."
+
+  # Still firing a day later: the heartbeat is not a startup-only event.
+  - interval: 1m
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: OneSRMWatchdog
+        exp_alerts:
+          - exp_labels:
+              alertname: Watchdog
+              severity: heartbeat
+            exp_annotations:
+              summary: "OneSRM monitoring heartbeat"
+              description: "Always firing, on purpose. Silence at the heartbeat receiver means Prometheus, Alertmanager or the host is gone; that missing ping is the page. See docs/runbook.md."

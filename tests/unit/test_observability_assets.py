@@ -7,7 +7,10 @@ Asserts, over the compose file, scrape config, alert rules, and dashboard:
   * no metric label is netid/user/ip (PII never enters a label),
   * container images are pinned by tag AND digest (no floating images),
   * no secret-looking literals in the tree (gitleaks stays clean),
-  * the dashboard JSON parses, has unique panel ids and a stable uid.
+  * the dashboard JSON parses, has unique panel ids and a stable uid,
+  * the off-box public probe runs, its selftest passes, and its units exist,
+  * the Watchdog rule is isolated and the heartbeat route is the only one on
+    the missed-ping receiver, with an exact-multiple repeat interval.
 
 Runner style: plain script, check(name, fn), self-contained (no server,
 no network, no docker). CI: tests.yml unit job.
@@ -15,6 +18,7 @@ no network, no docker). CI: tests.yml unit job.
 import json
 import os
 import re
+import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -150,13 +154,26 @@ def t_no_secret_literals():
                                                    or "secrets/" in line
                                                    or "${" in line), \
                         f"{os.path.relpath(path, REPO)}:{i} looks like a literal secret: {line.strip()[:80]!r}"
-    # the ntfy topic URL must not be committed anywhere in the tree
+    # The ntfy topic URL must not be committed anywhere. Walk every text file
+    # under ops/ plus the runbook, because both probe topics and the app topic
+    # are documented there and a pasted example would leak all three.
     topic = re.compile(r"ntfy\.sh/[A-Za-z0-9_-]{6,}")
-    for rel in ("ops/observability/docker-compose.yml",
-                "ops/observability/alertmanager/alertmanager.yml",
-                "ops/observability/prometheus/prometheus.yml"):
-        m = topic.search(rd(rel))
-        assert not m, f"ntfy topic committed in {rel}: {m.group(0)!r}" if m else ""
+    skip = (os.path.join(REPO, "ops", "observability", "secrets"),
+            os.path.join(REPO, "ops", "observability", "proof"),
+            os.path.join(REPO, "ops", "observability", "grafana", "plugins"))
+    targets = [os.path.join(REPO, "docs", "runbook.md")]
+    for root, dirs, files in os.walk(os.path.join(REPO, "ops")):
+        if root.startswith(skip):
+            continue
+        targets += [os.path.join(root, f) for f in files]
+    for path in targets:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except (UnicodeDecodeError, OSError):
+            continue
+        m = topic.search(text)
+        assert not m, f"ntfy topic committed in {os.path.relpath(path, REPO)}: {m.group(0)!r}"
 
 
 # ── 4b. secret/proof artifacts must not be tracked by git ─────────────────
@@ -465,6 +482,97 @@ def t_shell_scripts_parse():
         assert p.returncode == 0, f"{rel}: bash -n failed: {p.stderr.strip()}"
 
 
+# ── 16. the off-box public probe: runs, selftests, installs ──────────────
+def t_public_probe():
+    rel = "ops/oclab/onesrm-public-probe.sh"
+    path = os.path.join(REPO, rel)
+    assert os.path.isfile(path), f"missing {rel}"
+    r = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
+    assert r.returncode == 0, f"bash -n {rel}: {r.stderr.strip()}"
+    r = subprocess.run(["bash", path, "--selftest"], capture_output=True,
+                       text=True, timeout=180)
+    assert r.returncode == 0, (
+        f"probe --selftest failed ({r.returncode}): "
+        f"{(r.stdout or r.stderr)[-800:]}")
+    assert "all cases passed" in r.stdout, r.stdout[-400:]
+    # the probe must never be installed on the host it watches
+    assert "never on oclab" in rd(rel), "the script must say it runs off-box"
+
+    svc = rd("ops/oclab/units/onesrm-public-probe.service")
+    # exit 1 is the confirmed outage; only 2 (misconfigured) is a unit failure
+    assert "SuccessExitStatus=0 1" in svc, "an outage must not fail the unit"
+    assert "ExecStart=/usr/local/bin/onesrm-public-probe.sh" in svc
+    assert "StateDirectory=onesrm-public-probe" in svc, "state dir not managed"
+    timer = rd("ops/oclab/units/onesrm-public-probe.timer")
+    assert "OnUnitActiveSec=60s" in timer, "timer must run every 60s"
+    assert "Persistent=false" in timer, "a catch-up run after downtime is noise"
+    cron = rd("ops/oclab/units/onesrm-public-probe.cron")
+    assert re.search(r"^\* \* \* \* \* root .*onesrm-public-probe\.sh", cron, re.M), \
+        "the cron fallback must fire every minute"
+    # and the runbook must say where it runs and how it is installed
+    rb = rd("docs/runbook.md")
+    assert "### Independent checks" in rb, "runbook section for the probe is missing"
+    assert "off the OneSRM host" in rb, "runbook must say the probe runs off-box"
+
+
+# ── 17. Watchdog rule: always firing, isolated, no `for:` ────────────────
+def t_watchdog_rule():
+    rules = ops_rd("prometheus/rules/onesrm.yml")
+    assert "alert: OneSRMWatchdog" in rules, "no Watchdog rule"
+    assert "expr: vector(1)" in rules, "the Watchdog must be unconditionally true"
+    assert re.search(r"^\s*alertname:\s*Watchdog\s*$", rules, re.M), \
+        "the emitted alertname must be Watchdog (what the route matches)"
+    assert re.search(r"^\s*severity:\s*heartbeat\s*$", rules, re.M), "no heartbeat label"
+    tail = rules.split("alert: OneSRMWatchdog", 1)[1].split("- alert:", 1)[0]
+    assert "for:" not in tail, \
+        "the Watchdog must not wait: a delay is silence the heartbeat cannot explain"
+    test = ops_rd("prometheus/rules/onesrm.test.yml")
+    assert "alertname: OneSRMWatchdog" in test, "no promtool case selects the rule"
+    assert "alertname: Watchdog" in test, "the emitted alertname is not asserted"
+
+
+# ── 18. heartbeat route: one alert only, exact-multiple repeat ───────────
+def _dur(text):
+    m = re.fullmatch(r"\"?(\d+)([smhd])\"?", text.strip())
+    assert m, f"unparseable duration {text!r}"
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def _field(pattern, text):
+    m = re.search(pattern, text)
+    assert m, f"missing {pattern!r} in {text[:80]!r}"
+    return m.group(1)
+
+
+def t_heartbeat_route():
+    am = ops_rd("alertmanager/alertmanager.yml")
+    # comment lines carry prose and examples; assertions read the config only
+    live = "\n".join(l for l in am.splitlines() if not l.lstrip().startswith("#"))
+    # the app's own alerts keep the default receiver
+    assert re.search(r"^route:\s*\n\s*receiver:\s*ntfy\s*$", live, re.M), \
+        "the default route must stay on the app's ntfy receiver"
+    assert live.count("routes:") == 1, "expected exactly one nested routes: block"
+    block = live.split("routes:", 1)[1].split("\nreceivers:", 1)[0]
+    items = [i for i in re.split(r"\n\s*-\s*matchers:\s*", block) if i.strip()]
+    assert len(items) == 1, f"the Watchdog must be the only child route ({len(items)} found)"
+    item = items[0]
+    assert 'alertname="Watchdog"' in item, "child route does not match the emitted alertname"
+    assert re.search(r"receiver:\s*heartbeat\b", item), "child route is not on heartbeat"
+    # exactly one route names the heartbeat receiver, so no app alert reaches it
+    assert live.count("receiver: heartbeat") == 1, \
+        "an app alert can reach the missed-ping receiver"
+    # the receiver reads its own secret file, and it is NOT the app's topic
+    hb = live.split("- name: heartbeat", 1)[1].split("- name:", 1)[0]
+    assert "url_file:" in hb, "the heartbeat receiver must read its URL from a file"
+    assert "secrets/watchdog_url" in hb, "heartbeat needs its own secret file"
+    assert "ntfy_url" in live.split("- name: heartbeat")[0], "the app topic moved"
+    # repeat_interval an exact multiple of group_interval
+    ri = _field(r"repeat_interval:\s*(\S+)", item)
+    gi = _field(r"group_interval:\s*(\S+)", item)
+    assert _dur(ri) > _dur(gi) and _dur(ri) % _dur(gi) == 0, (
+        f"repeat_interval {ri} is not an exact multiple of group_interval {gi}")
+
+
 for name, fn in [
     ("every onesrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
     ("no netid/user/ip label in any observability asset", t_no_pii_labels),
@@ -484,6 +592,9 @@ for name, fn in [
     ("runbook has no volume-deleting teardown", t_runbook_no_volume_teardown),
     ("scrape target names a service in the root compose file", t_scrape_target_is_app_service),
     ("oclab shell scripts pass bash -n", t_shell_scripts_parse),
+    ("public probe: bash -n, selftest, units, cron, runbook", t_public_probe),
+    ("watchdog rule: always firing, isolated, no for:", t_watchdog_rule),
+    ("heartbeat route: Watchdog only, exact-multiple repeat", t_heartbeat_route),
 ]:
     check(name, fn)
 
