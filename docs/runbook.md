@@ -294,17 +294,20 @@ Snapshots are written by `scripts/deploy_gated.sh` before every gated deploy:
 gzipped; the script refuses to deploy if the snapshot has no users). Those are
 rollback points **on** the box — they die with the box, so they are not backups.
 
-The off-host copy is a separate, encrypted job (below). Nothing schedules it
-yet: checked on the lab host on 2026-12-14 (`/etc/cron.d`, `/etc/crontab`,
-`/var/spool/cron/crontabs`, and the enabled units under
-`/etc/systemd/system/timers.target.wants`; `systemctl list-timers --all` is the
-interactive form), and no entry invokes `onesrm-db-backup.sh`.
+The off-host copy is a separate, encrypted job (below). Its 04:15 slot already
+exists: Hermes cron job `13d03e073334` (`onesrm-db-backup`, `15 4 * * *`,
+Asia/Kolkata) runs the pre-v2 `/opt/data/scripts/onesrm-db-backup.sh`, which
+publishes plaintext `srm-<TS>.db` files under `/opt/data/backups/srm`. Read that
+job with `hermes cron list` (or `$HERMES_HOME/cron/jobs.json`). Jobs run inside
+the Hermes container, where `/opt/data` is the host's `/home/nabbu/.hermes`. The
+cutover replaces that one job's script. It must not add a second 04:15 writer.
+The operator steps are in `ops/oclab/README.md`. No systemd timer runs the
+backup, and `systemctl list-timers --all` is the check.
 `homelab-backup.timer` is still enabled (daily 03:00,
 `/usr/local/bin/homelab-backup.sh`), but that script backs up Immich, Paperless
-and Docker configs only — it contains no `onesrm` reference, and
+and Docker configs only. It contains no `onesrm` reference, and
 `/data/ssd120/backups/onesrm/` does not exist (only `.../opensrm/`, holding old
-application logs and a Fernet key). Installing the 04:15 entry in
-`ops/oclab/README.md` is the cutover.
+application logs and a Fernet key).
 
 ### Daily off-host encrypted backup
 
@@ -321,10 +324,12 @@ stdin. The VPS writes that plaintext file for the duration of a run; the lab
 writes none. Encrypting at the source, so plaintext never crosses ssh, is a
 separate design change.
 
-- Schedule: 04:15 IST daily — a proposed slot, not an existing one; install the
-  cron line in `ops/oclab/README.md` to start it. The optional second run at
-  16:15 IST moves RPO from 24 h to 12 h — plan §5.2 wants it once the measured
-  job cost allows.
+- Schedule: 04:15 IST daily is the existing slot — Hermes cron job
+  `13d03e073334` (`15 4 * * *`, Asia/Kolkata), which still runs the pre-v2
+  script. The cutover repoints that job at this script once the key exists. It
+  does not add a slot. A second run at 16:15 IST is a post-cutover option that
+  moves RPO from 24 h to 12 h — plan §5.2 wants it once the measured job cost
+  allows, and only behind `flock -n`, because two runs share one destination.
 - Key: `/opt/data/keys/onesrm-backup.key`, mode 600, generated once with
   `openssl rand -hex 32`. **A second copy lives outside this host** (password
   manager); a key that exists only on the lab is not a recovery plan. The

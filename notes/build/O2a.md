@@ -93,17 +93,56 @@ key, no VPS command).
 - **F9** — the drill's image default is documented for both paths and the code
   carries the comment: `VERSION` from a checkout, `:latest` once installed in
   `/usr/local/bin` where no `../../VERSION` exists. `ONESRM_IMAGE` overrides.
-- **F10** — host state checked read-only on this lab host through the docker
-  socket (`/etc` and `/data` bind-mounted read-only; no ssh to oracle):
-  `/etc/cron.d` holds only `dockhand-scanner-volumes` and `e2scrub_all`;
-  root's crontab has only `run-parts` lines; `nabbu`'s crontab has no onesrm
-  line; no onesrm systemd unit or timer. `homelab-backup.timer` IS enabled
-  (03:00 daily) but `/usr/local/bin/homelab-backup.sh` contains no `onesrm`
-  reference, and `/data/ssd120/backups/onesrm/` does not exist (only
-  `.../opensrm/` with old logs and a Fernet key). The runbook now says exactly
-  that, names those commands, and calls 04:15 a proposed slot.
+- **F10** — host state checked read-only on this lab host: `/etc/cron.d` holds
+  only `dockhand-scanner-volumes` and `e2scrub_all`; root's crontab has only
+  `run-parts` lines; `nabbu`'s crontab has no onesrm line; no onesrm systemd
+  unit or timer. `homelab-backup.timer` IS enabled (03:00 daily) but
+  `/usr/local/bin/homelab-backup.sh` contains no `onesrm` reference, and
+  `/data/ssd120/backups/onesrm/` does not exist (only `.../opensrm/` with old
+  logs and a Fernet key). **Correction (fix2):** that pass read only `/etc/cron.d`,
+  `/etc/crontab`, the spool crontabs and systemd timers, so it missed the Hermes
+  cron store. Job `13d03e073334` (`onesrm-db-backup`, `15 4 * * *`,
+  Asia/Kolkata) has run `/opt/data/scripts/onesrm-db-backup.sh` daily at 04:15
+  IST, so the 04:15 slot is the existing one and the cutover repoints that job
+  instead of adding a slot. The runbook and the README now name that job and
+  give `hermes cron list` as the check.
 
 Suite: 27/27 passed (`tests/unit/test_observability_assets.py`, 4 new checks).
 Each new check was made red by reintroducing its fault (F1, F2, F3, F6) and green
 again on restore. `VENV=<wt>/.venv bash scripts/gates.sh --fast` → exit 0,
 `GATES GREEN`.
+
+## F10 (fix2) — the live scheduler, and the cutover that repoints it
+
+The first F10 pass checked `/etc/cron.d`, `/etc/crontab`, the spool crontabs and
+the systemd timers, found no timer, and wrote that the backup was unscheduled.
+That was wrong: it never read the Hermes cron store (`$HERMES_HOME/cron/jobs.json`).
+
+What this host shows (`hermes cron list`, inside the Hermes container):
+
+```
+13d03e073334 [active]
+    Name:      onesrm-db-backup
+    Schedule:  15 4 * * *
+    Script:    onesrm-db-backup.sh
+    Timezone:  Asia/Kolkata
+    Last run:  2026-12-14T04:15:24+05:30  ok
+```
+
+The job has run daily at 04:15 IST since 2026-12-10 and left six plaintext
+`srm-*.db` files in `/opt/data/backups/srm`. `/opt/data/keys` does not exist at
+fix2 time, so the v2 script cannot run until the key step is done.
+
+Docs corrected: `docs/runbook.md` (both schedule sentences) and
+`ops/oclab/README.md` (the Schedule section) now name job `13d03e073334`, give
+`hermes cron list` as the read-only check, and make the cutover a repoint of
+that job (`hermes cron edit 13d03e073334 --script onesrm-db-backup-v2.sh`).
+The 16:15 run is labelled a post-cutover option, not a second 04:15 writer.
+
+`tests/unit/test_observability_assets.py` check 18 now pins the true state: the
+runbook must name `13d03e073334` and `hermes cron list`, and must not claim the
+backup is unscheduled or the slot merely proposed. The old pin asserted the
+opposite (`"the existing slot" not in text`), which is how the false claim passed.
+
+No script logic touched. `bash -n` on both scripts, the asset suite and
+`gates.sh --fast` are the bar.
