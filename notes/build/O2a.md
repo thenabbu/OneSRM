@@ -29,8 +29,22 @@ Attempt 1. Branch `feat/obs-backup-recovery`.
 
 ## Build log
 
-- [ ] scripts written, `bash -n` clean
-- [ ] `--selftest` green
-- [ ] asset suite green (>=22 checks)
-- [ ] `gates.sh --fast` green
-- [ ] PR open against dev
+- [x] scripts written, `bash -n` clean
+- [x] `--selftest` green (schema 22 fixture, manifest printed, decrypt = integrity ok / 1 user)
+- [x] asset suite green: 23/23 (5 new checks, 9.5s)
+- [x] `gates.sh --fast` green (web includes 441 vitest tests; the host is slow, ~7 min)
+- [x] PR open against dev: #409, 19/19 checks pass at 776832de
+
+## Two bugs the selftest caught (kept here, not in the script)
+
+- `TS` was used before it was set (`set -u` exit) and the ERR trap does not
+  fire on an unbound-variable exit, so status.json said `ok:false, error:null`.
+  Fix: set TS up front, and the exit trap fills `error` from the exit code when
+  the ERR trap did not.
+- The drill printed `drill: PASS`, the suite asserted `DRILL PASS`. The script
+  now prints the verdict string the docs promise.
+
+## Unproved (see evidence/O2a/776832de/result.json `remaining`)
+
+Real ssh/docker transport and the real key; the drill's `/healthz` boot arm
+(no onesrm image on this host); the cron cutover (out of scope).
