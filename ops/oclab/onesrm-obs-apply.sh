@@ -27,6 +27,9 @@ REQUIRED=(prometheus/prometheus.yml prometheus/rules/onesrm.yml alertmanager/ale
 
 die() { echo "obs-apply: $*" >&2; exit 1; }
 refuse() { echo "obs-apply: $*" >&2; exit 2; }  # usage errors, same code as onesrm-deploy
+# A merged render is the only proof the fragment fits the box compose: compose
+# APPENDS sequence fields, and a duplicated item fails validation at `up` time.
+compose_ok() { docker compose -f "$COMPOSE" -f "$OVERLAY" config -q >/dev/null; }
 
 SHA=${1:-}
 [ -n "$SHA" ] || refuse "usage: onesrm-obs-apply.sh <commit-sha>"
@@ -49,6 +52,9 @@ BUNDLE=$(find "$TMP" -type d -path '*/ops/observability' | head -1)
 for p in "${REQUIRED[@]}"; do
   [ -e "$BUNDLE/$p" ] || die "bundle at $SHA is missing $p"
 done
+
+echo "obs-apply: pre-flight: $OVERLAY must render against $COMPOSE"
+compose_ok || die "refused: the overlay does not merge with $COMPOSE (compose error above); nothing was changed"
 
 BACKUP="$OBS.bak-$(date -u +%Y%m%dT%H%M%SZ)"
 trap 'echo "obs-apply: FAILED; previous config kept at $BACKUP (volumes and secrets untouched)" >&2' ERR
@@ -104,6 +110,10 @@ verify() {
 
 echo "obs-apply: activating bundle $SHA"
 install_bundle "$BUNDLE"
+compose_ok || {
+  install_bundle "$BACKUP" || die "rollback copy failed; previous config kept at $BACKUP"
+  die "refused: the merged config stopped rendering after the copy; previous config restored"
+}
 recreate
 if ! verify; then
   echo "obs-apply: verification failed - rolling back" >&2
