@@ -663,6 +663,19 @@ def _refresh_core(netid, password, source="request"):
         except Exception:
             pass
 
+    def _outcome(outcome):
+        """One terminal observation per accepted refresh attempt.
+
+        `partial` is reserved for a run that committed something while
+        preserving something: it is ONE observation for the journey, never one
+        per feature (attendance updated + marks preserved is a single partial).
+        """
+        try:
+            from . import feature_freshness as ff
+            ff.refresh("portal", outcome)
+        except Exception:
+            pass
+
     # single flight: join the sync already running for this account, or
     # become its runner (only the runner ever reaches fetch_attendance, so
     # joiners cost nothing against the per-netid limit)
@@ -702,6 +715,7 @@ def _refresh_core(netid, password, source="request"):
         if cached is not None:
             flight["res"] = cached
             _wait("cache")
+            _outcome("cached")
             return cached
         res = fetch_attendance(netid, password, authorized=True)  # owner session: draws the reserved auth floor
         if not res["ok"]:
@@ -712,6 +726,7 @@ def _refresh_core(netid, password, source="request"):
                         error=res["error"][:80])
             _track("sync_fail", detail=res["error"][:60], user=netid)
             _wait("synced_failed")
+            _outcome("failed")
             # audit F4: match /api/login's status-code discipline
             flight["res"] = res   # typed result — joiners rebuild {ok, error} + typed status
             return {"ok": False, "error": res["error"]}, sync_status(res)
@@ -729,6 +744,11 @@ def _refresh_core(netid, password, source="request"):
         _scope_sync_trigger(netid, password)
         flight["res"] = {"ok": True}
         _wait("synced")
+        # A sync that kept stored data for any feature is partial for this
+        # journey even though the HTTP answer is 200 (plan 4.3 item 2).
+        from . import feature_freshness as ff
+        kept = ff.preserved(res)
+        _outcome("partial" if kept else "fresh")
         return {"ok": True}
     finally:
         # publish the result before the flight leaves the map: a joiner
@@ -746,12 +766,24 @@ def api_refresh():
     row = user_password(netid)
     if not row:
         log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="no_stored_creds")
+        _record_refused()
         return {"ok": False, "error": "no stored creds"}, 401
     password = decrypt_pw(row["password"])  # audit: was plaintext, now Fernet
     if not password:
         log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="unreadable_creds")
+        _record_refused()
         return {"ok": False, "error": "stored credentials unreadable — log in again"}, 401
     return _refresh_core(netid, password)
+
+
+def _record_refused():
+    """A refresh the app refused before any portal work (no creds). Counted so
+    `refused` is a real outcome and not a hole in the terminal-outcome family."""
+    try:
+        from . import feature_freshness as ff
+        ff.refresh("portal", "refused")
+    except Exception:
+        pass
 
 
 
