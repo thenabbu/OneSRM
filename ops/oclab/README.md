@@ -121,12 +121,17 @@ chmod 600 /opt/data/keys/onesrm-backup.key
 ```
 
 The script refuses a key inside `BACKUP_DEST`, a group/world-readable key, a
-snapshot that fails `pragma integrity_check`, and a snapshot with zero users.
-`key_id` in the manifest is `sha256(keyfile)` — the key itself never leaves the
-host and is never printed.
+key file that is not exactly 64 hex characters, a snapshot that fails
+`pragma integrity_check`, and a snapshot with zero users. `key_id` in the
+manifest and in `status.json` is `sha256(keyfile)` — the key itself never
+leaves the host and is never printed. A `key_id` that differs from the newest
+manifest's stops the run; after re-verifying the new key against the off-host
+copy, re-run once with `ALLOW_KEY_ROTATION=1`.
 
-Schedule — keep the existing 04:15 IST slot. `.env` is not read by cron, so pin
-the timezone; the optional second run takes RPO from 24 h to 12 h:
+Schedule — install the 04:15 IST slot; nothing schedules this job yet (checked
+on the lab host 2026-12-14 with `ls /etc/cron.d`, `crontab -l` and
+`systemctl list-timers --all`). `.env` is not read by cron, so pin the
+timezone; the optional second run takes RPO from 24 h to 12 h:
 
 ```cron
 CRON_TZ=Asia/Kolkata
@@ -160,6 +165,9 @@ mounts only its own mode-700 temp dir onto `/app/data`, never a
 `/docker/onesrm` volume, and requires `/healthz` 200 from inside the throwaway
 container. It prints `DRILL PASS`, the elapsed RTO and the snapshot age.
 
-`ONESRM_IMAGE` overrides the image; the default is
-`ghcr.io/thenabbu/onesrm:<VERSION from the checkout beside this script>`, else
-`latest`.
+`ONESRM_IMAGE` overrides the image. The default is
+`ghcr.io/thenabbu/onesrm:<VERSION>` when run from a checkout
+(`../../VERSION` beside the script) and `ghcr.io/thenabbu/onesrm:latest` once
+installed in `/usr/local/bin`, where no checkout exists. Each run writes
+`<artifact>.drill-status.json` beside the artifact (`attempt_at`, `ok`,
+`last_success_at`, `error`) — that file, not stdout, is what an alert reads.

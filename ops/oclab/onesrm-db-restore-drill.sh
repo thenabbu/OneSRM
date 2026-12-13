@@ -15,19 +15,51 @@ NO_BOOT=${2:-}
 case "$ART" in ""|-h|--help) echo "usage: $0 <artifact.db.enc> [--no-boot]" >&2; exit 2 ;; esac
 
 BACKUP_KEY_FILE=${BACKUP_KEY_FILE:-/opt/data/keys/onesrm-backup.key}
-OPENSSL_ITER=200000
 IMAGE=${ONESRM_IMAGE:-}
+# installed under /usr/local/bin there is no checkout, so the default there is :latest
 [ -n "$IMAGE" ] || IMAGE="ghcr.io/thenabbu/onesrm:$(cat "$(dirname "$0")/../../VERSION" 2>/dev/null || echo latest)"
 MANIFEST=$ART.manifest.json
+STATUS=$ART.drill-status.json
 NAME=onesrm-drill-$$
+STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/onesrm-drill.XXXXXX")
 CID=""
 OWNER_CHANGED=0
+DRILL_ERR=""
 
-die() { printf 'drill: FAIL %s\n' "$*" >&2; exit 1; }
+die() { DRILL_ERR=$*; printf 'drill: FAIL %s\n' "$*" >&2; exit 1; }
+trap 'DRILL_ERR="line $LINENO: ${BASH_COMMAND:0:160}"' ERR
+
+write_drill_status() {  # write_drill_status EXIT_CODE — the machine-readable restore result
+  [ -e "$ART" ] || return 0
+  local err=${DRILL_ERR:-}
+  [ -n "$err" ] || err="exit $1"
+  python3 - "$STATUS" "$STARTED" "$1" "$err" <<'PY'
+import json, os, sys
+path, started, rc, err = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+ok = rc == 0
+last = None
+try:
+    prev = json.load(open(path, encoding="utf-8"))
+    last = prev.get("attempt_at") if prev.get("ok") else prev.get("last_success_at")
+except Exception:
+    pass
+if ok:
+    last = started
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump({"attempt_at": started, "ok": ok, "last_success_at": last,
+               "error": err if not ok else None}, f, indent=2, sort_keys=True)
+    f.write("\n")
+os.replace(tmp, path)
+PY
+}
+
 cleanup() {
   rc=$?
+  trap - ERR   # the cleanup below must not overwrite the recorded cause
   set +e
+  write_drill_status "$rc" 2>/dev/null   # a read-only artifact dir must not change the verdict
   [ -n "$CID" ] && docker rm -f "$CID" >/dev/null 2>&1
   if [ "$OWNER_CHANGED" = 1 ]; then
     # the entrypoint chowns /app/data to uid 10001; purge as root from the image
@@ -48,7 +80,7 @@ MANIFEST_VALS=$(python3 - "$MANIFEST" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
 for k in ("captured_at", "schema_version", "plaintext_sha256", "ciphertext_sha256",
-          "plaintext_bytes", "app_revision"):
+          "plaintext_bytes", "app_revision", "iter"):
     print(f'{k}={m.get(k, "")}')
 PY
 )
@@ -56,13 +88,15 @@ mfield() { printf '%s\n' "$MANIFEST_VALS" | sed -n "s/^$1=//p"; }
 
 M_SCHEMA=$(mfield schema_version)
 case "$M_SCHEMA" in ''|*[!0-9]*) die "manifest has no numeric schema_version" ;; esac
+ITER=$(mfield iter)   # the backup records the count it used; never assume it
+case "$ITER" in ''|*[!0-9]*) ITER=200000 ;; esac
 CIPHER_SHA=$(sha256sum "$ART" | cut -d' ' -f1)
 [ "$CIPHER_SHA" = "$(mfield ciphertext_sha256)" ] \
   || die "artifact sha256 != manifest — truncated or tampered"
 echo "drill: artifact sha256 ok ($CIPHER_SHA)"
 
 echo "drill: decrypt -> $WORK/srm.db"
-openssl enc -d -aes-256-cbc -pbkdf2 -iter "$OPENSSL_ITER" -salt \
+openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -salt \
   -pass file:"$BACKUP_KEY_FILE" -in "$ART" -out "$WORK/srm.db"
 [ "$(sha256sum "$WORK/srm.db" | cut -d' ' -f1)" = "$(mfield plaintext_sha256)" ] \
   || die "decrypted sha256 != manifest — wrong key or corrupt artifact"

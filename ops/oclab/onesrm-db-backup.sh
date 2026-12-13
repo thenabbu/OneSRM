@@ -16,7 +16,8 @@ BACKUP_KEY_FILE=${BACKUP_KEY_FILE:-/opt/data/keys/onesrm-backup.key}
 RETENTION_DAYS=${RETENTION_DAYS:-14}
 ONESRM_CONTAINER=${ONESRM_CONTAINER:-onesrm}
 ONESRM_REMOTE=${ONESRM_REMOTE:-oracle}
-OPENSSL_ITER=200000            # the restore drill must decrypt with the same count
+OPENSSL_ITER=200000            # the restore drill reads the count from the manifest
+SSH="ssh -o BatchMode=yes -o ConnectTimeout=10"   # a stalled link must not hang the daily job
 CONTAINER_DB=/app/data/srm.db
 CONTAINER_SNAP=/tmp/onesrm-snapshot.db
 
@@ -27,6 +28,7 @@ TS=$(TZ=Asia/Kolkata date +%Y%m%d-%H%M%S)
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SECONDS=0
 ERRMSG=""
+KEY_ID=""
 ART=""
 CIPHER_SHA=""
 CIPHER_BYTES=0
@@ -70,18 +72,26 @@ PY
 
 finish() {
   rc=$?
+  trap - ERR   # the cleanup ssh below fails whenever the VPS is unreachable; it must not overwrite the real cause
   set +e
   if [ "$rc" -ne 0 ] && [ -z "$ERRMSG" ]; then ERRMSG="exit $rc"; fi  # set -u exits bypass the ERR trap
-  rm -rf "$WORK"
+  if [ -n "$ART" ]; then rm -f "$ART.part"; fi   # a failed run must not leave a .part beside the artifacts
   if [ "$MODE" != --selftest ]; then
     # never leave a plaintext snapshot behind on the VPS, whatever happened
-    ssh "$ONESRM_REMOTE" "docker exec $ONESRM_CONTAINER rm -f $CONTAINER_SNAP" >/dev/null 2>&1
+    $SSH "$ONESRM_REMOTE" "docker exec $ONESRM_CONTAINER rm -f $CONTAINER_SNAP" >/dev/null 2>&1
+  fi
+  # a failed run overwrites status.json, so the last success survives only in the newest manifest
+  LAST_SUCCESS=""
+  newest_mf=$(ls -1t "$BACKUP_DEST"/srm-*.db.enc.manifest.json 2>/dev/null | head -1) || true
+  if [ -n "$newest_mf" ]; then
+    LAST_SUCCESS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("captured_at",""))' "$newest_mf" 2>/dev/null) || true
   fi
   mkdir -p "$(dirname "$STATUS_FILE")"
   write_json "$STATUS_FILE" attempt_at="$STARTED" \
     ok="$([ "$rc" -eq 0 ] && echo true || echo false)" \
     artifact="$ART" sha256="$CIPHER_SHA" bytes="$CIPHER_BYTES" \
-    duration_s="$SECONDS" error="$ERRMSG"
+    duration_s="$SECONDS" error="$ERRMSG" key_id="$KEY_ID" last_success_at="$LAST_SUCCESS"
+  rm -rf "$WORK"   # last: a default --selftest destination lives inside it
   exit "$rc"
 }
 
@@ -96,7 +106,18 @@ guard_key() {
   mode=$(stat -c %a "$BACKUP_KEY_FILE")
   case "$mode" in 600|400) ;; *) die "key file $BACKUP_KEY_FILE is mode $mode — chmod 600" ;; esac
   case "$BACKUP_KEY_FILE" in "$BACKUP_DEST"/*) die "key file must not live inside BACKUP_DEST ($BACKUP_DEST)" ;; esac
+  # aes-256-cbc accepts any passphrase, so a garbage key only fails at restore time
+  tr -d '\n' < "$BACKUP_KEY_FILE" | grep -qE '^[0-9a-f]{64}$' \
+    || die "key file $BACKUP_KEY_FILE is not exactly 64 hex characters — regenerate: openssl rand -hex 32 > $BACKUP_KEY_FILE; chmod 600"
   KEY_ID=$(sha256sum "$BACKUP_KEY_FILE" | cut -d' ' -f1)
+  # a replaced key cannot decrypt the existing artifacts, so rotation is deliberate
+  prev_mf=$(ls -1t "$BACKUP_DEST"/srm-*.db.enc.manifest.json 2>/dev/null | head -1) || true
+  if [ -n "$prev_mf" ]; then
+    prev_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("key_id",""))' "$prev_mf" 2>/dev/null) || true
+    if [ -n "$prev_id" ] && [ "$prev_id" != "$KEY_ID" ] && [ "${ALLOW_KEY_ROTATION:-0}" != 1 ]; then
+      die "key_id changed $prev_id -> $KEY_ID — re-verify the new key against the off-host copy, then re-run with ALLOW_KEY_ROTATION=1"
+    fi
+  fi
   OPENSSL_V=$(openssl version | cut -d' ' -f1-2)
 }
 
@@ -126,7 +147,7 @@ snapshot_stream() {
   if [ "$MODE" = --selftest ]; then
     cat "$WORK/snap.db"
   else
-    ssh "$ONESRM_REMOTE" "docker exec $ONESRM_CONTAINER cat $CONTAINER_SNAP"
+    $SSH "$ONESRM_REMOTE" "docker exec $ONESRM_CONTAINER cat $CONTAINER_SNAP"
   fi
 }
 
@@ -137,7 +158,7 @@ retain() {
     | while IFS= read -r -d '' f; do
         [ "$f" = "$newest" ] && continue   # the newest artifact is never pruned
         echo "backup: prune $f"
-        rm -f "$f" "$f.manifest.json"
+        rm -f "$f" "$f.manifest.json" "$f.drill-status.json"
       done
 }
 
@@ -172,11 +193,11 @@ if [ "$MODE" = --selftest ]; then
   APP_IMAGE=selftest
   APP_REV=selftest
 else
-  META=$(ssh "$ONESRM_REMOTE" "docker exec $ONESRM_CONTAINER python3 -c '$META_PY'")
+  META=$($SSH "$ONESRM_REMOTE" "docker exec $ONESRM_CONTAINER python3 -c '$META_PY'")
   SRC="$ONESRM_REMOTE:$ONESRM_CONTAINER:$CONTAINER_DB"
   APP_IMAGE=unknown
   APP_REV=unknown
-  read -r APP_IMAGE APP_REV <<<"$(ssh "$ONESRM_REMOTE" \
+  read -r APP_IMAGE APP_REV <<<"$($SSH "$ONESRM_REMOTE" \
     "docker inspect -f '{{.Config.Image}} {{index .Config.Labels \"org.opencontainers.image.revision\"}}' $ONESRM_CONTAINER" \
     2>/dev/null || echo 'unknown unknown')"
   APP_IMAGE=${APP_IMAGE:-unknown}

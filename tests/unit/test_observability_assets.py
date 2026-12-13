@@ -494,12 +494,17 @@ def t_backup_key_hygiene():
 def t_runbook_backup_and_drill():
     text = rd("docs/runbook.md")
     for anchor in ("onesrm-db-backup.sh", "onesrm-db-restore-drill.sh",
-                   "openssl rand -hex 32", "04:15", "status.json"):
+                   "openssl rand -hex 32", "04:15", "status.json",
+                   "last_success_at", "drill-status.json", "systemctl list-timers"):
         assert anchor in text, f"runbook does not document {anchor!r}"
     assert re.search(r"copy lives outside this host", text), \
         "the off-host key copy (password manager) is not documented"
     assert "A local file alone never counts as remote success" in text, \
         "runbook does not state that a local artifact is not a backup"
+    assert "the existing slot" not in text, \
+        "runbook claims a schedule slot that was never installed"
+    assert "none survives on the lab" not in text, \
+        "runbook repeats the false 'no plaintext on the VPS' claim"
 
 
 # ── 19. backup --selftest: encrypt -> manifest -> decrypt on a fixture ────
@@ -563,6 +568,123 @@ def t_restore_drill_runs():
             f"drill failed a tampered artifact for the wrong reason: {(r2.stderr or r2.stdout)[-400:]}"
 
 
+# ── 21. a failed run records the real cause, not the cleanup ssh's exit ───
+def t_backup_status_real_error():
+    import subprocess, tempfile
+    backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
+    with tempfile.TemporaryDirectory() as td:
+        env = dict(os.environ, BACKUP_DEST=os.path.join(td, "dest"),
+                   BACKUP_KEY_FILE=os.path.join(td, "absent.key"),
+                   ONESRM_REMOTE="127.0.0.1")
+        r = subprocess.run(["bash", backup], capture_output=True, text=True,
+                           env=env, timeout=120)
+        assert r.returncode != 0, "a missing key must fail the run"
+        st = json.load(open(os.path.join(td, "dest", "status.json"), encoding="utf-8"))
+        err = st["error"] or ""
+        assert st["ok"] is False, f"status says ok on a failed run: {st}"
+        assert "key file" in err, f"status lost the real cause: {err!r}"
+        assert "failed" not in err, \
+            f"status carries the cleanup ssh's ERR-trap text, not the cause: {err!r}"
+
+
+# ── 22. garbage keys are refused and a rotation is explicit ───────────────
+def t_backup_key_shape_and_rotation():
+    import hashlib, secrets, subprocess, tempfile
+    backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
+
+    def run(dest, keyfile, extra=None):
+        env = dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=keyfile, **(extra or {}))
+        return subprocess.run(["bash", backup, "--selftest"], capture_output=True,
+                              text=True, env=env, timeout=300)
+
+    with tempfile.TemporaryDirectory() as td:
+        dest, keyfile = os.path.join(td, "dest"), os.path.join(td, "key")
+        r = run(dest, keyfile)
+        assert r.returncode == 0, f"selftest exit {r.returncode}: {r.stderr[-600:]}"
+        # 64 bytes that are not hex: aes-256-cbc would encrypt with it happily
+        with open(keyfile, "w", encoding="utf-8") as f:
+            f.write("z" * 64)
+        os.chmod(keyfile, 0o600)
+        r = run(dest, keyfile)
+        assert r.returncode != 0, "a garbage key was accepted"
+        assert "64 hex" in (r.stderr + r.stdout), r.stderr[-400:]
+        # a different but valid key must stop the run until rotation is deliberate
+        new = secrets.token_hex(32)
+        with open(keyfile, "w", encoding="utf-8") as f:
+            f.write(new + "\n")
+        r = run(dest, keyfile)
+        assert r.returncode != 0, "a rotated key was accepted without ALLOW_KEY_ROTATION=1"
+        assert "key_id changed" in r.stderr, r.stderr[-400:]
+        r = run(dest, keyfile, {"ALLOW_KEY_ROTATION": "1"})
+        assert r.returncode == 0, f"ALLOW_KEY_ROTATION=1 did not allow it: {r.stderr[-600:]}"
+        st = json.load(open(os.path.join(dest, "status.json"), encoding="utf-8"))
+        assert st["key_id"] == hashlib.sha256(open(keyfile, "rb").read()).hexdigest(), \
+            f"status key_id does not identify the key in use: {st['key_id']}"
+
+
+# ── 23. a failed run leaves no ciphertext .part behind ────────────────────
+def t_backup_no_part_leftover():
+    import secrets, shutil, subprocess, tempfile
+    backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
+    with tempfile.TemporaryDirectory() as td:
+        bindir = os.path.join(td, "bin")
+        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
+        os.makedirs(bindir)
+        # a valid key, so the stub breaks at `enc` and not at key generation
+        with open(key, "w", encoding="utf-8") as f:
+            f.write(secrets.token_hex(32) + "\n")
+        os.chmod(key, 0o600)
+        stub = os.path.join(bindir, "openssl")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\ncase "$1" in version) exec %s "$@" ;; esac\n'
+                    "echo 'stub refusing' >&2\nexit 1\n" % shutil.which("openssl"))
+        os.chmod(stub, 0o755)
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
+                   SELFTEST_DEST=dest, SELFTEST_KEY=key)
+        r = subprocess.run(["bash", backup, "--selftest"], capture_output=True,
+                           text=True, env=env, timeout=120)
+        assert r.returncode != 0, "the stub cannot encrypt, so the run must fail"
+        left = [f for f in os.listdir(dest) if f.endswith(".part")]
+        assert not left, f"failed run left ciphertext fragments behind: {left}"
+        st = json.load(open(os.path.join(dest, "status.json"), encoding="utf-8"))
+        assert st["ok"] is False and st["error"], f"status did not record the failure: {st}"
+
+
+# ── 24. the drill writes drill-status.json and reads iter from the manifest ─
+def t_drill_status_file():
+    import shutil, subprocess, tempfile
+    backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
+    drill = os.path.join(REPO, "ops/oclab/onesrm-db-restore-drill.sh")
+    with tempfile.TemporaryDirectory() as td:
+        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
+        subprocess.run(["bash", backup, "--selftest"], check=True, capture_output=True,
+                       timeout=300, env=dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=key))
+        art = os.path.join(dest, [f for f in os.listdir(dest) if f.endswith(".db.enc")][0])
+        env = dict(os.environ, BACKUP_KEY_FILE=key)
+        r = subprocess.run(["bash", drill, art, "--no-boot"], capture_output=True,
+                           text=True, env=env, timeout=300)
+        assert r.returncode == 0, f"drill exit {r.returncode}: {(r.stderr or r.stdout)[-600:]}"
+        st = json.load(open(art + ".drill-status.json", encoding="utf-8"))
+        assert set(st) == {"attempt_at", "ok", "last_success_at", "error"}, st
+        assert st["ok"] is True and st["error"] is None, st
+        assert st["last_success_at"] == st["attempt_at"], \
+            f"a passing drill must record itself as the last success: {st}"
+        # the decrypt count comes from the manifest, never a hardcoded constant
+        bad = os.path.join(td, "bad.db.enc")
+        shutil.copyfile(art, bad)
+        man = json.load(open(art + ".manifest.json", encoding="utf-8"))
+        man["iter"] = 100000
+        with open(bad + ".manifest.json", "w", encoding="utf-8") as f:
+            json.dump(man, f)
+        r2 = subprocess.run(["bash", drill, bad, "--no-boot"], capture_output=True,
+                            text=True, env=env, timeout=300)
+        assert r2.returncode != 0, "the drill ignored the manifest iter count"
+        st2 = json.load(open(bad + ".drill-status.json", encoding="utf-8"))
+        assert st2["ok"] is False and st2["error"], st2
+        assert st2["last_success_at"] is None, \
+            "a first-ever failed drill cannot claim a success"
+
+
 for name, fn in [
     ("every onesrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
     ("no netid/user/ip label in any observability asset", t_no_pii_labels),
@@ -587,6 +709,10 @@ for name, fn in [
     ("runbook documents the key copy, the schedule and the drill", t_runbook_backup_and_drill),
     ("backup --selftest encrypts, manifests and decrypts a fixture DB", t_backup_selftest_runs),
     ("restore drill passes an artifact and rejects a tampered one", t_restore_drill_runs),
+    ("backup status.json records the real cause, not the cleanup ssh's exit", t_backup_status_real_error),
+    ("backup refuses a garbage key and a silent key rotation", t_backup_key_shape_and_rotation),
+    ("failed backup leaves no .part artifact", t_backup_no_part_leftover),
+    ("drill writes drill-status.json and decrypts with the manifest iter", t_drill_status_file),
 ]:
     check(name, fn)
 
