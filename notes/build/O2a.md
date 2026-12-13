@@ -51,7 +51,7 @@ Real ssh/docker transport and the real key; the drill's `/healthz` boot arm
 
 ## Fix pass — reviewer findings F1-F10
 
-Code at `0e6679f2`; fixes stay inside the two scripts, `ops/oclab/README.md`,
+Code at `41f878a3`; fixes stay inside the two scripts, `ops/oclab/README.md`,
 `docs/runbook.md` and the asset suite. Every proof below is a command that ran in
 this worktree with fabricated fixtures (throwaway keys in `mktemp` dirs, no real
 key, no VPS command).
