@@ -347,6 +347,94 @@ def t_alertmanager_ntfy():
     assert "webhook_configs:" in am, "webhook receiver missing"
 
 
+# ── 10. VPS topology fragment: three services, no host ports, node network ─
+OCLAB = os.path.join(REPO, "ops", "oclab")
+FRAGMENT_REL = os.path.join("obs", "docker-compose.obs.yml")
+APPLY_REL = "onesrm-obs-apply.sh"
+
+
+def oclab_rd(rel):
+    with open(os.path.join(OCLAB, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def service_block(compose, name):
+    """One `  <name>:` block under services:, up to the next 2-space key."""
+    m = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z0-9-]+:|\Z)", compose, re.M | re.S)
+    assert m, f"service {name} not declared"
+    return m.group(0)
+
+
+def t_obs_fragment():
+    frag = oclab_rd(FRAGMENT_REL)
+    for name in ("prometheus", "alertmanager", "grafana"):
+        service_block(frag, name)
+    assert not re.search(r"^    ports:", service_block(frag, "prometheus"), re.M), \
+        "prometheus publishes a host port"
+    assert not re.search(r"^    ports:", service_block(frag, "alertmanager"), re.M), \
+        "alertmanager publishes a host port"
+    assert "127.0.0.1:3100:3000" in service_block(frag, "grafana"), \
+        "grafana must bind 127.0.0.1:3100 (host loopback only)"
+    assert "0.0.0.0:" not in frag, "a 0.0.0.0 bind in the VPS fragment"
+    assert re.search(r"^networks:\n  node:\n    external: true", frag, re.M), \
+        "network `node` must be declared external (attach, never create/delete)"
+    assert re.search(r"^      - node$", frag, re.M), "services must attach to the `node` network"
+    # secret mounts are file paths only: three mounts, each read-only
+    mounts = [ln.strip() for ln in frag.splitlines() if ln.strip().startswith("- ./obs/secrets/")]
+    assert len(mounts) == 3, f"expected 3 secret mounts, found {mounts}"
+    assert all(m.endswith(":ro") for m in mounts), f"secret mount not read-only: {mounts}"
+    assert "ntfy.sh/" not in frag, "ntfy topic committed in the fragment"
+    assert not re.search(r"(?i)(password|passwd|secret|token)[a-z_]*\s*[:=]\s*(?![/$])\S{16,}", frag), \
+        "fragment looks like it carries a literal secret value"
+
+
+# ── 11. fragment image pins must equal the self-host example's pins ───────
+def t_fragment_images_match_example():
+    example = re.findall(r"^\s*image:\s*(\S+)\s*$", ops_rd("docker-compose.yml"), re.M)
+    frag = re.findall(r"^\s*image:\s*(\S+)\s*$", oclab_rd(FRAGMENT_REL), re.M)
+    assert len(example) == 3 and len(frag) == 3, \
+        f"expected 3 images in each compose file, found example={example} fragment={frag}"
+    assert sorted(example) == sorted(frag), \
+        f"fragment image pins drifted from ops/observability: {sorted(set(example) ^ set(frag))}"
+
+
+# ── 12. every asset the apply script requires exists in the repo ─────────
+def t_apply_script_assets():
+    script = oclab_rd(APPLY_REL)
+    m = re.search(r"^REQUIRED=\(([^)]*)\)$", script, re.M)
+    assert m, "REQUIRED=(...) asset list missing from onesrm-obs-apply.sh"
+    paths = m.group(1).split()
+    assert len(paths) == 5, f"expected 5 required assets, found {paths}"
+    missing = [p for p in paths if not os.path.exists(os.path.join(OPS, p))]
+    assert not missing, f"apply script references assets absent from ops/observability/: {missing}"
+
+
+# ── 13. no volume-deleting teardown anywhere in the runbook ──────────────
+def t_runbook_no_volume_teardown():
+    text = rd("docs/runbook.md")
+    assert "compose down -v" not in text, \
+        "runbook still tells operators to run a volume-deleting teardown"
+
+
+# ── 14. scrape target is the app compose service name ────────────────────
+def t_scrape_target_is_app_service():
+    cfg = ops_rd("prometheus/prometheus.yml")
+    m = re.search(r'targets:\s*\[\s*"([a-z0-9-]+):8080"\s*\]', cfg)
+    assert m, 'scrape target must be "<service>:8080"'
+    service = m.group(1)
+    assert re.search(rf"^  {service}:\s*$", rd("docker-compose.yml"), re.M), \
+        f"scrape target {service!r} is not a service in the root docker-compose.yml"
+
+
+# ── 15. both oclab shell scripts parse ───────────────────────────────────
+def t_shell_scripts_parse():
+    import subprocess
+    for rel in ("ops/oclab/onesrm-obs-apply.sh", "ops/oclab/onesrm-deploy.sh"):
+        p = subprocess.run(["bash", "-n", os.path.join(REPO, rel)],
+                           capture_output=True, text=True)
+        assert p.returncode == 0, f"{rel}: bash -n failed: {p.stderr.strip()}"
+
+
 for name, fn in [
     ("every onesrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
     ("no netid/user/ip label in any observability asset", t_no_pii_labels),
@@ -358,11 +446,24 @@ for name, fn in [
     ("compose hardening: loopback, limits, caps, retention, grafana flags", t_compose_hardening),
     ("scrape config: secret file, real target, correct header", t_scrape_config),
     ("alertmanager: ntfy url_file, no inline url/topic", t_alertmanager_ntfy),
+    ("VPS fragment: 3 services, no host ports, node network, path-only secrets", t_obs_fragment),
+    ("VPS fragment image pins equal the self-host example's pins", t_fragment_images_match_example),
+    ("obs-apply's required assets exist in ops/observability/", t_apply_script_assets),
+    ("runbook has no volume-deleting teardown", t_runbook_no_volume_teardown),
+    ("scrape target names a service in the root compose file", t_scrape_target_is_app_service),
+    ("oclab shell scripts pass bash -n", t_shell_scripts_parse),
 ]:
     check(name, fn)
 
 print(f"\n{TOTAL[0] - len(FAILS)}/{TOTAL[0]} passed")
 if FAILS:
     print("FAILED:", ", ".join(FAILS))
-    sys.exit(1)
-print("ok  observability assets suite")
+    if __name__ == "__main__":
+        sys.exit(1)
+else:
+    print("ok  observability assets suite")
+
+
+def test_observability_assets():
+    """pytest entry point for the same checks (CI runs this file as a script)."""
+    assert not FAILS, "failed: " + ", ".join(FAILS)
