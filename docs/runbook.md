@@ -571,6 +571,7 @@ ssh oracle 'sudo install -m 755 /tmp/onesrm-obs-apply.sh /usr/local/bin/onesrm-o
 #    gitignored). ORDER MATTERS: the files must exist AND be readable by each
 #    container's uid BEFORE the first `up`, because Grafana seeds the admin
 #    password into its volume on FIRST boot only.
+mkdir -p /docker/onesrm/obs/secrets && cd /docker/onesrm/obs
 printf '<the METRICS_SECRET value>'  > secrets/metrics_token     # no newline
 printf '<grafana admin password>'    > secrets/grafana_admin
 printf '<the ntfy topic URL incl. the template=... params from the compose file header>' > secrets/ntfy_url
