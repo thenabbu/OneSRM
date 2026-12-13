@@ -692,9 +692,12 @@ fails if one is ever pasted in.
 **Watchdog.** The `OneSRMWatchdog` rule (`expr: vector(1)`, no `for:`) fires
 forever, and the Alertmanager route `alertname="Watchdog"` sends it to the
 `heartbeat` receiver only. That receiver reads a third secret file,
-`/etc/alertmanager/secrets/watchdog_url`. Point it at a **missed-ping**
-service — a dead-man endpoint that pages when the ping stops. A plain ntfy topic
-only displays the pings; it is not an alarm on its own.
+`/etc/alertmanager/secrets/watchdog_url`. Create it (600, owned by uid 65534
+like the others) **before** the config that names it is applied: a missing file
+does not stop Alertmanager booting, it makes every Watchdog delivery fail with a
+notify error every 10 minutes, and the failure path stays silent. Point it at a
+**missed-ping** service — a dead-man endpoint that pages when the ping stops. A
+plain ntfy topic only displays the pings; it is not an alarm on its own.
 
 Timing: `group_wait 10s`, `group_interval 5m`, `repeat_interval 10m`. The repeat
 is an exact multiple of the group interval on purpose: a re-send lands on a
