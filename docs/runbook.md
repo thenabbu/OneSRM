@@ -510,8 +510,12 @@ whenever the solver misreads.
 `ops/observability/` in the repo is the metrics stack —
 **Prometheus + Grafana + Alertmanager** — deployed from `/docker/onesrm/obs/`
 as extra services of the main compose project (`ops/` is in `.dockerignore`;
-nothing here ships inside the app image). Design rules, first verified live on
-the old lab daemon 2026-10-18 and re-checked on oclab 2026-12-09:
+nothing here ships inside the app image). Two compose files describe it and
+they are not interchangeable: `ops/observability/docker-compose.yml` is the
+**self-host example** (standalone project, LAN-exposed Grafana), while the VPS
+runs the sanitized fragment `ops/oclab/obs/docker-compose.obs.yml` merged onto
+the box's own `/docker/onesrm/docker-compose.yml`. Design rules, first verified
+live on the old lab daemon 2026-10-18 and re-checked on oclab 2026-12-09:
 
 - **Only Grafana publishes a port, and only on the host loopback**:
   `127.0.0.1:3100` (password-gated: sign-up and anonymous access are off,
@@ -557,15 +561,17 @@ cd /docker/onesrm && docker compose up -d --force-recreate onesrm   # env is bak
 docker exec onesrm python -c "import urllib.request as u;print(u.urlopen(u.Request('http://127.0.0.1:8080/internal/metrics',headers={'X-Metrics-Token':'<value>'})).status)"
 #                                                                            expect 200 (no host port exists to curl)
 
-# 2. deploy the stack config (copy ops/observability/ from the repo; the four
-#    obs services are already declared in the box compose file)
-mkdir -p /docker/onesrm/obs && cd /docker/onesrm/obs
-#    ... copy ops/observability/{prometheus,alertmanager,grafana} here
+# 2. install the VPS topology fragment + the config-only apply script (once
+#    per host; the repo copies are the source of truth)
+scp ops/oclab/obs/docker-compose.obs.yml ops/oclab/onesrm-obs-apply.sh oracle:/tmp/
+ssh oracle 'sudo install -m 644 /tmp/docker-compose.obs.yml /docker/onesrm/docker-compose.obs.yml'
+ssh oracle 'sudo install -m 755 /tmp/onesrm-obs-apply.sh /usr/local/bin/onesrm-obs-apply.sh'
 
 # 3. create the secret files under obs/ (never commit them — secrets/ is
 #    gitignored). ORDER MATTERS: the files must exist AND be readable by each
 #    container's uid BEFORE the first `up`, because Grafana seeds the admin
 #    password into its volume on FIRST boot only.
+mkdir -p /docker/onesrm/obs/secrets && cd /docker/onesrm/obs
 printf '<the METRICS_SECRET value>'  > secrets/metrics_token     # no newline
 printf '<grafana admin password>'    > secrets/grafana_admin
 printf '<the ntfy topic URL incl. the template=... params from the compose file header>' > secrets/ntfy_url
@@ -578,15 +584,50 @@ chmod 600 secrets/*
 docker run --rm -v /docker/onesrm/obs/secrets:/s alpine:3.20 \
   sh -c 'chown 65534:65534 /s/metrics_token /s/ntfy_url; chown 472:472 /s/grafana_admin'
 
-# 5. up
-cd /docker/onesrm && docker compose up -d
-docker compose ps
+# 5. activate a committed bundle by SHA — this is the only bring-up/upgrade
+#    path. Never `docker compose up -d` here: a bare up reconciles
+#    onesrm/onesrm-dev as well.
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <git-sha>" /usr/local/bin/onesrm-deploy'
+ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml -f /docker/onesrm/docker-compose.obs.yml ps prometheus alertmanager grafana'
 ```
 
 Re-ordering gotchas burned into the steps above: if Grafana's first boot
 cannot read its password file, it seeds the DB with the fallback and the
 volume remembers it forever (fix = `docker compose down grafana && docker
 volume rm <project>_grafana-data && up` again, in the right order).
+
+### Config-only apply and rollback (obs-apply)
+
+`ops/oclab/onesrm-obs-apply.sh` is the one activation path for this bundle,
+reached through the `obs-apply <sha>` verb of `onesrm-deploy`. It downloads
+`ops/observability/` from that commit, verifies the five required assets, backs
+the current config up to `/docker/onesrm/obs.bak-<UTC stamp>` (config dirs
+only: `secrets/` is never copied, read or printed), replaces `prometheus/`,
+`alertmanager/` and `grafana/`, then runs:
+
+```bash
+docker compose -f /docker/onesrm/docker-compose.yml \
+  -f /docker/onesrm/docker-compose.obs.yml \
+  up -d --no-deps --force-recreate prometheus alertmanager grafana
+```
+
+`--no-deps` plus the three named services is the whole guarantee: `onesrm` and
+`onesrm-dev` are never recreated, and no volume is ever deleted.
+`--force-recreate` is what makes it an activation — the configs are bind mounts
+read at container start, and Prometheus's reload endpoint is off.
+
+It then verifies read-only: `up{job="onesrm"}` is up, `/api/v1/rules` shows the
+four expected groups, and the provisioning and dashboard files are present
+inside `onesrm-grafana`. Any failure restores the backup, recreates the three
+services and exits non-zero. The summary prints the revision, the bundle sha256
+and each container's status.
+
+```bash
+# apply the bundle committed at <sha>
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <git-sha>" /usr/local/bin/onesrm-deploy'
+# roll back = apply the previous bundle's sha again
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/onesrm-deploy'
+```
 
 ### Access
 
@@ -719,10 +760,30 @@ good one.
 
 ### Restore / teardown
 
-The stack holds NO authoritative data — deleting everything loses only
-metrics history: `docker compose down -v` removes the three named volumes;
-`ops/observability/` + the secrets files in `/docker/onesrm/obs/` recreate
-it. The app runs with or without it (endpoint returns 401 to nothing).
+The stack holds NO authoritative data — losing it costs only metrics history.
+Volume-deleting commands are forbidden here: the observability services share
+the `opensrm` project with the app, so a project-wide `down` with `-v` would
+destroy the app's data volumes too. Use targeted operations instead:
+
+```bash
+# recreate ONE service after a config edit (never a bare `up`, never `down`)
+cd /docker/onesrm && docker compose -f docker-compose.yml -f docker-compose.obs.yml \
+  up -d --no-deps --force-recreate prometheus
+
+# remove only the three obs containers; their named volumes survive
+docker compose -f docker-compose.yml -f docker-compose.obs.yml rm -s -f prometheus alertmanager grafana
+
+# roll the whole bundle back or forward (see "Config-only apply and rollback")
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/onesrm-deploy'
+
+# erase metrics history on purpose: stop the three containers FIRST, then drop
+# exactly these volumes
+docker volume rm opensrm_prometheus-data opensrm_alertmanager-data opensrm_grafana-data
+```
+
+Every `obs-apply` leaves a config backup at `/docker/onesrm/obs.bak-<stamp>`
+(secrets excluded); prune old ones by hand. The app runs with or without the
+stack (the metrics endpoint returns 401 to nothing).
 
 ## Push tick (scheduler, alerting, dead-man)
 

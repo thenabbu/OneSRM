@@ -21,6 +21,9 @@
 #   deploy-dev <sha> pull ghcr.io/thenabbu/onesrm:dev-<sha>, recreate ONLY the
 #                    onesrm-dev service (staging, srm-dev.200871.xyz), then
 #                    check healthz, /login and HSTS on staging
+#   obs-apply <sha>  activate the observability config bundle committed at
+#                    <sha> (config only: recreates ONLY prometheus,
+#                    alertmanager and grafana; never the app, never a volume)
 #
 # The deployer is fetched from the repo AT THE RELEASE TAG rather than kept on
 # this box: a stale local copy is exactly how the lab's compose file drifted
@@ -152,6 +155,23 @@ case "$VERB" in
     # Same proof prod demands. /healthz alone shipped a broken login page once:
     # the process was up and the page 500'd.
     edge_checks "$DEV_HEALTH_URL" "$DEV_PUBLIC_URL" staging
+    ;;
+  obs-apply)
+    SHA=${ARGS[1]:-}
+    if [ -z "${SHA:-}" ]; then
+      echo "usage: obs-apply <commit-sha>" >&2
+      exit 2
+    fi
+    if ! [[ "$SHA" =~ ^[0-9a-f]{7,40}$ ]]; then
+      echo "refused: '$SHA' is not a hex sha" >&2
+      exit 2
+    fi
+    APPLY=/usr/local/bin/onesrm-obs-apply.sh
+    if [ ! -x "$APPLY" ]; then
+      echo "refused: $APPLY is not installed (see ops/oclab/README.md)" >&2
+      exit 1
+    fi
+    exec "$APPLY" "$SHA"
     ;;
   *)
     echo "refused: unknown verb '${VERB}'" >&2
