@@ -14,6 +14,11 @@
 # (mode 600, gitignored) and are never copied, printed or committed.
 # `node` is the network the app services are already on; it must exist (the box
 # compose creates it) — external here means "attach, never create or delete".
+#
+# cap_drop/security_opt/ports carry `!override`: compose APPENDS those sequence
+# fields when it merges files, and the box compose still declares all three obs
+# services, so an untagged merge duplicates the item and validation refuses the
+# whole render. `!override` needs compose >= 2.24 (the box runs 2.40.3).
 
 services:
   prometheus:
@@ -22,9 +27,9 @@ services:
     restart: unless-stopped
     mem_limit: 300m
     pids_limit: 80
-    cap_drop:
+    cap_drop: !override
       - ALL
-    security_opt:
+    security_opt: !override
       - no-new-privileges:true
     user: "65534:65534"
     # no ports: reached by service name on `node` or by docker exec only
@@ -49,9 +54,9 @@ services:
     restart: unless-stopped
     mem_limit: 80m
     pids_limit: 32
-    cap_drop:
+    cap_drop: !override
       - ALL
-    security_opt:
+    security_opt: !override
       - no-new-privileges:true
     user: "65534:65534"
     # no ports: reach it with docker exec or an SSH forward
@@ -72,12 +77,12 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     pids_limit: 512
-    cap_drop:
+    cap_drop: !override
       - ALL
-    security_opt:
+    security_opt: !override
       - no-new-privileges:true
     user: "472:472"
-    ports:
+    ports: !override
       # host loopback only; operator access is `ssh -L 3100:127.0.0.1:3100`
       - "127.0.0.1:3100:3000"
     networks:

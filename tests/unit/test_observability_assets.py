@@ -409,6 +409,36 @@ def t_apply_script_assets():
     assert not missing, f"apply script references assets absent from ops/observability/: {missing}"
 
 
+# ── 10b. the fragment's merged sequence fields must not append ───────────
+def t_fragment_merge_override():
+    # The box compose still declares all three obs services, so a plain merge
+    # APPENDS cap_drop/security_opt/ports; two identical items fail validation
+    # and `docker compose up` refuses the whole stack.
+    frag = oclab_rd(FRAGMENT_REL)
+    for name in ("prometheus", "alertmanager", "grafana"):
+        block = service_block(frag, name)
+        for field in ("cap_drop", "security_opt"):
+            assert f"{field}: !override" in block, \
+                f"{name}: {field} lacks !override — merge duplicates it and compose refuses"
+    assert "ports: !override" in service_block(frag, "grafana"), \
+        "grafana: ports lacks !override — the box compose publishes it too"
+
+
+# ── 12b. obs-apply refuses a merged config that does not render ──────────
+def t_apply_config_preflight():
+    script = oclab_rd(APPLY_REL)
+    assert "config -q" in script, "obs-apply never runs `docker compose config -q`"
+    pre = script.index('echo "obs-apply: pre-flight')
+    assert pre < script.index('BACKUP="$OBS.bak-'), \
+        "the pre-flight must run before the config is backed up and replaced"
+    seq = script[pre:]
+    assert seq.count("compose_ok") == 2, \
+        "obs-apply must pre-flight the merged config before AND after copying the bundle"
+    assert seq.index("compose_ok") < seq.index('install_bundle "$BUNDLE"') \
+        < seq.rindex("compose_ok") < seq.index("\nrecreate\n"), \
+        "order must be: pre-flight -> copy -> re-check -> recreate"
+
+
 # ── 13. no volume-deleting teardown anywhere in the runbook ──────────────
 def t_runbook_no_volume_teardown():
     text = rd("docs/runbook.md")
@@ -448,7 +478,9 @@ for name, fn in [
     ("alertmanager: ntfy url_file, no inline url/topic", t_alertmanager_ntfy),
     ("VPS fragment: 3 services, no host ports, node network, path-only secrets", t_obs_fragment),
     ("VPS fragment image pins equal the self-host example's pins", t_fragment_images_match_example),
+    ("VPS fragment marks merged sequence fields with !override", t_fragment_merge_override),
     ("obs-apply's required assets exist in ops/observability/", t_apply_script_assets),
+    ("obs-apply pre-flights the merged compose config before up -d", t_apply_config_preflight),
     ("runbook has no volume-deleting teardown", t_runbook_no_volume_teardown),
     ("scrape target names a service in the root compose file", t_scrape_target_is_app_service),
     ("oclab shell scripts pass bash -n", t_shell_scripts_parse),
