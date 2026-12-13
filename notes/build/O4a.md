@@ -39,3 +39,30 @@ Freshness is derived from timestamps the durable payload already carries (`scope
 `users.last_fetch`, `timetable_groups.tt_fetched_at`), so no label can advance unless that payload
 advanced. No new persisted state, therefore no migration: registry stays at 22, schema 22 is
 unchanged, and the pre-change app boots on a DB written by this app (no schema change at all).
+
+## Terminal boundary (proved, not asserted)
+The refresh outcome is read from `_merge_fetch_result`'s own `preserved` list, which
+`persist_sync` now returns. Guessing from the fetch result alone was wrong: a hot sync always
+"keeps" the cold pages it never asked for, so every refresh looked partial. Two checks in the
+suite drive the real `POST /api/refresh` with a stubbed portal:
+- portal failure -> exactly one `onesrm_refresh_total{outcome="failed"}` (HTTP >= 500, no `fresh`)
+- stored marks + empty marks answer -> one `partial`; a complete answer -> `fresh`
+
+## Golden
+`capture_golden.py` regenerated `tests/golden/v3/metrics.json` and
+`tests/golden/v3/api/internal_metrics.json` (12 added exposition lines, +801 API bytes).
+`capture_golden.sh --check --no-screens` reports no drift at 6d65749a.
+
+## Verification summary (head 6d65749a)
+- `test_feature_freshness` 12/12, `test_scope_client` 31/31, `test_feedback` 108/108,
+  `test_scope_fees` 25/25, `test_metrics` 12/12, plus `test_exporter_contract`,
+  `test_observability_assets`, `test_marks_view`, `test_scope_sync_backoff`,
+  `test_scope_only_mode`, `test_sync_cache`, `test_db_layer`, `test_fault_handling`,
+  `test_auto_sync`, `test_app_factory`, `test_data_state_route`, `test_audit_findings` - all exit 0.
+- `gates.sh --fast` -> GATES GREEN. `git diff --quiet origin/dev -- scope_sdk` -> clean.
+- CI 19/19 pass, `mergeStateStatus` CLEAN.
+
+## Not proved
+Live upstream SCOPE call, real portal login, browser rendering of the fallback tabs.
+All upstream calls in the suite are stubbed; no migration was needed, so the schema-upgrade
+drill (22 -> new) does not apply.
