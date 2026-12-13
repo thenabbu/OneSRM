@@ -98,7 +98,7 @@ is the drift this wave exists to remove.
 `_merge_fetch_result`/`persist_sync` return `preserved` on both branches with the same hunks,
 so that part of the merge should be trivial.
 
-## Verification (head 70847d51, then final)
+## Verification (code head 70847d51; branch head aa9cfb2e)
 
 - `tests/unit/test_login_outcomes.py` 12/12 (post-fetch commit failure → 500, zero ok, one
   observation; session failure → same; credential vs upstream reject distinguishable; local
@@ -112,6 +112,9 @@ so that part of the merge should be trivial.
   renders no operation series).
 - `promtool check metrics` on a real 21.8 KB scrape containing the new families → exit 0.
 - `git diff --quiet origin/dev -- scope_sdk` → clean.
+- Final head aa9cfb2e carries only notes + the dashboard repoint over 70847d51 (no `app/`
+  file), and `gates.sh --fast`, `test_observability_assets`, `test_login_outcomes`,
+  `test_metrics` and `test_exporter_contract` are green at it.
 
 ## Not proved
 
