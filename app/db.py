@@ -49,6 +49,10 @@ if _journal_mode not in ("delete", "wal", "truncate", "persist", "off", "memory"
     _journal_mode = "delete"  # unknown value -> today's default, never fail boot
 
 _tx: contextvars.ContextVar = contextvars.ContextVar("onesrm_db_tx", default=None)
+# Collector reads (the metrics sampler) are not application traffic: their
+# statements must never enter onesrm_db_query_duration_seconds (plan 4.1).
+_no_query_metrics: contextvars.ContextVar = contextvars.ContextVar(
+    "onesrm_db_no_query_metrics", default=False)
 _sp = itertools.count()
 
 
@@ -100,7 +104,7 @@ class _TimedConnection(sqlite3.Connection):
 
 
 def _record_query(sql, seconds):
-    if not _track_queries:
+    if not _track_queries or _no_query_metrics.get():
         return
     from . import metrics
     verb = str(sql).lstrip().split(None, 1)[0].upper()[:12] or "other"
@@ -114,17 +118,21 @@ def _record_query(sql, seconds):
 _track_queries = True
 
 
-def connect():
+def connect(timeout=None):
     """A raw connection: A6 pragmas, sqlite3.Row rows, caller owns/closes it.
+
+    `timeout` overrides the 10s statement lock wait for a caller that must not
+    queue behind a busy writer (the metrics sampler passes 2s).
 
     The path resolves per app (see _db_path); app.app still carries the
     module-level DB_PATH default (env-driven DATA_DIR; tests repoint it
     there), imported per call — app.app imports this module at boot (same
     lazy-import rule push_store/http_scraper use to dodge the cycle)."""
-    c = sqlite3.connect(_db_path(), timeout=SQLITE_TIMEOUT_SECS,
+    wait = SQLITE_TIMEOUT_SECS if timeout is None else timeout
+    c = sqlite3.connect(_db_path(), timeout=wait,
                         factory=_TimedConnection)
     c.row_factory = sqlite3.Row
-    c.execute(f"PRAGMA busy_timeout={SQLITE_TIMEOUT_SECS * 1000}")
+    c.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
     # journal_mode persists in the DB file; set it explicitly on every
     # connect so an env flip (wal<->delete) takes effect on the next boot
     # without a manual sqlite3 shell session.
@@ -195,6 +203,20 @@ def transaction():
         _tx.reset(token)
         if fresh:
             c.close()
+
+
+@contextmanager
+def suppress_query_metrics():
+    """Run collector statements without recording them as app SQL latency.
+
+    A sample is not a request: mixing the two would put a scrape's 18 SELECTs
+    into the histogram students' page loads are judged by.
+    """
+    token = _no_query_metrics.set(True)
+    try:
+        yield
+    finally:
+        _no_query_metrics.reset(token)
 
 
 def ping():
