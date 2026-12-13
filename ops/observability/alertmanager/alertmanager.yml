@@ -16,6 +16,13 @@
 # The ntfy topic URL is a secret (the topic name is the password — ntfy has
 # no auth on public topics), so it is read from url_file: and the file lives
 # next to this compose file, never in the tree.
+#
+# Two receivers, two failure paths:
+#   ntfy       — every app alert. Dies with this VPS.
+#   heartbeat  — ONE alert, the always-firing Watchdog, and nothing else. Its
+#                url_file points at a missed-ping (dead-man) service or a
+#                separate ntfy topic watched by one, so losing this whole host
+#                still produces a page. Both url_files are secrets.
 
 route:
   receiver: ntfy
@@ -24,6 +31,19 @@ route:
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 4h
+  routes:
+    # The Watchdog is the ONLY alert on the heartbeat receiver (its matcher is
+    # the emitted alertname, and no other rule emits that name). 10m repeat
+    # against a 5m group interval is an exact multiple on purpose: a re-send
+    # lands on a group tick instead of rounding to one, and two group ticks
+    # per beat tolerate one delayed delivery before a missed-ping service can
+    # call the heartbeat late. Documented in docs/runbook.md.
+    - matchers: ['alertname="Watchdog"']
+      receiver: heartbeat
+      group_by: ["alertname"]
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 10m
 
 receivers:
   - name: ntfy
@@ -33,3 +53,15 @@ receivers:
         # ntfy rate-limits by IP; a resolved message would double the
         # traffic for every alert. Firing-only: silence = it recovered.
         max_alerts: 0
+
+  - name: heartbeat
+    # The Watchdog's own path, deliberately NOT the app's ntfy topic: the whole
+    # point is a receiver that survives this box. Point watchdog_url at a
+    # missed-ping endpoint that pages when the ping STOPS (a plain topic only
+    # shows the pings, which is not an alarm on its own).
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/watchdog_url
+        send_resolved: false
+        # The Watchdog never resolves, and a "resolved" message would invert
+        # the signal: here silence is health, not recovery.
+

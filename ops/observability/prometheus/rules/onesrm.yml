@@ -210,3 +210,27 @@ groups:
         annotations:
           summary: "A retention-managed table is not being pruned"
           description: "push_sent_log or usage_events exceeded 500k rows for 2h. Both are pruned inside the every-minute push tick, so this means the tick is failing its retention step or the prune itself throws. Check the push tick log and the table's prune helper."
+
+  # ── Watchdog ─────────────────────────────────────────────────────────
+  # One rule, always true, no `for:`, deliberately isolated in its own group:
+  # its job is not to describe the app but to keep a message arriving at a
+  # receiver that notices ABSENCE. If Prometheus, Alertmanager or the whole
+  # host dies, the messages stop - and that missing ping is the page. It is
+  # routed by alertname only (alertmanager.yml `routes`), so no app alert ever
+  # reaches the missed-ping receiver. Keep it minimal; O5 reworks the rest.
+  - name: onesrm-heartbeat
+    rules:
+      - alert: OneSRMWatchdog
+        expr: vector(1)
+        labels:
+          # The EMITTED alertname is what the Alertmanager route matches, so
+          # it stays the plain `Watchdog` that every missed-ping service and
+          # the standard Prometheus example recognise. promtool selects this
+          # rule by its declared name (OneSRMWatchdog) and asserts the emitted
+          # label in onesrm.test.yml - proved on promtool v3.13.4.
+          alertname: Watchdog
+          severity: heartbeat
+        annotations:
+          summary: "OneSRM monitoring heartbeat"
+          description: "Always firing, on purpose. Silence at the heartbeat receiver means Prometheus, Alertmanager or the host is gone; that missing ping is the page. See docs/runbook.md."
+
