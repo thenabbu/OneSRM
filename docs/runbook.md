@@ -295,8 +295,10 @@ gzipped; the script refuses to deploy if the snapshot has no users). Those are
 rollback points **on** the box — they die with the box, so they are not backups.
 
 The off-host copy is a separate, encrypted job (below). Nothing schedules it
-yet: checked on the lab host on 2026-12-14 with `ls /etc/cron.d`, `crontab -l`
-and `systemctl list-timers --all`, and no entry invokes `onesrm-db-backup.sh`.
+yet: checked on the lab host on 2026-12-14 (`/etc/cron.d`, `/etc/crontab`,
+`/var/spool/cron/crontabs`, and the enabled units under
+`/etc/systemd/system/timers.target.wants`; `systemctl list-timers --all` is the
+interactive form), and no entry invokes `onesrm-db-backup.sh`.
 `homelab-backup.timer` is still enabled (daily 03:00,
 `/usr/local/bin/homelab-backup.sh`), but that script backs up Immich, Paperless
 and Docker configs only — it contains no `onesrm` reference, and
