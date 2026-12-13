@@ -48,3 +48,62 @@ Attempt 1. Branch `feat/obs-backup-recovery`.
 
 Real ssh/docker transport and the real key; the drill's `/healthz` boot arm
 (no onesrm image on this host); the cron cutover (out of scope).
+
+## Fix pass — reviewer findings F1-F10
+
+Code at `0e6679f2`; fixes stay inside the two scripts, `ops/oclab/README.md`,
+`docs/runbook.md` and the asset suite. Every proof below is a command that ran in
+this worktree with fabricated fixtures (throwaway keys in `mktemp` dirs, no real
+key, no VPS command).
+
+- **F1** — `finish()` now disarms the trap (`trap - ERR`) before its cleanup ssh.
+  Proof: `BACKUP_DEST=<tmp> BACKUP_KEY_FILE=<tmp>/absent.key ONESRM_REMOTE=127.0.0.1
+  bash ops/oclab/onesrm-db-backup.sh` exits 1 and `status.json` carries
+  `"error": "key file … missing — openssl rand -hex 32 > …"`, not
+  `line 78: exit 1 failed`. Mutation check: deleting the line reproduces
+  `line 80: exit 1 failed` and the new suite check goes red.
+- **F2** — `guard_key` requires `^[0-9a-f]{64}$` after stripping the newline;
+  `status.json` carries `key_id`; a `key_id` that differs from the newest
+  manifest stops the run unless `ALLOW_KEY_ROTATION=1`. Proof: a mode-600 file
+  of 64 non-hex bytes → exit 1, "not exactly 64 hex characters"; a different
+  valid key → exit 1, "key_id changed …"; `ALLOW_KEY_ROTATION=1` → exit 0 and
+  `status.json key_id` equals `sha256sum(key)`.
+- **F3** — `finish()` removes `$ART.part` on every path. Proof: a stub `openssl`
+  that fails at `enc` → exit 1 and the destination holds `status.json` only.
+  Mutation check: with the removal deleted the 0-byte `.part` survives and the
+  new check goes red.
+- **F4** — the runbook now states the truth: the online-backup snapshot lands in
+  the container's `/tmp` and the exit trap deletes it on every path; plaintext
+  crosses ssh and is encrypted on the lab side; encrypting at the source is a
+  separate design change. The old "no plaintext on the VPS" sentence is gone and
+  the suite fails if it comes back.
+- **F5** — `status.json` gains `last_success_at`, read from the newest manifest
+  before the write, so a failed run does not erase the last success. The drill
+  writes `<artifact>.drill-status.json` with exactly `attempt_at`, `ok`,
+  `last_success_at`, `error`. Proof: a passing drill records itself as the last
+  success; a tampered artifact records `ok:false` with the cause and no success.
+- **F6** — the drill reads `iter` from the manifest (200000 only when absent).
+  Proof: manifest `iter` forced to 100000 → `bad decrypt`, exit 1; hardcoding
+  200000 makes that check red.
+- **F7** — `finish()` writes the status file before `rm -rf "$WORK"`, so a
+  default `--selftest` leaves no temp dest: `ls -d /tmp/onesrm-backup.*` reports
+  0 before and 0 after.
+- **F8** — every ssh call uses `-o BatchMode=yes -o ConnectTimeout=10`
+  (backup: cleanup, snapshot stream, `docker exec python3`, `docker inspect`).
+- **F9** — the drill's image default is documented for both paths and the code
+  carries the comment: `VERSION` from a checkout, `:latest` once installed in
+  `/usr/local/bin` where no `../../VERSION` exists. `ONESRM_IMAGE` overrides.
+- **F10** — host state checked read-only on this lab host through the docker
+  socket (`/etc` and `/data` bind-mounted read-only; no ssh to oracle):
+  `/etc/cron.d` holds only `dockhand-scanner-volumes` and `e2scrub_all`;
+  root's crontab has only `run-parts` lines; `nabbu`'s crontab has no onesrm
+  line; no onesrm systemd unit or timer. `homelab-backup.timer` IS enabled
+  (03:00 daily) but `/usr/local/bin/homelab-backup.sh` contains no `onesrm`
+  reference, and `/data/ssd120/backups/onesrm/` does not exist (only
+  `.../opensrm/` with old logs and a Fernet key). The runbook now says exactly
+  that, names those commands, and calls 04:15 a proposed slot.
+
+Suite: 27/27 passed (`tests/unit/test_observability_assets.py`, 4 new checks).
+Each new check was made red by reintroducing its fault (F1, F2, F3, F6) and green
+again on restore. `VENV=<wt>/.venv bash scripts/gates.sh --fast` → exit 0,
+`GATES GREEN`.
