@@ -73,20 +73,6 @@ def op_ts(blob, ops):
     return min(stamps) if stamps else 0
 
 
-def preserved(res):
-    """The fetch keys that came back empty/absent, i.e. kept from stored data.
-
-    The same contract _merge_fetch_result applies (an absent/empty fetch key
-    never clobbers stored data), read from the fetch result alone so a journey
-    can label itself partial without a second row read. Only keys that were
-    actually part of this fetch count: a hot sync that never requests the cold
-    pages is not "preserving" them, it never asked.
-    """
-    return [key for key in ("data", "marks", "subjects", "exams", "faculty",
-                            "portal_fees")
-            if key in res and not res.get(key)]
-
-
 def record(feature, freshness, source="portal"):
     """One served-feature observation. Out-of-vocabulary input is dropped."""
     if feature not in FEATURES or freshness not in FRESHNESS or source not in SOURCES:

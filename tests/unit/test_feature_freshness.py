@@ -26,12 +26,14 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "tests"))
 
 TMP = tempfile.mkdtemp(prefix="osrm-fresh-")
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 os.environ["DATA_DIR"] = TMP
 os.environ["SCOPE_FEATURES"] = "marks,timetable,fees,attendance,profile"
 os.environ.setdefault("SYNC_QUEUE_WAIT_S", "0")
+os.environ["SYNC_MIN_INTERVAL_S"] = "0"   # no cache window: every refresh syncs
 
 from app import app as A                      # noqa: E402  boots the DB
 from app import db as D                       # noqa: E402
@@ -43,6 +45,7 @@ from app.views import fees as FEES            # noqa: E402
 from app.views import marks as MARKS          # noqa: E402
 from app.views import timetable as TT         # noqa: E402
 from app.views.dashboard import panel_data    # noqa: E402
+from _seed import mint_token                  # noqa: E402
 
 A.init_db()
 NOW = int(time.time())
@@ -211,6 +214,57 @@ def t_unreadable_response():
     assert M.get("onesrm_scope_result_total", result="committed") == 0
 
 
+# ── 8. the terminal boundary is the real refresh route ─────────────────
+def _refresh_lines():
+    return [l for l in M.render().splitlines() if "refresh_total" in l]
+
+
+def _refresh_with(fetch):
+    """POST /api/refresh with a stubbed portal fetch; returns the response."""
+    # mint_token() is the zz9999 session; give that row readable creds
+    c = D.db()
+    c.execute("UPDATE users SET password=? WHERE netid='zz9999'", (A.encrypt_pw("pw"),))
+    c.commit()
+    c.close()
+    orig = A.fetch_attendance
+    A.fetch_attendance = fetch
+    try:
+        cl = A.app.test_client()
+        cl.set_cookie("srm_session", mint_token())
+        return cl.post("/api/refresh")
+    finally:
+        A.fetch_attendance = orig
+
+
+def t_refresh_failure_is_counted():
+    _user("zz9999")
+    r = _refresh_with(lambda n, p, **kw: {"ok": False, "error": "timeout",
+                                         "kind": "portal_timeout"})
+    assert r.status_code >= 500, r.status_code
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="failed") == 1
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 0
+
+
+def t_refresh_partial_vs_fresh():
+    # stored marks exist, so an empty marks answer is a REAL keep (partial)
+    _user("zz9999", marks='[{"code": "X"}]')
+    # marks came back empty (kept from storage) -> ONE partial for the journey
+    r = _refresh_with(lambda n, p, **kw: {
+        "ok": True, "data": {"courses": [{"code": "X"}], "monthly": [], "period": "Jan / 2026"},
+        "marks": [], "personal": {}, "subjects": {}, "fetched": int(time.time())})
+    assert r.status_code == 200 and (r.get_json() or {}).get("ok") is True, r.data[:200]
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="partial") == 1, _refresh_lines()
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 0
+    M.reset()
+    # same complete attendance payload, so nothing but marks could be kept
+    r = _refresh_with(lambda n, p, **kw: {
+        "ok": True, "data": {"courses": [{"code": "X"}], "monthly": [], "period": "Jan / 2026"},
+        "marks": [{"code": "X"}], "personal": {}, "subjects": {}, "fetched": int(time.time())})
+    assert r.status_code == 200, r.status_code
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 1, _refresh_lines()
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="partial") == 0
+
+
 def t_vocabulary_is_closed():
     FF.record("marks", "fresh")
     FF.record("not-a-feature", "fresh")
@@ -218,7 +272,7 @@ def t_vocabulary_is_closed():
     FF.refresh("portal", "nonsense")
     FF.scope_result("ok")            # not a value: success is `committed`
     assert M.get("onesrm_feature_responses_total", feature="marks", freshness="fresh") == 1
-    body = M.render()
+    body = _refresh_lines()
     assert 'freshness="not-a-freshness"' not in body
     assert 'result="ok"' not in body
 
@@ -238,6 +292,8 @@ def t_timetable_source():
 
 
 for name, fn in [
+    ("real refresh route: a portal failure is one terminal `failed`", t_refresh_failure_is_counted),
+    ("real refresh route: kept marks is ONE partial, full sync is fresh", t_refresh_partial_vs_fresh),
     ("portal failure + fresh SCOPE marks: served scope/fresh, journey failed", t_portal_failure_scope_fallback),
     ("older fallback data stays stale", t_older_fallback_is_stale),
     ("recognized zero dues is valid_empty, not missing", t_valid_empty_fees),

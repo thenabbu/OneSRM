@@ -361,7 +361,8 @@ def _merge_fetch_result(existing, res, netid=None):
         # silent — the subjects wipe (R1) shipped with no trace in the logs
         log_with_kv(log_auth, logging.INFO, "preserve kept stored data",
                     netid=netid, columns=",".join(preserved))
-    return personal_json, marks_json, subjects_json, exams_json, faculty_json, fb_open, exam_events, attendance_json, portal_fees_json
+    return (personal_json, marks_json, subjects_json, exams_json, faculty_json,
+            fb_open, exam_events, attendance_json, portal_fees_json, preserved)
 
 
 def persist_sync(netid, res, password=None):
@@ -376,7 +377,8 @@ def persist_sync(netid, res, password=None):
     t_persist = time.monotonic()
     existing = user_sync_state(netid)
     (personal_json, marks_json, subjects_json, exams_json, faculty_json,
-     fb_open, exam_events, attendance_json, portal_fees_json) = _merge_fetch_result(existing, res, netid=netid)
+     fb_open, exam_events, attendance_json, portal_fees_json,
+     preserved) = _merge_fetch_result(existing, res, netid=netid)
     write_user_sync(netid, encrypt_pw(password) if password is not None else None,
                     attendance_json, res["fetched"], personal_json, marks_json,
                     subjects_json, exams_json, faculty_json, fb_open, portal_fees_json)
@@ -394,6 +396,8 @@ def persist_sync(netid, res, password=None):
     # this one is disk-bound, and mixing them hides which is actually slow.
     metrics.observe("onesrm_sync_phase_duration_seconds",
                     time.monotonic() - t_persist, phase="persist")
+    # columns kept from storage because the fresh payload was empty/absent
+    return preserved
 
 
 # Kinds that mean the attempt never left our own code (sync busy, cooldown,
@@ -732,23 +736,28 @@ def _refresh_core(netid, password, source="request"):
             return {"ok": False, "error": res["error"]}, sync_status(res)
         # same single persistence path as login — no password arg: refresh
         # never rotates the stored credential
+        kept = []
         if res.get("portal_disabled"):
             # SCOPE-only: nothing to persist from the portal, and this is an
             # UPDATE-only path on a row that login already created. Skip it
             # and let the SCOPE trigger below do the real work.
             _track("sync_ok", user=netid)
         else:
-            persist_sync(netid, res)
+            kept = persist_sync(netid, res) or []
         # same rule as login: the SCOPE fetch runs in the background, never
         # inside the refresh response
         _scope_sync_trigger(netid, password)
         flight["res"] = {"ok": True}
         _wait("synced")
-        # A sync that kept stored data for any feature is partial for this
-        # journey even though the HTTP answer is 200 (plan 4.3 item 2).
-        from . import feature_freshness as ff
-        kept = ff.preserved(res)
-        _outcome("partial" if kept else "fresh")
+        # A sync that kept stored data for a feature it tried to fetch is
+        # partial for this journey even though the HTTP answer is 200 (plan 4.3
+        # item 2). Attendance and marks are what every refresh attempts; the
+        # cold pages (subjects/exams/faculty/fees) belong to login, and a hot
+        # refresh always "keeps" them, so counting them would call every sync
+        # partial.
+        # shortcut: a cold-sync journey that kept a cold page is labelled
+        # `fresh`; upgrade if refresh ever fetches those pages.
+        _outcome("partial" if {"attendance_json", "marks_json"} & set(kept) else "fresh")
         return {"ok": True}
     finally:
         # publish the result before the flight leaves the map: a joiner
