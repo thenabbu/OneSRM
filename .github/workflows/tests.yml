@@ -146,6 +146,8 @@ jobs:
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_logging_telemetry.py
       - name: test_metrics (observability counters + /internal/metrics auth)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_metrics.py
+      - name: test_exporter_contract (cached scrape, zero DB opens, honest failure)
+        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exporter_contract.py
       - name: test_observability_assets (ops stack guard rails)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_observability_assets.py
       - name: test_activity_by_hour (people per hour-of-day, not series)
