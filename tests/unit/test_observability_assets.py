@@ -501,8 +501,10 @@ def t_runbook_backup_and_drill():
         "the off-host key copy (password manager) is not documented"
     assert "A local file alone never counts as remote success" in text, \
         "runbook does not state that a local artifact is not a backup"
-    assert "the existing slot" not in text, \
-        "runbook claims a schedule slot that was never installed"
+    assert "hermes cron list" in text and "13d03e073334" in text, \
+        "runbook does not name the live 04:15 scheduler (Hermes cron 13d03e073334)"
+    assert "Nothing schedules" not in text and "proposed slot" not in text, \
+        "runbook claims nothing schedules the backup, but job 13d03e073334 does"
     assert "none survives on the lab" not in text, \
         "runbook repeats the false 'no plaintext on the VPS' claim"
 

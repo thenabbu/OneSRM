@@ -128,17 +128,49 @@ leaves the host and is never printed. A `key_id` that differs from the newest
 manifest's stops the run; after re-verifying the new key against the off-host
 copy, re-run once with `ALLOW_KEY_ROTATION=1`.
 
-Schedule — install the 04:15 IST slot; nothing schedules this job yet (checked
-on the lab host 2026-12-14: `/etc/cron.d`, `/etc/crontab`,
-`/var/spool/cron/crontabs`, `/etc/systemd/system/timers.target.wants`). `.env`
-is not read by cron, so pin the timezone; the optional second run takes RPO
-from 24 h to 12 h:
+Schedule — the 04:15 IST slot is already taken by a live Hermes cron job:
+`13d03e073334` (`onesrm-db-backup`, `15 4 * * *`, Asia/Kolkata). It runs the
+pre-v2 `/opt/data/scripts/onesrm-db-backup.sh` today, and that script publishes
+plaintext `.db` files under `/opt/data/backups/srm`. Read the job with
+`hermes cron list`, or read `$HERMES_HOME/cron/jobs.json`. Jobs run inside the
+Hermes container, where `/opt/data` is the host's `/home/nabbu/.hermes` and
+`/usr/local/bin` is the container's own.
+
+Cutover — repoint that one job at the v2 script. Never install a second 04:15
+writer: two writers race on `status.json`, on retention and on the artifact set.
+
+```bash
+# 1. the key first (Key above); /opt/data/keys does not exist yet on this host.
+#    Without it the v2 script exits 1 before it opens a snapshot.
+# 2. copy v2 beside the v1 script, so rollback stays a one-line edit
+install -m 755 ops/oclab/onesrm-db-backup.sh /opt/data/scripts/onesrm-db-backup-v2.sh
+# 3. repoint the live job. --script takes a filename under $HERMES_HOME/scripts/
+#    and the edit is rejected until that file exists.
+hermes cron edit 13d03e073334 --script onesrm-db-backup-v2.sh
+# 4. force one run, then require exit 0, ok=true and an encrypted artifact
+hermes cron run 13d03e073334
+hermes cron runs 13d03e073334
+cat /opt/data/backups/srm/status.json
+# 5. only after that green run. v2 prunes `.enc` artifacts only, so the plaintext
+#    set it inherits stops being pruned. Apply the same 14-day rule by hand.
+find /opt/data/backups/srm -maxdepth 1 -name 'srm-*.db' -mtime +14 -delete
+# rollback: hermes cron edit 13d03e073334 --script onesrm-db-backup.sh
+```
+
+Host-scheduler alternative — only if the backup must live outside Hermes. Pause
+job `13d03e073334` first (`hermes cron pause 13d03e073334`), or the two writers
+collide. `.env` is not read by cron, so pin the timezone. These lines use host
+paths, not the container's:
 
 ```cron
 CRON_TZ=Asia/Kolkata
-15 4  * * * root BACKUP_KEY_FILE=/opt/data/keys/onesrm-backup.key /usr/local/bin/onesrm-db-backup.sh >> /var/log/onesrm-db-backup.log 2>&1
-15 16 * * * root BACKUP_KEY_FILE=/opt/data/keys/onesrm-backup.key /usr/local/bin/onesrm-db-backup.sh >> /var/log/onesrm-db-backup.log 2>&1
+15 4 * * * root BACKUP_KEY_FILE=/home/nabbu/.hermes/keys/onesrm-backup.key /usr/local/bin/onesrm-db-backup.sh >> /var/log/onesrm-db-backup.log 2>&1
 ```
+
+Post-cutover option, not a second writer at 04:15: a 16:15 run takes RPO from
+24 h to 12 h. Add it only after the 04:15 cutover runs green, and guard both
+lines with `flock -n`. The script holds no lock, so two overlapping runs share
+`status.json`, retention and the artifact set.
 
 Alerting stays with the scheduler wrapper: it pages on a non-zero exit and on a
 `status.json` whose `ok` has gone stale. The script itself only tells the truth
