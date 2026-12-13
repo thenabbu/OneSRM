@@ -34,4 +34,93 @@ were indistinguishable in metrics, and a login whose persistence failed counted 
 4. Refresh: `fresh|cached|partial|refused|failed` per attempt, plus cache age and lock wait in
    their own histograms (never folded into work time).
 
-(checkpoint — implementation and after-numbers filled in below as they land)
+
+## After (same fixture, one commit later)
+
+| attempt | HTTP | series |
+|---|---|---|
+| ok | 200 | `onesrm_operation_total{operation="login",outcome="ok"} 1` + one duration observation |
+| `bad_credentials` | 401 | `{operation="login",outcome="bad_credentials"} 1` |
+| `portal_blocked` (simulated upstream reject) | 503 | `{operation="login",outcome="upstream_reject"} 1` |
+| post-fetch commit failure | 500 | `{operation="login",outcome="unexpected"} 1` and **zero** added `ok` |
+| refresh, stored marks + empty marks answer | 200 | `{operation="refresh",outcome="partial"} 1` |
+
+Four attempts, four terminal observations, one each. `onesrm_login_duration_seconds` and
+`onesrm_refresh_duration_seconds{kind}` are gone: one outcome-labelled histogram now answers
+"how long did the student wait and how did it end" for both operations.
+
+## What changed
+
+1. `app/routes_sync.py`
+   - `_op_done(operation, outcome, t0)` — the ONE emit point, called at every terminal
+     branch of `/api/login` and `/api/refresh`. `_LOGIN_OUTCOME` is the bounded kind→outcome
+     table (local refusals never left the code; upstream rejects answered but did not accept;
+     `bad_credentials` is the portal's own verdict; `unclassified` is the fallback).
+   - `api_login`: `login_t0` starts before IP admission, so a refusal is observed too. The
+     success tail (`persist_sync`/`ensure_user_row` → SCOPE kick → session token → cookie) is
+     inside one try: any failure there records ONE `unexpected` and re-raises, so the 500
+     that follows adds no `ok`. The "login ok" log line and the `login_ok` usage event moved
+     AFTER the commit for the same reason.
+   - `_scope_only_credential_check` returns `(payload, status, outcome)`: "no stored row to
+     compare against" is a local refusal, not a credential verdict.
+   - `_refresh_core`: `fresh|cached|partial|refused|failed` from the columns
+     `_merge_fetch_result` kept (`preserved`), joiners inherit the runner's outcome through
+     `flight["outcome"]`, `refresh_auto` keeps background stale-syncs out of the
+     student-facing distribution, persist/SCOPE-kick failure is `failed` and re-raises.
+     `onesrm_refresh_cache_age_seconds` and `onesrm_refresh_lock_wait_seconds` record the
+     two numbers the code already measured but only logged.
+   - `_merge_fetch_result` now also returns `preserved`; `persist_sync` returns it.
+2. `app/http_scraper.py` — `_record_parse(feature, value, empty_value)` emits
+   `onesrm_parse_total{source="portal",feature,outcome}`; wired at the fees page.
+   `[]` (recognised "No fee Due Raised") is `valid_empty`, `None` (header contract gone) is
+   `failed`, an unknown shape is `unclassified`. Labels only — no page text, no length.
+3. `app/metrics.py` — definitions + bucket sets for the five new families, and the two
+   superseded duration definitions removed.
+4. `docs/runbook.md` — the wait-time row names the new families.
+5. `scripts/build_dashboard.py` + the committed dashboard JSON — three panels repointed.
+   This is O5's file, but `test_observability_assets` fails any dashboard series that is
+   absent from `app/`, so leaving them would have been a red gate, not a handoff.
+6. `tests/unit/test_login_outcomes.py` (new, 12 checks) + fees parse outcomes pinned in
+   `test_metrics.py::t_parse_empty` + a CI step.
+
+## Composition note for the PR4 landing unit
+
+O4a independently shipped the refresh terminal outcome as
+`onesrm_refresh_total{feature_group="portal",outcome}` from the same `preserved` rule. This
+branch ships the plan §4.2 family `onesrm_operation_total{operation="refresh",outcome}` (the
+one that also carries duration). At composition keep ONE: recommended is the
+`onesrm_operation_*` family (the plan names it), which makes O4a's `feature_freshness.refresh()`
+plus its five call sites in `_refresh_core`/`api_refresh` a ~15-line deletion, together with
+the two assertions in `test_feature_freshness.py` that read it. Both are fed by the same
+`preserved` list, so while both exist they cannot disagree — but two families for one number
+is the drift this wave exists to remove.
+
+`_merge_fetch_result`/`persist_sync` return `preserved` on both branches with the same hunks,
+so that part of the merge should be trivial.
+
+## Verification (head 70847d51, then final)
+
+- `tests/unit/test_login_outcomes.py` 12/12 (post-fetch commit failure → 500, zero ok, one
+  observation; session failure → same; credential vs upstream reject distinguishable; local
+  refusal + `unclassified`; fees `valid_empty`/`parsed`/`failed`/`unclassified`; refresh
+  fresh/partial/failed/refused/cached one each; no credential or page text in logs or exposition).
+- All 78 CI unit suites run the way `.github/workflows/tests.yml` runs them: 78/78 exit 0
+  (three suites need CI's `PYTHONPATH=.`; identical at base).
+- `gates.sh --fast` → GATES GREEN (lint, actionlint, uv lock, architecture, docs, icons,
+  css, promtool, dashboard-current, web vitest).
+- `capture_golden.sh --check --no-screens` → golden OK at head (no drift: a boot scrape
+  renders no operation series).
+- `promtool check metrics` on a real 21.8 KB scrape containing the new families → exit 0.
+- `git diff --quiet origin/dev -- scope_sdk` → clean.
+
+## Not proved
+
+Live portal login (never allowed: fabricated identities, stubbed upstreams), a real browser
+session cookie, and a prod scrape through the O3 sampler. The dashboard panels were not
+rendered against a live Prometheus.
+
+## Baseline vs after, in one line
+
+Before: four accepted login attempts wrote one outcome-less histogram and the 500-after-fetch
+counted as a login; after: four attempts, four labelled observations, `ok` only when a session
+was actually issued.
