@@ -223,21 +223,24 @@ row("How long people wait",
     "near-instant (it is usually answered from the last sync). This row keeps them apart on purpose.")
 
 add("How long does a first login take?", "How long a fresh login takes, end to end, including the "
-    "browser-driven portal fetch. This is the first impression — if the 95th percentile here is "
-    "above about 30s, people are giving up before they see their data.",
-    [("histogram_quantile(0.50, sum by (le) (rate(onesrm_login_duration_seconds_bucket[6h])))", "median"),
-     ("histogram_quantile(0.95, sum by (le) (rate(onesrm_login_duration_seconds_bucket[6h])))", "95th percentile")],
+    "browser-driven portal fetch, split by how it ended. Only `outcome=\"ok\"` reached a session; "
+    "the failure classes are the same wait with no dashboard behind it. This is the first "
+    "impression — if the 95th percentile here is above about 30s, people are giving up.",
+    [("histogram_quantile(0.50, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
+      "median"),
+     ("histogram_quantile(0.95, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
+      "95th percentile")],
     w=12, h=8, unit="s")
-add("How long does a refresh take?", "Answered from the last sync (should be milliseconds), waiting on "
-    "a sync already running for the same account, or a real round trip. If the cache line is not "
-    "the fastest, caching is not working.",
-    [("histogram_quantile(0.50, sum by (le, kind) (rate(onesrm_refresh_duration_seconds_bucket[6h])))",
-      "{{kind}} median")],
+add("How long does a refresh take?", "Answered from the last sync (`outcome=\"cached\"`, milliseconds), "
+    "or a real round trip. If the cache line is not the fastest, caching is not working. Background "
+    "auto-refreshes are `operation=\"refresh_auto\"` and are excluded — nobody waits for them.",
+    [("histogram_quantile(0.50, sum by (le, outcome) (rate(onesrm_operation_duration_seconds_bucket{operation=\"refresh\"}[6h])))",
+      "{{outcome}} median")],
     w=12, h=8, unit="s")
-add("How often is a refresh answered instantly?", "The share of refresh requests that cost the portal "
-    "nothing. Higher is better for both speed and the portal's rate limit — a drop here means the "
-    "cache window is being missed by real traffic patterns.",
-    [("sum by (kind) (increase(onesrm_refresh_duration_seconds_count[1h]))", "{{kind}}")],
+add("How often is a refresh answered instantly?", "Refreshes by terminal outcome: `cached` cost the portal "
+    "nothing, `fresh`/`partial` did the round trip, `refused` never left the app, `failed` broke. A drop in "
+    "`cached` means the cache window is being missed by real traffic patterns.",
+    [("sum by (outcome) (increase(onesrm_operation_total{operation=\"refresh\"}[1h]))", "{{outcome}}")],
     w=12, h=8)
 
 row("Where the sync time goes",
