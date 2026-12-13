@@ -649,11 +649,13 @@ deliberately outside Alertmanager's app route.
 
 **The public probe runs off the OneSRM host.** It is installed on the lab
 host, never on oclab: a probe that dies with the box it watches has proved
-nothing. It checks, in order and each capped at 10 s: DNS, the TLS handshake,
+nothing. "The lab host" here is the active Hermes host, not the retired lab
+machine. It checks, in order and each capped at 10 s: DNS, the TLS handshake,
 `GET /healthz` == 200, `GET /login` == 200 with no redirect, and that the login
 body is the real form rather than a maintenance or interstitial page. Two
 consecutive failures page; the first pass after a paging streak sends one
-recovery message.
+recovery message, and a failed recovery delivery is retried on the next pass
+(that message is the only all-clear, so it is not allowed to vanish).
 
 Install (on the lab host, as root):
 
@@ -662,7 +664,7 @@ scp ops/oclab/onesrm-public-probe.sh <lab>:/tmp/
 scp ops/oclab/units/onesrm-public-probe.service ops/oclab/units/onesrm-public-probe.timer <lab>:/tmp/
 ssh <lab> 'sudo install -m 755 /tmp/onesrm-public-probe.sh /usr/local/bin/onesrm-public-probe.sh'
 ssh <lab> 'sudo install -m 644 /tmp/onesrm-public-probe.service /tmp/onesrm-public-probe.timer /etc/systemd/system/'
-ssh <lab> 'sudo systemctl daemon-reload && sudo -S -p '' systemctl enable --now onesrm-public-probe.timer'
+ssh <lab> 'sudo systemctl daemon-reload && sudo systemctl enable --now onesrm-public-probe.timer'
 ```
 
 `ops/oclab/units/onesrm-public-probe.cron` is the fallback where systemd timers
@@ -678,8 +680,9 @@ and the last check time; deleting it just restarts the streak count.
 Exit codes: **0** healthy, or one failure still inside the grace window
 (systemd treats it as success), **1** confirmed failing streak (the alert has
 already been sent, and `SuccessExitStatus=0 1` keeps an outage from showing as
-a crashed unit), **2** misconfigured — no topic file, unknown argument — which
-is the only state that should mark the unit failed.
+a crashed unit), **2** misconfigured — no topic file, unknown argument, or a
+state file it cannot write — which is the only state that should mark the unit
+failed.
 
 **Two ntfy topics, both secrets.** The probe posts to its own operator topic,
 read from `PROBE_NTFY_URL_FILE` (default
@@ -695,15 +698,17 @@ forever, and the Alertmanager route `alertname="Watchdog"` sends it to the
 `/etc/alertmanager/secrets/watchdog_url`. Create it (600, owned by uid 65534
 like the others) **before** the config that names it is applied: a missing file
 does not stop Alertmanager booting, it makes every Watchdog delivery fail with a
-notify error every 10 minutes, and the failure path stays silent. Point it at a
+notify error every 5 minutes, and the failure path stays silent. Point it at a
 **missed-ping** service — a dead-man endpoint that pages when the ping stops. A
 plain ntfy topic only displays the pings; it is not an alarm on its own.
 
-Timing: `group_wait 10s`, `group_interval 5m`, `repeat_interval 10m`. The repeat
-is an exact multiple of the group interval on purpose: a re-send lands on a
-group tick instead of rounding to one, and two group ticks per beat tolerate one
-delayed delivery before the missed-ping service can call the heartbeat late.
-Expect a page within roughly 10–15 minutes of the heartbeat stopping.
+Timing: `group_wait 10s`, `group_interval 5m`, `repeat_interval 5m` — the
+effective heartbeat is one delivery every five minutes, the starting point in
+plan §5.1. The repeat is an exact multiple of the group interval, so a re-send
+lands on a group tick instead of rounding to one. Give the missed-ping service a
+grace that tolerates one delayed delivery (a timeout of about 10 minutes) so a
+single late ping does not page; it then pages roughly 10–15 minutes after the
+last beat.
 
 Test a missed ping without breaking anything: stop the Alertmanager container
 for 20 minutes and wait. The Watchdog messages stop, and the missed-ping service

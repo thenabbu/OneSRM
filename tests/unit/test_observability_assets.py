@@ -566,10 +566,12 @@ def t_heartbeat_route():
     assert "url_file:" in hb, "the heartbeat receiver must read its URL from a file"
     assert "secrets/watchdog_url" in hb, "heartbeat needs its own secret file"
     assert "ntfy_url" in live.split("- name: heartbeat")[0], "the app topic moved"
-    # repeat_interval an exact multiple of group_interval
+    # repeat_interval: plan 5.1's five-minute beat, and an exact multiple of
+    # group_interval so a re-send lands on a group tick
     ri = _field(r"repeat_interval:\s*(\S+)", item)
     gi = _field(r"group_interval:\s*(\S+)", item)
-    assert _dur(ri) > _dur(gi) and _dur(ri) % _dur(gi) == 0, (
+    assert _dur(ri) == 300, f"the heartbeat must beat every 5m (plan 5.1), got {ri}"
+    assert _dur(gi) > 0 and _dur(ri) % _dur(gi) == 0, (
         f"repeat_interval {ri} is not an exact multiple of group_interval {gi}")
 
 
