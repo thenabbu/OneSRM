@@ -85,3 +85,81 @@ A healthy line looks like this:
 `mode` must be `live` in production, and `ok` must be `true`. An `audited`
 count of 0 means that no device has reminders switched on, which is data
 rather than a fault.
+
+## onesrm-db-backup (encrypted off-host DB copy, v2)
+
+Runs on the **lab host** — the box that owns `/opt/data/backups/srm` — not on
+oracle. It snapshots `/app/data/srm.db` inside the oclab `onesrm` container with
+the SQLite online-backup API, streams the plaintext through `openssl` on the lab
+side, and keeps only the ciphertext:
+
+```
+/opt/data/backups/srm/srm-<TS>.db.enc
+/opt/data/backups/srm/srm-<TS>.db.enc.manifest.json
+/opt/data/backups/srm/status.json
+```
+
+The pre-v2 script (`/opt/data/scripts/onesrm-db-backup.sh`) stays in place as
+the rollback: point the scheduler back at it and delete nothing, its `.db`
+prune pattern cannot touch the `.enc` artifacts.
+
+Install (on the lab host, from a repo checkout):
+
+```bash
+sudo -S -p '' install -m 755 ops/oclab/onesrm-db-backup.sh /usr/local/bin/onesrm-db-backup.sh
+sudo -S -p '' install -m 755 ops/oclab/onesrm-db-restore-drill.sh /usr/local/bin/onesrm-db-restore-drill.sh
+```
+
+Key — generate once, never commit it, and put a copy **outside this host**:
+
+```bash
+install -d -m 700 /opt/data/keys
+openssl rand -hex 32 > /opt/data/keys/onesrm-backup.key
+chmod 600 /opt/data/keys/onesrm-backup.key
+# then copy the file into the password manager. An empty-host restore starts
+# from that copy, so a key that exists only on the lab is not a recovery plan.
+```
+
+The script refuses a key inside `BACKUP_DEST`, a group/world-readable key, a
+snapshot that fails `pragma integrity_check`, and a snapshot with zero users.
+`key_id` in the manifest is `sha256(keyfile)` — the key itself never leaves the
+host and is never printed.
+
+Schedule — keep the existing 04:15 IST slot. `.env` is not read by cron, so pin
+the timezone; the optional second run takes RPO from 24 h to 12 h:
+
+```cron
+CRON_TZ=Asia/Kolkata
+15 4  * * * root BACKUP_KEY_FILE=/opt/data/keys/onesrm-backup.key /usr/local/bin/onesrm-db-backup.sh >> /var/log/onesrm-db-backup.log 2>&1
+15 16 * * * root BACKUP_KEY_FILE=/opt/data/keys/onesrm-backup.key /usr/local/bin/onesrm-db-backup.sh >> /var/log/onesrm-db-backup.log 2>&1
+```
+
+Alerting stays with the scheduler wrapper: it pages on a non-zero exit and on a
+`status.json` whose `ok` has gone stale. The script itself only tells the truth
+in that file (atomic temp + `mv`), it does not notify.
+
+A local file alone never counts as remote success. The job exiting 0 says the
+artifact decrypts back to the snapshot it was cut from; only the drill below
+says the app can boot on it.
+
+## onesrm-db-restore-drill (weekly, isolated)
+
+```bash
+# decrypt + verify + boot the image with --network none against a temp data dir
+/usr/local/bin/onesrm-db-restore-drill.sh /opt/data/backups/srm/srm-<TS>.db.enc
+
+# artifact checks only (no docker, e.g. on a rebuild or a CI box)
+/usr/local/bin/onesrm-db-restore-drill.sh <artifact> --no-boot
+```
+
+Weekly (Sunday), and again after any schema or key change. It fails on a
+ciphertext/plaintext sha mismatch (tampered or truncated object), a bad
+`integrity_check`, zero users, a schema that differs from the manifest, or a
+missing migration-21/22 table (`helper_cache`; `faculty*`). In the boot arm it
+mounts only its own mode-700 temp dir onto `/app/data`, never a
+`/docker/onesrm` volume, and requires `/healthz` 200 from inside the throwaway
+container. It prints `DRILL PASS`, the elapsed RTO and the snapshot age.
+
+`ONESRM_IMAGE` overrides the image; the default is
+`ghcr.io/thenabbu/onesrm:<VERSION from the checkout beside this script>`, else
+`latest`.

@@ -291,10 +291,58 @@ mode you are avoiding by restoring.
 
 Snapshots are written by `scripts/deploy_gated.sh` before every gated deploy:
 `srm.predeploy-YYYYMMDD-HHMMSS.db` in `/docker/onesrm/snapshots/` (plain, not
-gzipped; the script refuses to deploy if the snapshot has no users). There is
-no nightly backup job on oclab: the old `sqlite3 .backup` job under
-`homelab-backup.timer` (7 kept in `/data/ssd120/backups/onesrm/`) died with the
-lab on 2026-11-19.
+gzipped; the script refuses to deploy if the snapshot has no users). Those are
+rollback points **on** the box — they die with the box, so they are not backups.
+
+The off-host copy is a separate, encrypted, daily job (below). The retired
+`sqlite3 .backup` job under `homelab-backup.timer` (7 kept in
+`/data/ssd120/backups/onesrm/`) died with the lab on 2026-11-19 and was
+replaced by it.
+
+### Daily off-host encrypted backup
+
+`ops/oclab/onesrm-db-backup.sh` runs on the **lab host** (the box that owns
+`/opt/data/backups/srm`), not on oclab. It snapshots `/app/data/srm.db` inside
+the `onesrm` container through the SQLite online-backup API, streams the
+plaintext straight into `openssl enc -aes-256-cbc -pbkdf2` on the lab side, and
+publishes only `srm-<TS>.db.enc` with `<artifact>.manifest.json` beside it. No
+plaintext file is written on the VPS, and none survives on the lab.
+
+- Schedule: 04:15 IST daily (the existing slot). A documented optional second
+  run at 16:15 IST moves RPO from 24 h to 12 h — plan §5.2 wants it once the
+  measured job cost allows.
+- Key: `/opt/data/keys/onesrm-backup.key`, mode 600, generated once with
+  `openssl rand -hex 32`. **A second copy lives outside this host** (password
+  manager); a key that exists only on the lab is not a recovery plan. The
+  script refuses a key inside `BACKUP_DEST`, a group/world-readable key, a
+  snapshot that fails `pragma integrity_check`, and a snapshot with 0 users.
+- Status: `status.json` next to the artifacts, written atomically (temp + `mv`)
+  with `attempt_at`, `ok`, `artifact`, `sha256`, `bytes`, `duration_s` and
+  `error`. Exit 0 also proves the artifact decrypts back to the bytes the
+  snapshot was cut from. The scheduler wrapper alerts on a non-zero exit and on
+  an `ok` that has gone stale.
+- Retention: 14 days; the newest artifact is never pruned.
+- Install, key generation and rollback: [ops/oclab/README.md](../ops/oclab/README.md).
+
+A local file alone never counts as remote success. Success is this job exiting
+0 with `status.json ok=true` **and** the weekly drill passing on that exact
+artifact.
+
+### Weekly drill — off-host artifact into an isolated app
+
+`ops/oclab/onesrm-db-restore-drill.sh <artifact>` verifies the ciphertext and
+plaintext sha256 against the manifest (a truncated or tampered object fails
+here), decrypts into a mode-700 temp dir, then checks `pragma integrity_check`,
+`users > 0`, schema equality with the manifest, and the migration-21/22 tables
+(`helper_cache`; `faculty*`) when the manifest declares that schema. It boots
+`ghcr.io/thenabbu/onesrm:<VERSION>` as a throwaway container with
+`--network none` and a single bind mount of that temp dir onto `/app/data`, and
+requires `/healthz` 200 from inside before printing `DRILL PASS` with the
+elapsed RTO and the snapshot age. It never mounts a `/docker/onesrm` volume.
+`--no-boot` runs the artifact checks alone.
+
+Run it weekly (Sunday), and again after any schema or key change. A failed
+drill means no proven recovery point: treat it as the page, not a warning.
 
 ### Restore drill — run it before you ever need a restore
 
