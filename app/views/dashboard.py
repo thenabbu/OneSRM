@@ -112,7 +112,7 @@ def shell(active_panel="dashboard"):
     if not netid:
         return redirect("/login")
 
-    vm = panel_data(netid, active_panel)
+    vm = panel_data(netid, active_panel, shell_mode=True)
 
     def blank(value):
         """Keep containers and the flags gates read; empty everything else."""
@@ -233,6 +233,69 @@ def nav_on(vm):
             "fees": "fees" in feats}
 
 
+def _feature_freshness():
+    """app.feature_freshness, imported at call time.
+
+    Module-level would be a cycle: feature_freshness imports app.metrics, and
+    app.views.dashboard is loaded from the facade. The architecture gate
+    treats function-body imports as deferred edges.
+    """
+    from .. import feature_freshness as ff
+    return ff
+
+
+def _anchor_ts(period):
+    """Epoch of the attendance period anchor ('MMM / YYYY' or similar), 0 when
+    unreadable. The anchor moves when the portal's month rolls over, so it is the
+    honest timestamp for attendance that a hot sync re-writes wholesale."""
+    import calendar
+    import re as _re
+    m = _re.search(r"([A-Za-z]{3,})\s*[/-]?\s*(\d{4})", str(period or ""))
+    if not m:
+        return 0
+    try:
+        mon = time.strptime(m.group(1)[:3], "%b").tm_mon
+        return int(calendar.timegm((int(m.group(2)), mon, 1, 0, 0, 0)))
+    except (ValueError, OverflowError):
+        return 0
+
+
+def _record_served(netid, row, data, last_epoch):
+    """One observation per feature for what panel_data() served this render.
+
+    Reads only what the render already read: the users row (portal columns +
+    scope_json), the parsed attendance, and the timetable group's own stamp.
+    No extra query, no network, and every freshness comes from a timestamp the
+    durable payload already carries.
+    """
+    from .. import feature_freshness as ff
+    scope_blob = _jload(row["scope_json"] if row else None, {})
+    # attendance: the portal column is the served source; SCOPE's hourwise
+    # detail is a separate section, not a replacement. `period` is the portal's
+    # own anchor for that month's hours, `last_fetch` the commit time.
+    att_ts = _anchor_ts(data.get("period")) or last_epoch
+    ff.record("attendance",
+              ff.label(att_ts, ff.ATTENDANCE_TTL_S) if data.get("courses") else "missing")
+    # marks: portal wins whenever it has rows; SCOPE only when it has none
+    if _jload(row["marks_json"] if row else None, []):
+        ff.record("marks", ff.label(last_epoch, ff.MARKS_TTL_S))
+    else:
+        from .marks import scope_marks_freshness
+        ff.record("marks", scope_marks_freshness(scope_blob), source="scope")
+    # timetable: the group's official grid, SCOPE only when the portal has none
+    gk = _group_key(_jload(row["personal_details_json"] if row else None, {})) if row else None
+    from ..db import tt_fetched_at
+    tt_ts = tt_fetched_at(gk) if gk else None
+    if tt_ts:
+        ff.record("timetable", ff.label(tt_ts, ff.TIMETABLE_TTL_S))
+    elif ff.op_ts(scope_blob, ("getTimetableGrid", "getTimetableLegend")):
+        ff.record("timetable",
+                  ff.label(ff.op_ts(scope_blob, ("getTimetableGrid", "getTimetableLegend")),
+                           ff.TIMETABLE_TTL_S), source="scope")
+    else:
+        ff.record("timetable", "missing")
+
+
 def presentation(vm):
     """Render one panel from panel_data()'s view model.
 
@@ -249,6 +312,7 @@ def presentation(vm):
     Absences card.
     """
     netid = vm["netid"]
+    ff = _feature_freshness()
     # The reminder card's server-known state. Imported here, not at module top:
     # app.routes_push imports the app facade, which imports this module.
     from ..routes_push import push_ssr_state as _push_ssr_state
@@ -353,7 +417,7 @@ def presentation(vm):
         can_sync=_creds_usable(netid))
 
 
-def panel_data(netid, active_panel="dashboard"):
+def panel_data(netid, active_panel="dashboard", shell_mode=False):
     """The dashboard view model for `netid`: what every panel shows, as data.
 
     ONE computation, two consumers — presentation() renders templates from it
@@ -381,6 +445,13 @@ def panel_data(netid, active_panel="dashboard"):
                   {"courses": [], "monthly": [], "period": None, "daily_absent": {}})
     last_epoch = row["last_fetch"] if row and row["last_fetch"] else 0
     last = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(last_epoch)) if last_epoch else "never"
+
+    # What this render actually serves, per feature. Recorded here because this
+    # is the ONE function where the portal-vs-SCOPE decision is made (the page
+    # and the /api/<panel> feeds both read this model). The shell blanks the
+    # model (sheet is_shell), so it is skipped: it served no data.
+    if not (row is None and not netid) and not shell_mode:
+        _record_served(netid, row, data, last_epoch)
 
     hours_old = int((time.time() - last_epoch) / 3600) if last_epoch else None
     # CL / CLASS IN CHARGE is kept: it is real portal attendance — its hours
@@ -440,9 +511,17 @@ def panel_data(netid, active_panel="dashboard"):
     # DESIGN §4.12 — same self-hide rule as empty cards).
     srow = user_scope_data(netid)
     pfrow = user_portal_fees(netid)
+    portal_fees = _jload(pfrow["portal_fees_json"] if pfrow else None, [])
     fees = _fees_view(_jload(srow["scope_json"] if srow else None, {}),
                       enabled_features(),
-                      portal_fees=_jload(pfrow["portal_fees_json"] if pfrow else None, []))
+                      portal_fees=portal_fees)
+    if not shell_mode:
+        # What the fees tab actually served: a recognized zero-dues page is
+        # valid_empty, a gated tab is missing (app/views/fees.fees_freshness).
+        from .fees import fees_freshness
+        _feature_freshness().record("fees",
+                                    fees_freshness(_jload(srow["scope_json"] if srow else None, {}),
+                                                   portal_fees, fees))
 
     # End-sem schedule card (official iden=126 table primary, scribe probe as
     # fallback; None -> card hidden). Rows are kept: _exam_stop needs the raw

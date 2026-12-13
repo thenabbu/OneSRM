@@ -325,6 +325,38 @@ def _head_of(text):
     return _cap(re.sub(r"\s+", " ", head))
 
 
+def fees_freshness(scope_json, portal_fees, fees, now=None):
+    """What the fees tab served: `missing` when the panel is gated off, else
+    `valid_empty` when the data is a recognized zero-dues answer (the parser's
+    [] or an envelope saying no details), and fresh/stale/unknown otherwise
+    from the newest timestamp of the source that produced the view.
+
+    A recognized zero-dues page is a real answer, not an absent one: it must
+    advance as valid_empty, never fall into `missing`.
+    """
+    from ..feature_freshness import FEES_TTL_S, label
+    if fees is None:
+        return "missing"
+    if not fees.get("dues") and not fees.get("years") and not fees.get("ledger"):
+        empty_ok = (portal_fees == [] or portal_fees is None
+                    or (isinstance(portal_fees, dict)
+                        and str(portal_fees.get("Message", "")).lower().startswith("no details")))
+        if empty_ok:
+            return "valid_empty"
+    blob = scope_json if isinstance(scope_json, dict) else {}
+
+    def ts_of(op):
+        entry = blob.get(op)
+        ts = entry.get("ts") if isinstance(entry, dict) else None
+        return int(ts) if isinstance(ts, (int, float)) and ts else 0
+
+    stamps = [t for t in (ts_of("getFeeDetails"), ts_of("getFinanceDetails"),
+                          ts_of("getStudentExamFeesDetails")) if t]
+    if not stamps:
+        return label(0, FEES_TTL_S, now)   # portal fees carry no app-side stamp
+    return label(max(stamps), FEES_TTL_S, now)
+
+
 def _fees_view(scope_json, features, today=None, portal_fees=None):
     """Fees tab view model, or None when the 'fees' feature is off or no fee /
     finance rows are stored (=> no navbar item, no panel — same self-hide

@@ -297,13 +297,27 @@ def scope_cold_sync(netid, password, force=False):
     t_scope = time.monotonic()
     with _lock_for(netid):
         ops = ops_for(enabled_features())
+        if not ops:
+            _record_scope_result("disabled")
+            return {"ok": 0, "skipped": 0, "fresh": 0, "ops": 0, "aborted": False}
         stored = _stored(netid)
         pending = _pending_ops(stored, ops, int(time.time()), force)
         if not pending:
             log.info("scope.sync netid=%s nothing stale (%d op(s) fresh)", netid, len(ops))
             _record_sync_phase("scope", time.monotonic() - t_scope, 0)
+            _record_scope_result("cache")
             return {"ok": 0, "skipped": 0, "fresh": len(ops), "ops": len(ops), "aborted": False}
-        session = ensure_scope_session(netid, password)
+        try:
+            session = ensure_scope_session(netid, password)
+        except ScopeAuthError:
+            _record_scope_result("auth")
+            raise
+        except ScopeTransportError:
+            _record_scope_result("transport")
+            raise
+        except ScopeError:
+            _record_scope_result("decode")
+            raise
         ok = skipped = 0
         aborted = False
         # Dashboard-first ordering: first-paint ops claim the pool slots first,
@@ -359,17 +373,27 @@ def scope_cold_sync(netid, password, force=False):
         # Runs only when marks is enabled and a marks payload is stored, at most
         # once a day, and never on an aborted run (the sid may already be dead).
         now = int(time.time())
-        if (not aborted and "marks" in enabled_features()
-                and _fallback_due(stored, BREAKUP_KEY, now, force)):
-            entry = stored.get("getInternalMarkDetails")
-            marks_payload = entry.get("data") if isinstance(entry, dict) else None
-            if marks_payload:
-                try:
-                    rows = _fetch_breakups(session["sid"], marks_payload)
-                except ScopeError as e:
-                    log.warning("scope.sync breakup fallback failed, keeping stored blob: %s", e)
-                else:
-                    stored[BREAKUP_KEY] = {"data": rows, "ts": now}
+        breakup_due = (not aborted and "marks" in enabled_features()
+                       and _fallback_due(stored, BREAKUP_KEY, now, force)
+                       and bool((stored.get("getInternalMarkDetails") or {}).get("data")
+                                if isinstance(stored.get("getInternalMarkDetails"), dict) else None))
+        breakup_ok = False
+        if breakup_due:
+            marks_payload = stored["getInternalMarkDetails"]["data"]
+            try:
+                rows = _fetch_breakups(session["sid"], marks_payload)
+            except ScopeAuthError:
+                _record_breakup_result("auth")
+                log.warning("scope.sync breakup fallback failed, keeping stored blob: auth")
+            except ScopeTransportError:
+                _record_breakup_result("transport")
+                log.warning("scope.sync breakup fallback failed, keeping stored blob: transport")
+            except ScopeError as e:
+                _record_breakup_result("decode")
+                log.warning("scope.sync breakup fallback failed, keeping stored blob: %s", e)
+            else:
+                stored[BREAKUP_KEY] = {"data": rows, "ts": now}
+                breakup_ok = True
         # an aborted run must NOT claim freshness — keep whatever stamp the row
         # already had. (user_scope_data SELECTs scope_fetched_at, not the row.)
         prev = user_scope_data(netid)
@@ -379,8 +403,38 @@ def scope_cold_sync(netid, password, force=False):
         log.info("scope.sync netid=%s pending=%d ok=%d skipped=%d aborted=%s stored=%d",
                  netid, len(pending), ok, skipped, aborted, len(stored))
         _record_sync_phase("scope", time.monotonic() - t_scope, len(pending))
+        # One terminal result for the RUN, at the boundary where the blob write
+        # happened: an aborted run is never a success, a run with nothing landed
+        # is not `committed` either, and the breakup pass reports separately.
+        if aborted:
+            _record_scope_result("aborted")
+        elif ok == 0:
+            # the write happened, but nothing new landed: not a success
+            _record_scope_result("partial")
+        elif skipped or (breakup_due and not breakup_ok):
+            _record_scope_result("partial")
+        else:
+            _record_scope_result("committed")
         return {"ok": ok, "skipped": skipped, "fresh": len(ops) - len(pending),
                 "ops": len(ops), "aborted": aborted}
+
+
+def _record_scope_result(result):
+    """Terminal result of one SCOPE run (see feature_freshness.SCOPE_RESULTS)."""
+    try:
+        from .. import feature_freshness
+        feature_freshness.scope_result(result)
+    except Exception:
+        pass
+
+
+def _record_breakup_result(result):
+    """Terminal result of the mark-breakup pass, kept apart from the run."""
+    try:
+        from .. import feature_freshness
+        feature_freshness.scope_breakup_result(result)
+    except Exception:
+        pass
 
 
 def _record_sync_phase(phase, seconds, ops):
