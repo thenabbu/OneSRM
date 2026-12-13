@@ -294,33 +294,52 @@ Snapshots are written by `scripts/deploy_gated.sh` before every gated deploy:
 gzipped; the script refuses to deploy if the snapshot has no users). Those are
 rollback points **on** the box — they die with the box, so they are not backups.
 
-The off-host copy is a separate, encrypted, daily job (below). The retired
-`sqlite3 .backup` job under `homelab-backup.timer` (7 kept in
-`/data/ssd120/backups/onesrm/`) died with the lab on 2026-11-19 and was
-replaced by it.
+The off-host copy is a separate, encrypted job (below). Nothing schedules it
+yet: checked on the lab host on 2026-12-14 with `ls /etc/cron.d`, `crontab -l`
+and `systemctl list-timers --all`, and no entry invokes `onesrm-db-backup.sh`.
+`homelab-backup.timer` is still enabled (daily 03:00,
+`/usr/local/bin/homelab-backup.sh`), but that script backs up Immich, Paperless
+and Docker configs only — it contains no `onesrm` reference, and
+`/data/ssd120/backups/onesrm/` does not exist (only `.../opensrm/`, holding old
+application logs and a Fernet key). Installing the 04:15 entry in
+`ops/oclab/README.md` is the cutover.
 
 ### Daily off-host encrypted backup
 
 `ops/oclab/onesrm-db-backup.sh` runs on the **lab host** (the box that owns
 `/opt/data/backups/srm`), not on oclab. It snapshots `/app/data/srm.db` inside
-the `onesrm` container through the SQLite online-backup API, streams the
-plaintext straight into `openssl enc -aes-256-cbc -pbkdf2` on the lab side, and
-publishes only `srm-<TS>.db.enc` with `<artifact>.manifest.json` beside it. No
-plaintext file is written on the VPS, and none survives on the lab.
+the `onesrm` container through the SQLite online-backup API into
+`/tmp/onesrm-snapshot.db` inside that container, streams the file over ssh, and
+encrypts it with `openssl enc -aes-256-cbc -pbkdf2` on the lab side; only
+`srm-<TS>.db.enc` and `<artifact>.manifest.json` are published. Two plaintext
+copies therefore exist while a run is in progress: the snapshot in the
+container's `/tmp`, which the exit trap deletes on every path including
+failures, and the stream in the ssh channel that the lab's `openssl` reads from
+stdin. The VPS writes that plaintext file for the duration of a run; the lab
+writes none. Encrypting at the source, so plaintext never crosses ssh, is a
+separate design change.
 
-- Schedule: 04:15 IST daily (the existing slot). A documented optional second
-  run at 16:15 IST moves RPO from 24 h to 12 h — plan §5.2 wants it once the
-  measured job cost allows.
+- Schedule: 04:15 IST daily — a proposed slot, not an existing one; install the
+  cron line in `ops/oclab/README.md` to start it. The optional second run at
+  16:15 IST moves RPO from 24 h to 12 h — plan §5.2 wants it once the measured
+  job cost allows.
 - Key: `/opt/data/keys/onesrm-backup.key`, mode 600, generated once with
   `openssl rand -hex 32`. **A second copy lives outside this host** (password
   manager); a key that exists only on the lab is not a recovery plan. The
-  script refuses a key inside `BACKUP_DEST`, a group/world-readable key, a
-  snapshot that fails `pragma integrity_check`, and a snapshot with 0 users.
+  script refuses a key inside `BACKUP_DEST`, a group/world-readable key, a key
+  file that is not exactly 64 hex characters, a snapshot that fails
+  `pragma integrity_check`, and a snapshot with 0 users.
+- Rotation: `key_id` is `sha256(keyfile)`, recorded in the manifest and in
+  `status.json`. A `key_id` that differs from the newest manifest's stops the
+  run — a new key cannot decrypt the existing artifacts. Re-verify the new key
+  against the off-host copy, then re-run once with `ALLOW_KEY_ROTATION=1`.
 - Status: `status.json` next to the artifacts, written atomically (temp + `mv`)
-  with `attempt_at`, `ok`, `artifact`, `sha256`, `bytes`, `duration_s` and
-  `error`. Exit 0 also proves the artifact decrypts back to the bytes the
-  snapshot was cut from. The scheduler wrapper alerts on a non-zero exit and on
-  an `ok` that has gone stale.
+  with `attempt_at`, `ok`, `artifact`, `sha256`, `bytes`, `duration_s`,
+  `key_id`, `last_success_at` and `error`. `last_success_at` comes from the
+  newest manifest, so it survives a failed run that overwrites the rest. Exit 0
+  also proves the artifact decrypts back to the bytes the snapshot was cut
+  from. The scheduler wrapper alerts on a non-zero exit and on an `ok` that has
+  gone stale.
 - Retention: 14 days; the newest artifact is never pruned.
 - Install, key generation and rollback: [ops/oclab/README.md](../ops/oclab/README.md).
 
@@ -334,12 +353,16 @@ artifact.
 plaintext sha256 against the manifest (a truncated or tampered object fails
 here), decrypts into a mode-700 temp dir, then checks `pragma integrity_check`,
 `users > 0`, schema equality with the manifest, and the migration-21/22 tables
-(`helper_cache`; `faculty*`) when the manifest declares that schema. It boots
-`ghcr.io/thenabbu/onesrm:<VERSION>` as a throwaway container with
-`--network none` and a single bind mount of that temp dir onto `/app/data`, and
-requires `/healthz` 200 from inside before printing `DRILL PASS` with the
-elapsed RTO and the snapshot age. It never mounts a `/docker/onesrm` volume.
-`--no-boot` runs the artifact checks alone.
+(`helper_cache`; `faculty*`) when the manifest declares that schema. It decrypts
+with the `iter` count recorded in the manifest. It boots the app image
+(`ghcr.io/thenabbu/onesrm:<VERSION>` from a checkout, else `:latest`;
+`ONESRM_IMAGE` overrides) as a throwaway container with `--network none` and a
+single bind mount of that temp dir onto `/app/data`, and requires `/healthz` 200
+from inside before printing `DRILL PASS` with the elapsed RTO and the snapshot
+age. It never mounts a `/docker/onesrm` volume. `--no-boot` runs the artifact
+checks alone. Every run also writes `<artifact>.drill-status.json` beside the
+artifact with `attempt_at`, `ok`, `last_success_at` and `error` — alert on that
+file, not on stdout.
 
 Run it weekly (Sunday), and again after any schema or key change. A failed
 drill means no proven recovery point: treat it as the page, not a warning.
