@@ -8,8 +8,9 @@
 # Checks, in order, each capped at 10s: DNS, TLS handshake, GET /healthz == 200,
 # GET /login == 200 with no redirect, and the login body is the real form and
 # not a maintenance/interstitial page. Two consecutive failures page; the first
-# success after a paging streak sends one recovery message. The state file is a
-# flat JSON written atomically (temp file + rename).
+# success after a paging streak sends one recovery message, retried on the next
+# passing tick if the delivery fails. The state file is a flat JSON written
+# atomically (temp file + rename); a state write that cannot land exits 2.
 #
 # Delivery is its own ntfy topic, read from a file — deliberately NOT the
 # Alertmanager route, so a dead Prometheus or Alertmanager cannot silence the
@@ -189,6 +190,11 @@ SHIM
   run_case tls down;     chk "failed delivery is retried next tick"       1 3 6 1
   run_case tls ok;       chk "retry succeeds and arms the alert"          1 4 7 1
   run_case ok ok;        chk "recovery after a late alert"                0 0 8 1
+  run_case tls ok;       chk "the first failure of a new streak is grace" 0 1 8 0
+  run_case tls ok;       chk "a new streak after a recovery pages once"   1 2 9 1
+  run_case ok down;      chk "failed recovery POST stays armed for retry" 0 0 9 1
+  run_case ok ok;        chk "the armed recovery is sent once"            0 0 10 1
+  run_case ok ok;        chk "the recovery is not sent twice"             0 0 10 0
 
   printf 'ok' > "$d/mode"
   "$self" --state >/dev/null 2>&1
@@ -202,6 +208,19 @@ SHIM
   RC=$?
   if [ "$RC" = 2 ]; then echo "  ok  missing ntfy file exits 2"
   else echo "FAIL  missing ntfy file: rc=$RC (want 2)"; fails=$((fails + 1)); fi
+
+  # A state write that cannot land must fail the unit on BOTH paths, or the
+  # probe is muted while it still reports healthy. "$d/state.json" is a file,
+  # so mkdir -p on a path under it fails.
+  for mode in ok tls; do
+    printf '%s' "$mode" > "$d/mode"
+    PATH="$d/bin:$PATH" SHIM_MODE="$d/mode" SHIM_NTFY="$d/ntfy" SHIM_LOG="$d/calls.log" \
+      PROBE_BASE_URL="https://probe.invalid" PROBE_NTFY_URL_FILE="$d/ntfy_url" \
+      "$self" --state "$d/state.json/nope" >/dev/null 2>&1
+    RC=$?
+    if [ "$RC" = 2 ]; then echo "  ok  unwritable state path exits 2 ($mode path)"
+    else echo "FAIL  unwritable state path ($mode path): rc=$RC (want 2)"; fails=$((fails + 1)); fi
+  done
 
   rm -rf "$d"
   if [ "$fails" -ne 0 ]; then
@@ -241,10 +260,18 @@ trap 'rm -f "$BODY"' EXIT
 read_state
 if probe_once; then
   if [ "$ALERTED" = 1 ]; then
-    notify "OneSRM RECOVERED: $HOST" "The public probe passes again after $F failed check(s)." \
-      && MSGS=$((MSGS + 1))
+    # The recovery message is the operator's only all-clear (the probe never
+    # sends a resolved signal) and the alert path already retries a failed
+    # POST, so this one must retry too: stay armed with failures=0/alerted=1
+    # and the next passing tick sends it once, then disarms.
+    if notify "OneSRM RECOVERED: $HOST" "The public probe passes again; the failing streak has cleared."; then
+      MSGS=$((MSGS + 1))
+    else
+      write_state 0 1 "$MSGS" ok || { echo "probe: cannot write state" >&2; exit 2; }
+      exit 0
+    fi
   fi
-  write_state 0 0 "$MSGS" ok
+  write_state 0 0 "$MSGS" ok || { echo "probe: cannot write state" >&2; exit 2; }
   exit 0
 fi
 
@@ -255,7 +282,9 @@ if [ "$F" -ge "$FAILS_TO_ALERT" ] && [ "$ALERTED" = 0 ]; then
     MSGS=$((MSGS + 1))
   fi
 fi
-write_state "$F" "$ALERTED" "$MSGS" fail
+# A state write that cannot land would mute the probe while it still exits 0,
+# so it fails the unit instead.
+write_state "$F" "$ALERTED" "$MSGS" fail || { echo "probe: cannot write state" >&2; exit 2; }
 
 # One failure is noise until the next tick; only a confirmed streak is an
 # error exit, so a single flake does not mark the unit failed.

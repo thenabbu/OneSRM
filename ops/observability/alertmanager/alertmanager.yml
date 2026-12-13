@@ -33,17 +33,17 @@ route:
   repeat_interval: 4h
   routes:
     # The Watchdog is the ONLY alert on the heartbeat receiver (its matcher is
-    # the emitted alertname, and no other rule emits that name). 10m repeat
-    # against a 5m group interval is an exact multiple on purpose: a re-send
-    # lands on a group tick instead of rounding to one, and two group ticks
-    # per beat tolerate one delayed delivery before a missed-ping service can
-    # call the heartbeat late. Documented in docs/runbook.md.
+    # the emitted alertname, and no other rule emits that name). 5m repeat on a
+    # 5m group interval is the plan's starting five-minute beat, and a re-send
+    # lands on a group tick instead of rounding to one: a single delayed
+    # delivery is a 10m gap, which the missed-ping service's grace tolerates
+    # before it pages. Documented in docs/runbook.md.
     - matchers: ['alertname="Watchdog"']
       receiver: heartbeat
       group_by: ["alertname"]
       group_wait: 10s
       group_interval: 5m
-      repeat_interval: 10m
+      repeat_interval: 5m
 
 receivers:
   - name: ntfy
