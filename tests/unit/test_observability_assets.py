@@ -465,6 +465,104 @@ def t_shell_scripts_parse():
         assert p.returncode == 0, f"{rel}: bash -n failed: {p.stderr.strip()}"
 
 
+# ── 16. backup + restore-drill scripts exist, parse, carry no key material ─
+def t_backup_and_drill_scripts():
+    import subprocess
+    for rel in ("ops/oclab/onesrm-db-backup.sh", "ops/oclab/onesrm-db-restore-drill.sh"):
+        path = os.path.join(REPO, rel)
+        assert os.path.isfile(path), f"{rel} missing"
+        p = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
+        assert p.returncode == 0, f"{rel}: bash -n failed: {p.stderr.strip()}"
+        assert os.access(path, os.X_OK), f"{rel} is not executable"
+
+
+# ── 17. the backup key is only ever read from a file, never inline ────────
+def t_backup_key_hygiene():
+    text = oclab_rd("onesrm-db-backup.sh")
+    passes = re.findall(r"-pass\s+(\S+)", text)
+    assert passes, "backup script passes no key to openssl at all"
+    for p in passes:
+        assert p.startswith("file:"), f"inline passphrase instead of a key file: -pass {p}"
+    assert "BACKUP_KEY_FILE" in text, "no BACKUP_KEY_FILE override"
+    assert "chmod 600" in text, "the key file mode is never enforced"
+    assert "BEGIN" not in text, "a PEM/private-key block is committed in the script"
+    assert not re.search(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", text), \
+        "64-hex literal (key-shaped) committed in the script"
+
+
+# ── 18. runbook documents key locality, schedule and the drill ────────────
+def t_runbook_backup_and_drill():
+    text = rd("docs/runbook.md")
+    for anchor in ("onesrm-db-backup.sh", "onesrm-db-restore-drill.sh",
+                   "openssl rand -hex 32", "04:15", "status.json"):
+        assert anchor in text, f"runbook does not document {anchor!r}"
+    assert re.search(r"copy lives outside this host", text), \
+        "the off-host key copy (password manager) is not documented"
+    assert "A local file alone never counts as remote success" in text, \
+        "runbook does not state that a local artifact is not a backup"
+
+
+# ── 19. backup --selftest: encrypt -> manifest -> decrypt on a fixture ────
+def t_backup_selftest_runs():
+    import hashlib, subprocess, tempfile, sqlite3
+    with tempfile.TemporaryDirectory() as td:
+        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
+        env = dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=key)
+        r = subprocess.run(["bash", os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh"), "--selftest"],
+                           capture_output=True, text=True, env=env, timeout=300)
+        assert r.returncode == 0, f"selftest exit {r.returncode}: {r.stderr[-600:]}"
+        enc = [f for f in os.listdir(dest) if f.endswith(".db.enc")]
+        assert len(enc) == 1, f"expected exactly one artifact, found {enc}"
+        art = os.path.join(dest, enc[0])
+        man = json.load(open(art + ".manifest.json", encoding="utf-8"))
+        for field in ("captured_at", "source", "app_revision", "schema_version",
+                      "plaintext_sha256", "ciphertext_sha256", "plaintext_bytes",
+                      "ciphertext_bytes", "key_id"):
+            assert man.get(field) not in (None, ""), f"manifest missing {field}"
+        assert man["schema_version"] == 22, f"fixture schema drifted: {man['schema_version']}"
+        assert man["ciphertext_sha256"] == hashlib.sha256(open(art, "rb").read()).hexdigest(), \
+            "manifest ciphertext sha256 does not match the artifact"
+        st = json.load(open(os.path.join(dest, "status.json"), encoding="utf-8"))
+        assert st["ok"] is True and st["sha256"] == man["ciphertext_sha256"] \
+            and st["bytes"] == man["ciphertext_bytes"], f"status.json disagrees with the artifact: {st}"
+        db = os.path.join(td, "out.db")
+        subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
+                        "-pass", f"file:{key}", "-in", art, "-out", db], check=True,
+                       capture_output=True)
+        assert hashlib.sha256(open(db, "rb").read()).hexdigest() == man["plaintext_sha256"], \
+            "decrypted bytes do not match the manifest plaintext sha256"
+        c = sqlite3.connect(db)
+        assert c.execute("pragma integrity_check").fetchone()[0] == "ok"
+        assert c.execute("select count(*) from users").fetchone()[0] == 1
+
+
+# ── 20. drill passes a real artifact and rejects a tampered one ───────────
+def t_restore_drill_runs():
+    import shutil, subprocess, tempfile
+    drill = os.path.join(REPO, "ops/oclab/onesrm-db-restore-drill.sh")
+    with tempfile.TemporaryDirectory() as td:
+        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
+        subprocess.run(["bash", os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh"), "--selftest"],
+                       check=True, capture_output=True, timeout=300,
+                       env=dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=key))
+        art = os.path.join(dest, [f for f in os.listdir(dest) if f.endswith(".db.enc")][0])
+        env = dict(os.environ, BACKUP_KEY_FILE=key)
+        r = subprocess.run(["bash", drill, art, "--no-boot"], capture_output=True,
+                           text=True, env=env, timeout=300)
+        assert r.returncode == 0, f"drill exit {r.returncode}: {(r.stderr or r.stdout)[-600:]}"
+        assert "DRILL PASS" in r.stdout, f"drill printed no PASS: {r.stdout[-400:]}"
+        bad = os.path.join(td, "bad.db.enc")
+        data = bytearray(open(art, "rb").read())
+        data[100] ^= 0xFF
+        open(bad, "wb").write(data)
+        shutil.copyfile(art + ".manifest.json", bad + ".manifest.json")
+        r2 = subprocess.run(["bash", drill, bad, "--no-boot"], capture_output=True,
+                            text=True, env=env, timeout=300)
+        assert r2.returncode != 0, "drill accepted a tampered artifact"
+        assert "tampered" in (r2.stderr + r2.stdout), \
+            f"drill failed a tampered artifact for the wrong reason: {(r2.stderr or r2.stdout)[-400:]}"
+
+
 for name, fn in [
     ("every onesrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
     ("no netid/user/ip label in any observability asset", t_no_pii_labels),
@@ -484,6 +582,11 @@ for name, fn in [
     ("runbook has no volume-deleting teardown", t_runbook_no_volume_teardown),
     ("scrape target names a service in the root compose file", t_scrape_target_is_app_service),
     ("oclab shell scripts pass bash -n", t_shell_scripts_parse),
+    ("backup + drill scripts exist, parse, are executable", t_backup_and_drill_scripts),
+    ("backup key is read from a file only (no literal, no inline passphrase)", t_backup_key_hygiene),
+    ("runbook documents the key copy, the schedule and the drill", t_runbook_backup_and_drill),
+    ("backup --selftest encrypts, manifests and decrypts a fixture DB", t_backup_selftest_runs),
+    ("restore drill passes an artifact and rejects a tampered one", t_restore_drill_runs),
 ]:
     check(name, fn)
 
