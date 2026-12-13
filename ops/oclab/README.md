@@ -9,7 +9,8 @@ container. The repo copy exists so a rebuilt host gets the same files back.
 The forced command the deploy key may run. It is the only program that key can
 execute, so a missing or stale copy here means CI cannot deploy at all.
 
-Verbs: `status`, `verify`, `tenants`, `deploy <x.y.z>`, `deploy-dev <sha>`.
+Verbs: `status`, `verify`, `tenants`, `deploy <x.y.z>`, `deploy-dev <sha>`,
+`obs-apply <sha>`.
 
 Install on the host:
 
@@ -30,6 +31,28 @@ healthy `verify` ends with `HSTS present (the app still trusts the edge secret)`
 
 The key that may run it lives in `ubuntu`'s `authorized_keys` with
 `restrict,command="/usr/local/bin/onesrm-deploy"`.
+
+## onesrm-obs-apply (observability config, separately versioned)
+
+`onesrm-deploy obs-apply <sha>` execs `/usr/local/bin/onesrm-obs-apply.sh`,
+which activates the observability bundle committed at that SHA. It is config
+only: it recreates `prometheus`, `alertmanager` and `grafana` with `--no-deps`,
+never the app services, and never deletes a volume.
+
+```bash
+scp ops/oclab/obs/docker-compose.obs.yml ops/oclab/onesrm-obs-apply.sh oracle:/tmp/
+ssh oracle 'sudo install -m 644 /tmp/docker-compose.obs.yml /docker/onesrm/docker-compose.obs.yml'
+ssh oracle 'sudo install -m 755 /tmp/onesrm-obs-apply.sh /usr/local/bin/onesrm-obs-apply.sh'
+
+# apply the bundle at a commit, then roll back by applying the previous one
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <git-sha>" /usr/local/bin/onesrm-deploy'
+```
+
+`ops/oclab/obs/docker-compose.obs.yml` is the VPS topology fragment merged onto
+`/docker/onesrm/docker-compose.yml`; `ops/observability/docker-compose.yml` is
+the self-host example and is not what the box runs. Each apply leaves a config
+backup at `/docker/onesrm/obs.bak-<UTC stamp>` (secrets excluded). Reference:
+[docs/runbook.md](../../docs/runbook.md#config-only-apply-and-rollback-obs-apply).
 
 ## onesrm-push-tick (class-reminder tick)
 

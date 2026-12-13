@@ -1,0 +1,110 @@
+# OneSRM observability — VPS topology fragment, NOT a standalone stack.
+#
+# This file describes the three observability services exactly as they run on
+# oclab. It is merged onto the box's /docker/onesrm/docker-compose.yml:
+#   docker compose -f /docker/onesrm/docker-compose.yml \
+#                  -f /docker/onesrm/docker-compose.obs.yml \
+#                  up -d --no-deps --force-recreate prometheus alertmanager grafana
+# It declares no project name on purpose: the compose project is `opensrm`
+# (its volumes are opensrm_*; renaming the project would remount empty data).
+# The repo file ops/observability/docker-compose.yml is the self-host EXAMPLE;
+# the box runs this fragment. Config bundle lives in /docker/onesrm/obs/.
+#
+# Secret mounts are file paths only. Values live in /docker/onesrm/obs/secrets/
+# (mode 600, gitignored) and are never copied, printed or committed.
+# `node` is the network the app services are already on; it must exist (the box
+# compose creates it) — external here means "attach, never create or delete".
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.13.4@sha256:87861b8cf91579109319ebc300f3f1060e6da9c05d6ae8ad15a20c879e84e32e
+    container_name: onesrm-prometheus
+    restart: unless-stopped
+    mem_limit: 300m
+    pids_limit: 80
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    # no ports: reached by service name on `node` or by docker exec only
+    networks:
+      - node
+    volumes:
+      - prometheus-data:/prometheus
+      - ./obs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./obs/prometheus/rules:/etc/prometheus/rules:ro
+      - ./obs/secrets/metrics_token:/etc/prometheus/secrets/metrics_token:ro
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+      # lifecycle/reload endpoint OFF: edits apply by container recreate
+      - --no-web.enable-lifecycle
+
+  alertmanager:
+    image: prom/alertmanager:v0.34.1@sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a
+    container_name: onesrm-alertmanager
+    restart: unless-stopped
+    mem_limit: 80m
+    pids_limit: 32
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "65534:65534"
+    # no ports: reach it with docker exec or an SSH forward
+    networks:
+      - node
+    volumes:
+      - alertmanager-data:/alertmanager
+      - ./obs/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./obs/secrets/ntfy_url:/etc/alertmanager/secrets/ntfy_url:ro
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+
+  grafana:
+    image: grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f
+    container_name: onesrm-grafana
+    restart: unless-stopped
+    mem_limit: 512m
+    pids_limit: 512
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "472:472"
+    ports:
+      # host loopback only; operator access is `ssh -L 3100:127.0.0.1:3100`
+      - "127.0.0.1:3100:3000"
+    networks:
+      - node
+    environment:
+      - TZ=Asia/Kolkata
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana_admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./obs/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./obs/grafana/provisioning:/etc/grafana/provisioning:ro
+      # sibling path, NOT nested under the provisioning mount (see the example)
+      - ./obs/grafana/dashboards:/etc/grafana/dashboards:ro
+      - ./obs/secrets/grafana_admin:/run/secrets/grafana_admin:ro
+
+networks:
+  node:
+    external: true
+    name: node
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
