@@ -708,7 +708,7 @@
       "id": 14,
       "type": "timeseries",
       "title": "How long does a first login take?",
-      "description": "How long a fresh login takes, end to end, including the browser-driven portal fetch. This is the first impression \u2014 if the 95th percentile here is above about 30s, people are giving up before they see their data.",
+      "description": "How long a fresh login takes, end to end, including the browser-driven portal fetch, split by how it ended. Only `outcome=\"ok\"` reached a session; the failure classes are the same wait with no dashboard behind it. This is the first impression \u2014 if the 95th percentile here is above about 30s, people are giving up.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -748,7 +748,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_login_duration_seconds_bucket[6h])))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
           "legendFormat": "median",
           "refId": "A",
           "datasource": {
@@ -757,7 +757,7 @@
           }
         },
         {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(onesrm_login_duration_seconds_bucket[6h])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
           "legendFormat": "95th percentile",
           "refId": "B",
           "datasource": {
@@ -771,7 +771,7 @@
       "id": 15,
       "type": "timeseries",
       "title": "How long does a refresh take?",
-      "description": "Answered from the last sync (should be milliseconds), waiting on a sync already running for the same account, or a real round trip. If the cache line is not the fastest, caching is not working.",
+      "description": "Answered from the last sync (`outcome=\"cached\"`, milliseconds), or a real round trip. If the cache line is not the fastest, caching is not working. Background auto-refreshes are `operation=\"refresh_auto\"` and are excluded \u2014 nobody waits for them.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -811,8 +811,8 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.50, sum by (le, kind) (rate(onesrm_refresh_duration_seconds_bucket[6h])))",
-          "legendFormat": "{{kind}} median",
+          "expr": "histogram_quantile(0.50, sum by (le, outcome) (rate(onesrm_operation_duration_seconds_bucket{operation=\"refresh\"}[6h])))",
+          "legendFormat": "{{outcome}} median",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -825,7 +825,7 @@
       "id": 16,
       "type": "timeseries",
       "title": "How often is a refresh answered instantly?",
-      "description": "The share of refresh requests that cost the portal nothing. Higher is better for both speed and the portal's rate limit \u2014 a drop here means the cache window is being missed by real traffic patterns.",
+      "description": "Refreshes by terminal outcome: `cached` cost the portal nothing, `fresh`/`partial` did the round trip, `refused` never left the app, `failed` broke. A drop in `cached` means the cache window is being missed by real traffic patterns.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -865,8 +865,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (kind) (increase(onesrm_refresh_duration_seconds_count[1h]))",
-          "legendFormat": "{{kind}}",
+          "expr": "sum by (outcome) (increase(onesrm_operation_total{operation=\"refresh\"}[1h]))",
+          "legendFormat": "{{outcome}}",
           "refId": "A",
           "datasource": {
             "type": "prometheus",

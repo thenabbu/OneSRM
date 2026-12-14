@@ -766,6 +766,25 @@ def _fee_num(text):
         return None
 
 
+def _record_parse(feature, value, empty_value):
+    """One bounded outcome per portal parse (plan 4.2).
+
+    A parser that RECOGNISED a valid-empty form (zero dues) is not a failure; a
+    page whose header contract is gone is. An unknown shape is `unclassified`,
+    never a guess. Labels only — no page text, no length, no body excerpt.
+    """
+    if value is None:
+        outcome = "failed"
+    elif value == empty_value:
+        outcome = "valid_empty"
+    elif type(value) is type(empty_value):
+        outcome = "parsed"
+    else:
+        outcome = "unclassified"
+    metrics.inc("onesrm_parse_total", source="portal", feature=feature,
+                outcome=outcome)
+
+
 def parse_fee_dues(html):
     """StudentFeePayment.jsp -> rows in the getStudentExamFeesDetails shape.
 
@@ -1690,10 +1709,12 @@ def fetch(netid, password, helpers, cold=True, prepared=None, deadline=None):
     if fh and "youLogin" not in fh:
         try:
             portal_fees = parse_fee_dues(fh)
+            _record_parse("fees", portal_fees, [])
             if portal_fees is None:
                 metrics.inc("onesrm_parse_empty_total", page="fees", pipeline="http")
         except Exception as e:
             log.debug("fees parse err=%r", e)
+            _record_parse("fees", None, [])
 
     _prog("Preparing your dashboard…", 92)
     log.info("http scrape complete netid=%s courses=%d marks=%d personal=%d "

@@ -232,7 +232,9 @@ def _merge_fetch_result(existing, res, netid=None):
     marks-page failure that preserved marks_json (R1). One copy now.
     `existing` = current users row (dict row, or None on first fetch).
     Returns (personal_json, marks_json, subjects_json, exams_json,
-    faculty_json, fb_open, exam_events, attendance_json, portal_fees_json). attendance_json follows
+    faculty_json, fb_open, exam_events, attendance_json, portal_fees_json,
+    preserved) where `preserved` names the columns kept from `existing`.
+    attendance_json follows
     the same absent/empty-equals-preserve contract (audit run-1), with daily_absent
     merged per month. Any column kept because the fresh payload was empty/absent
     is logged once as `preserve kept stored data netid=… columns=…` (INFO) so
@@ -450,6 +452,41 @@ def _ip_attempt_counts(res):
     return bool(res.get("ok")) or res.get("kind") not in _IP_FREE_KINDS
 
 
+# One bounded terminal outcome per accepted login attempt (plan 4.3 item 1): a
+# local refusal never left our code, an upstream reject answered us but not with
+# an acceptance, and `bad_credentials` is the portal's own verdict. Never a body
+# string, never a credential. `unclassified` is the fallback for a kind this
+# table has not learned yet (a bare stub result has no kind at all).
+_LOGIN_OUTCOME = {
+    "bad_credentials": "bad_credentials",
+    "busy": "local_refusal",
+    "rate_limited": "local_refusal",
+    "portal_cooldown": "local_refusal",
+    "portal_off": "local_refusal",
+    # `portal_down` is the scraper's default error and the 5xx/transport class
+    # (errors.py KIND_STATUS): the portal never answered. Kept apart from the
+    # three kinds below, where the portal DID answer and refused us.
+    "portal_down": "transport_failure",
+    "portal_blocked": "upstream_reject",
+    "portal_throttled": "upstream_reject",
+    "markup_changed": "upstream_reject",
+    "internal": "unexpected",
+}
+
+
+def _op_done(operation, outcome, t0):
+    """ONE terminal observation per accepted attempt (plan 4.2), failures too.
+
+    Call it only where the attempt really ends: a login that fetched the portal
+    but never issued a session is not `ok`. `refresh_auto` is the background
+    stale-refresh — nobody waits on it, so its seconds must never land in the
+    student-facing refresh distribution.
+    """
+    metrics.inc("onesrm_operation_total", operation=operation, outcome=outcome)
+    metrics.observe("onesrm_operation_duration_seconds",
+                    time.monotonic() - t0, operation=operation, outcome=outcome)
+
+
 def _scope_only_credential_check(netid, password):
     """Verify the password in SCOPE-only mode, where nothing upstream does.
 
@@ -463,17 +500,21 @@ def _scope_only_credential_check(netid, password):
     Verify against the credential already stored for the account instead.
     An account with no stored row cannot be verified without the portal, so
     it is refused until portal auth returns.
-    Returns None when the password is good, else a (payload, status) tuple.
+    Returns None when the password is good, else a (payload, status, outcome)
+    tuple — `local_refusal` when we have nothing to compare against,
+    `bad_credentials` only when a stored password was actually compared.
     """
     row = user_password(netid)
     stored = decrypt_pw(row["password"]) if row and row["password"] else None
     if not stored:
         return ({"ok": False,
                  "error": "Portal login is paused — only accounts that have "
-                          "signed in before can use the app right now."}, 401)
+                          "signed in before can use the app right now."}, 401,
+                "local_refusal")
     # constant-time: this is the only password check left standing
     if not hmac.compare_digest(stored, password):
-        return {"ok": False, "error": "invalid credentials — check your NetID/password"}, 401
+        return ({"ok": False, "error": "invalid credentials — check your NetID/password"},
+                401, "bad_credentials")
     return None
 
 
@@ -514,11 +555,12 @@ def api_login():
     # attempt actually reached the portal. Ten failed logins used to lock a
     # user out for an hour while the portal was healthy.
     ip = _client_ip()
+    login_t0 = time.monotonic()
     if not _admit_ip(ip):
         log_with_kv(log_auth, logging.WARNING, "login ip limited", ip=ip)
+        _op_done("login", "local_refusal", login_t0)
         return {"ok": False, "error": f"Too many login attempts from this device (10/hour). Try again in {_ip_retry_text(ip)}."}, 429
 
-    login_t0 = time.monotonic()
     # SCOPE-only mode: nothing upstream verifies a password, so do it here
     # BEFORE any work or session. Without this, PORTAL_LOGIN=off accepts any
     # password for any NetID and hands out their stored data.
@@ -526,16 +568,20 @@ def api_login():
     if not portal_login_enabled():
         bad = _scope_only_credential_check(netid, password)
         if bad:
+            payload, status, outcome = bad
             log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid,
                         ip=ip, error="portal_off bad credential")
             _track("login_fail", detail="portal_off_bad_cred", user=netid)
-            return bad
+            _op_done("login", outcome, login_t0)
+            return payload, status
     try:
         res = fetch_attendance(netid, password, attempt=attempt)
     except Exception:
         # The request got as far as the pipeline; charge conservatively so an
-        # internal crash cannot become a free brute-force channel.
+        # internal crash cannot become a free brute-force channel. The 500 is a
+        # failed login for the same reason: no session was issued.
         _charge_ip(ip)
+        _op_done("login", "unexpected", login_t0)
         raise
     if _ip_attempt_counts(res):
         _charge_ip(ip)
@@ -544,42 +590,52 @@ def api_login():
         log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid, ip=ip,
                     error=res["error"][:80], duration_ms=login_ms)
         _track("login_fail", detail=res["error"][:60], user=netid)
+        _op_done("login", _LOGIN_OUTCOME.get(res.get("kind"), "unclassified"), login_t0)
         # audit F4: auth failures are 401; busy/rate are 429/503
         code = sync_status(res)
         return {"ok": False, "error": res["error"]}, code
-    log_with_kv(log_auth, logging.INFO, "login ok", netid=netid, ip=ip,
-                duration_ms=login_ms, subjects=len(res.get("marks", [])))
-    _track("login_ok", detail=f"{login_ms}ms", user=netid)
+    # Hot/cold + audit B6: empty/absent fetch keys preserve stored cold data
+    # (single shared contract — see _merge_fetch_result); the one copy of
+    # the upsert now lives in persist_sync, password passed so the row is
+    # created/rotated exactly as before.
+    # Everything that can still fail belongs INSIDE the try: a session issued
+    # for a row that never landed, or a row written with no session, is neither
+    # an `ok` nor an `error` — it is one failed login (plan 4.3 item 1).
+    portal_off = bool(res.get("portal_disabled"))
+    try:
+        if portal_off:
+            # SCOPE-only mode: fetch_attendance skipped the portal, so
+            # write_user_sync never ran and this account may have no row at all
+            # (every SCOPE writer is UPDATE-only). Create/rotate it here first,
+            # or the whole SCOPE payload below lands on zero rows.
+            ensure_user_row(netid, encrypt_pw(password))
+        else:
+            persist_sync(netid, res, password=password)
+        # SCOPE is BACKGROUND work (each SCOPE op is 0.3-8s upstream) — it must never
+        # sit in the login response. The dashboard reloads once when it lands.
+        _scope_sync_trigger(netid, password)
+
+        token = make_session_token(netid)
+        resp = make_response({"ok": True})
+        resp.set_cookie("srm_session", token, max_age=SESSION_MAX_AGE, httponly=True,
+                        samesite="Lax", secure=_cookie_secure())
+    except Exception:
+        # the portal fetch succeeded but either the commit or the session failed:
+        # ZERO ok for this attempt (plan 4.3 item 1). The 500 handler names the
+        # cause; the student-visible outcome is "log in again".
+        _op_done("login", "unexpected", login_t0)
+        raise
     # The wait a FIRST-TIME user actually feels. Kept out of the shared sync
     # phase span on purpose: a login fetches every cold op through Playwright
     # plus the full SCOPE set, so its distribution looks nothing like a warm
     # refresh. Mixing them averages a 3s refresh with a 40s cold login and
     # makes both numbers useless.
-    metrics.observe("onesrm_login_duration_seconds", login_ms / 1000.0)
-
-    # Hot/cold + audit B6: empty/absent fetch keys preserve stored cold data
-    # (single shared contract — see _merge_fetch_result); the one copy of
-    # the upsert now lives in persist_sync, password passed so the row is
-    # created/rotated exactly as before
-    if res.get("portal_disabled"):
-        # SCOPE-only mode: fetch_attendance skipped the portal, so
-        # write_user_sync never ran and this account may have no row at all
-        # (every SCOPE writer is UPDATE-only). Create/rotate it here first,
-        # or the whole SCOPE payload below lands on zero rows.
-        ensure_user_row(netid, encrypt_pw(password))
-        log_with_kv(log_auth, logging.INFO, "login ok (portal disabled)", netid=netid,
-                    ip=_client_ip(), duration_ms=login_ms)
-        _track("login_ok", detail="portal_off", user=netid)
-    else:
-        persist_sync(netid, res, password=password)
-    # SCOPE is BACKGROUND work (each SCOPE op is 0.3-8s upstream) — it must never
-    # sit in the login response. The dashboard reloads once when it lands.
-    _scope_sync_trigger(netid, password)
-
-    token = make_session_token(netid)
-    resp = make_response({"ok": True})
-    resp.set_cookie("srm_session", token, max_age=SESSION_MAX_AGE, httponly=True,
-                    samesite="Lax", secure=_cookie_secure())
+    log_with_kv(log_auth, logging.INFO,
+                "login ok (portal disabled)" if portal_off else "login ok",
+                netid=netid, ip=ip, duration_ms=login_ms,
+                subjects=len(res.get("marks", [])))
+    _track("login_ok", detail="portal_off" if portal_off else f"{login_ms}ms", user=netid)
+    _op_done("login", "ok", login_t0)
     return resp
 
 # ── Sync cache window + per-netid single flight ──────────────────────
@@ -605,7 +661,7 @@ SYNC_MIN_INTERVAL_DEFAULT = 300
 # syncs ever outlive it (leader time is bounded by PIPELINE_DEADLINE only
 # once it holds the scrape lock; queue time behind other syncs is not).
 _SYNC_FLIGHT_WAIT_S = PIPELINE_DEADLINE + 30
-_sync_flights = {}   # netid -> {"done": Event, "res": dict|None} (res = the runner's full result)
+_sync_flights: dict = {}   # netid -> {"done": Event, "res": dict|None, "outcome": str|None}
 _flights_lock = threading.Lock()
 
 
@@ -683,43 +739,23 @@ def _refresh_core(netid, password, source="request"):
     context (and without duplicating logic that is easy to drift).
     Caller owns credential loading; this owns the portal work.
 
-    `source` labels the wait histogram: "request" is a student pressing
-    refresh, "auto" is the background stale-refresh. They are different
-    experiences — nobody watches an auto-refresh, so folding its seconds into
-    the user-facing number would overstate what people actually feel.
+    `source` labels the operation: "request" is a student pressing refresh,
+    "auto" is the background stale-refresh (reported as `refresh_auto`). They
+    are different experiences — nobody watches an auto-refresh, so folding its
+    seconds into the user-facing number would overstate what people feel.
     """
-    # Wall time for this account's answer. Recorded as ONE histogram with a
-    # `kind` label because the ways this finishes are different experiences and
-    # averaging them hides all of them:
-    #   cache  — answered from the last sync, ~1ms, the portal never touched
-    #   joined — waited on a sync already running for this same account
-    #   synced — did the full portal + SCOPE round trip
-    # Only `synced` is "how long does a real sync take"; `cache` is the number
-    # that proves the caching is doing its job.
     t_refresh = time.monotonic()
+    recorded = False
 
-    def _wait(kind):
-        try:
-            metrics.observe("onesrm_refresh_duration_seconds",
-                            time.monotonic() - t_refresh,
-                            kind=kind if source == "request" else f"auto_{kind}")
-        except Exception:
-            pass
-
-    def _outcome(outcome):
-        """One terminal observation per accepted refresh attempt.
-
-        `partial` is reserved for a run that committed something while
-        preserving something: it is ONE observation for the journey, never one
-        per feature (attendance updated + marks preserved is a single partial).
-        Cache hits, refusals and failures are the other ends - every accepted
-        attempt produces exactly one of these and no other series does.
-        """
-        try:
-            from . import feature_freshness as ff
-            ff.refresh("portal", outcome)
-        except Exception:
-            pass
+    def _done(outcome):
+        # fresh|cached|partial|refused|failed — one per accepted attempt, the
+        # terminal answer this account actually got (plan 4.3 item 2). Guarded
+        # so an exception handler further out can never add a second one.
+        nonlocal recorded
+        if recorded:
+            return
+        recorded = True
+        _op_done("refresh" if source == "request" else "refresh_auto", outcome, t_refresh)
 
     # single flight: join the sync already running for this account, or
     # become its runner (only the runner ever reaches fetch_attendance, so
@@ -729,25 +765,28 @@ def _refresh_core(netid, password, source="request"):
         leader = flight is None
         if leader:
             flight = _sync_flights[netid] = {"done": threading.Event(),
-                                             "res": None}
+                                             "res": None, "outcome": None}
     if not leader:
         metrics.inc("onesrm_sync_joined_total")
         t_join = time.monotonic()
         shared = flight["done"].wait(_SYNC_FLIGHT_WAIT_S) and flight["res"] is not None
+        waited = time.monotonic() - t_join
+        # the wait for somebody else's sync, separate from the work it took
+        metrics.observe("onesrm_refresh_lock_wait_seconds", waited)
         log_with_kv(log_auth, logging.INFO, "sync joined", netid=netid,
-                    waited_ms=int((time.monotonic() - t_join) * 1000),
+                    waited_ms=int(waited * 1000),
                     outcome="shared" if shared else "timeout")
         if shared:
             # the runner's exact result: success/cached payloads verbatim,
             # failures rebuilt {ok, error} with the same typed status — kind
             # and retry_after stay server-side (routes never expose them)
             jr = flight["res"]
-            _wait("joined")
+            _done(flight.get("outcome") or "failed")
             if jr.get("ok"):
                 return jr
             return {"ok": False, "error": jr["error"]}, sync_status(jr)
         # runner outlived the join wait — today's busy answer, also free
-        _wait("joined_timeout")
+        _done("refused")
         err = sync_error("busy", "Sync in progress. Try again in about a minute.", retry_after=60)
         return {"ok": False, "error": err["error"]}, sync_status(err)
     try:
@@ -759,8 +798,10 @@ def _refresh_core(netid, password, source="request"):
         cached = _cached_sync_answer(netid, _sync_min_interval_s())
         if cached is not None:
             flight["res"] = cached
-            _wait("cache")
-            _outcome("cached")
+            flight["outcome"] = "cached"
+            # how old the served data was, never folded into the wait
+            metrics.observe("onesrm_refresh_cache_age_seconds", cached["age_s"])
+            _done("cached")
             return cached
         res = fetch_attendance(netid, password, authorized=True)  # owner session: draws the reserved auth floor
         if not res["ok"]:
@@ -770,36 +811,52 @@ def _refresh_core(netid, password, source="request"):
             log_with_kv(log_auth, logging.WARNING, "refresh failed", netid=netid,
                         error=res["error"][:80])
             _track("sync_fail", detail=res["error"][:60], user=netid)
-            _wait("synced_failed")
-            _outcome("failed")
+            # a local refusal never reached the portal; anything else failed
+            outcome = "refused" if res.get("kind") in _IP_FREE_KINDS else "failed"
+            flight["outcome"] = outcome
+            _done(outcome)
             # audit F4: match /api/login's status-code discipline
             flight["res"] = res   # typed result — joiners rebuild {ok, error} + typed status
             return {"ok": False, "error": res["error"]}, sync_status(res)
         # same single persistence path as login — no password arg: refresh
         # never rotates the stored credential
         kept = []
-        if res.get("portal_disabled"):
-            # SCOPE-only: nothing to persist from the portal, and this is an
-            # UPDATE-only path on a row that login already created. Skip it
-            # and let the SCOPE trigger below do the real work.
-            _track("sync_ok", user=netid)
-        else:
-            kept = persist_sync(netid, res) or []
-        # same rule as login: the SCOPE fetch runs in the background, never
-        # inside the refresh response
-        _scope_sync_trigger(netid, password)
-        flight["res"] = {"ok": True}
-        _wait("synced")
+        try:
+            if res.get("portal_disabled"):
+                # SCOPE-only: nothing to persist from the portal, and this is an
+                # UPDATE-only path on a row that login already created. Skip it
+                # and let the SCOPE trigger below do the real work.
+                _track("sync_ok", user=netid)
+            else:
+                kept = persist_sync(netid, res) or []
+            # same rule as login: the SCOPE fetch runs in the background, never
+            # inside the refresh response
+            _scope_sync_trigger(netid, password)
+        except Exception:
+            # the portal answered, the commit or the SCOPE kick did not: one
+            # failed refresh, never a success (plan 4.3 item 2)
+            flight["outcome"] = "failed"
+            _done("failed")
+            raise
         # A sync that kept stored data for a feature it tried to fetch is
-        # partial for this journey even though the HTTP answer is 200 (plan 4.3
-        # item 2). Attendance and marks are what every refresh attempts; the
-        # cold pages (subjects/exams/faculty/fees) belong to login, and a hot
-        # refresh always "keeps" them, so counting them would call every sync
-        # partial.
+        # partial for this journey even when HTTP answers 200 (plan 4.3 item 2).
+        # Attendance and marks are what every refresh attempts; the cold pages
+        # belong to login, and a hot refresh always "keeps" them, so counting
+        # those would call every sync partial.
         # shortcut: a cold-sync journey that kept a cold page is labelled
         # `fresh`; upgrade if refresh ever fetches those pages.
-        _outcome("partial" if {"attendance_json", "marks_json"} & set(kept) else "fresh")
+        outcome = "partial" if {"attendance_json", "marks_json"} & set(kept) else "fresh"
+        flight["res"] = {"ok": True}
+        flight["outcome"] = outcome
+        _done(outcome)
         return {"ok": True}
+    except Exception:
+        # A crash before any branch above decided is still one terminal answer
+        # for this account: a refresh that raised used to record nothing at all,
+        # which is the silent-success hole this family exists to close. `_done`
+        # is idempotent, so the persistence handler's own `failed` stands.
+        _done("failed")
+        raise
     finally:
         # publish the result before the flight leaves the map: a joiner
         # holding this flight while it finished still shares the answer
@@ -813,28 +870,19 @@ def api_refresh():
     netid = get_current_user()
     if not netid:
         return {"ok": False, "error": "not logged in"}, 401
+    t0 = time.monotonic()
     row = user_password(netid)
     if not row:
         log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="no_stored_creds")
-        _record_refused()
+        _op_done("refresh", "refused", t0)
         return {"ok": False, "error": "no stored creds"}, 401
     password = decrypt_pw(row["password"])  # audit: was plaintext, now Fernet
     if not password:
         log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="unreadable_creds")
-        _record_refused()
+        _op_done("refresh", "refused", t0)
         return {"ok": False, "error": "stored credentials unreadable — log in again"}, 401
     return _refresh_core(netid, password)
 
-
-
-def _record_refused():
-    """A refresh the app refused before any portal work (no creds). Counted so
-    `refused` is a real outcome and not a hole in the terminal-outcome family."""
-    try:
-        from . import feature_freshness as ff
-        ff.refresh("portal", "refused")
-    except Exception:
-        pass
 
 
 def api_scope_status():
