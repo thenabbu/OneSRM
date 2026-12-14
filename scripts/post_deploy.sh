@@ -3,13 +3,28 @@
 set -euo pipefail
 tag=${1:?usage: scripts/post_deploy.sh vX.Y.Z}
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-record=$(gh release download "$tag" --repo thenabbu/OneSRM --pattern release.json --output -)
-status=$(ssh -T oracle /usr/local/bin/onesrm-delivery local production status)
-jq -e --arg tag "$tag" --argjson status "$status" '
-  $status.pending == null and
-  .version == ($tag | ltrimstr("v")) and
-  .image == $status.verified.ref and
-  .revision == $status.verified.revision and
-  $status.verified.id == $status.running_id
-' <<< "$record" > /dev/null
-jq -r '"Verified production " + .version + " " + .image + " " + .revision' <<< "$record"
+python3 - "$tag" <<'PYTHON'
+import json
+import subprocess
+import sys
+
+tag = sys.argv[1]
+release = json.loads(subprocess.check_output(
+    ["gh", "release", "download", tag, "-R", "thenabbu/OneSRM", "-p", "release.json", "-O", "-"],
+    text=True,
+))
+status = json.loads(subprocess.check_output(
+    ["ssh", "-T", "oracle", "/usr/local/bin/onesrm-delivery", "local", "production", "status"],
+    text=True,
+))
+verified = status["verified"] or {}
+if not (
+    status["pending"] is None
+    and tag == f"v{release['version']}"
+    and release["image"] == verified.get("ref")
+    and release["revision"] == verified.get("revision")
+    and status["running_id"] == verified.get("id")
+):
+    sys.exit("The running production image does not match the requested release.")
+print(f"Verified production {tag} {release['image']} {release['revision']}")
+PYTHON

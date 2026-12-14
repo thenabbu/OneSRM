@@ -22,7 +22,7 @@ jobs:
       - run: |
           uv sync --locked --extra browser
           .venv/bin/playwright install --only-shell chromium
-          bash scripts/capture_golden.sh --out "$RUNNER_TEMP/visual-review"
+          bash scripts/capture_golden.sh "$RUNNER_TEMP/visual-review"
       - name: Review the synthetic screenshots
         env:
           GEMINI_API_KEY: ${{ secrets.ONESRM_VISUAL_API_KEY }}
