@@ -214,15 +214,17 @@ if out:
 broken = "scenario: grafana-fail" in (
     OBS / "grafana/provisioning/datasources/prometheus.yml").read_text()
 if url.endswith("/api/health"):
-    print('{"database":"ok","version":"13.2.4"}', end="")
+    # Grafana pretty-prints this one: the space after the colon is real.
+    print('{\n  "database": "ok",\n  "version": "13.2.4",\n  "commit": "synthetic"\n}', end="")
 elif "/api/datasources/uid/" in url:
     if broken:
         sys.exit(22)  # curl -f on a 404
-    print('{"uid":"prometheus","type":"prometheus"}', end="")
+    print('{"id":1,"uid":"prometheus","name":"Prometheus","type":"prometheus",'
+          '"url":"http://prometheus:9090"}', end="")
 elif "/api/dashboards/uid/" in url:
     if broken:
         sys.exit(22)
-    print('{"dashboard":{"uid":"onesrm-observability"}}', end="")
+    print('{"meta":{"slug":"onesrm"},"dashboard":{"uid":"onesrm-observability"}}', end="")
 else:
     sys.exit(22)
 '''
