@@ -217,6 +217,20 @@ def t_zip_route_headers_and_disconnect():
     assert zf.namelist() == ["a.pdf"], zf.namelist()
     assert zf.read("a.pdf") == b"%PDF-1.4 A" and zf.testzip() is None
 
+    # 3. a HEAD has no body, and must not start a single download for one
+    calls = []
+    with A.app.test_request_context("/helper/zip?subject=21CSC201J&src=dspace",
+                                    method="HEAD"):
+        with mock.patch.object(H, "get_current_user", lambda: {"netid": "zz9999"}), \
+             mock.patch.object(H, "_resolve", lambda args: dict(subject)), \
+             mock.patch.object(S, "bundle", lambda *a, **k: list(entries)), \
+             mock.patch.object(S.http, "fetch", lambda url, **k: calls.append(url)):
+            head = H.download_helper_zip()
+            assert head.headers["Content-Disposition"] == \
+                'attachment; filename="21CSC201J.zip"', head.headers
+            assert head.get_data() == b"", head.get_data()
+    assert calls == [], f"a HEAD started {len(calls)} download(s)"
+
 
 def test_helper_view_suite():
     assert not FAILS, FAILS

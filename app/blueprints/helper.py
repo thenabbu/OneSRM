@@ -146,7 +146,10 @@ def download_helper_zip():
                                  (group or "")) if x)
     label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-")[:60] or "helper"
     job = service.ZipJob(src)
-    resp = Response(service.zip_iter(entries, job), mimetype="application/zip")
+    # A HEAD has no body, so it must not start the archive: starting the pump
+    # would pull up to eight files nobody asked for.
+    body = b"" if request.method == "HEAD" else service.zip_iter(entries, job)
+    resp = Response(body, mimetype="application/zip")
     resp.headers["Content-Disposition"] = f'attachment; filename="{label}.zip"'
     resp.headers["Cache-Control"] = "no-store"
     # The WSGI server closes the response when the client disconnects — even
