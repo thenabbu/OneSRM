@@ -148,6 +148,9 @@ jobs:
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_metrics.py
       - name: test_exporter_contract (cached scrape, zero DB opens, honest failure)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exporter_contract.py
+      # The off-host backup tests drive the real age boundary; runners ship no age.
+      - name: Install age (encrypted off-host backup tests)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
       - name: test_observability_assets (ops stack guard rails)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_observability_assets.py
       - name: test_activity_by_hour (people per hour-of-day, not series)

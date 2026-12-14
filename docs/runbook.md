@@ -311,44 +311,65 @@ application logs and a Fernet key).
 
 ### Daily off-host encrypted backup
 
-`ops/oclab/onesrm-db-backup.sh` runs on the **lab host** (the box that owns
+`ops/oclab/onesrm-db-backup.sh` (v3) runs on the **lab host** (the box that owns
 `/opt/data/backups/srm`), not on oclab. It snapshots `/app/data/srm.db` inside
 the `onesrm` container through the SQLite online-backup API into
-`/tmp/onesrm-snapshot.db` inside that container, streams the file over ssh, and
-encrypts it with `openssl enc -aes-256-cbc -pbkdf2` on the lab side; only
-`srm-<TS>.db.enc` and `<artifact>.manifest.json` are published. Two plaintext
-copies therefore exist while a run is in progress: the snapshot in the
-container's `/tmp`, which the exit trap deletes on every path including
-failures, and the stream in the ssh channel that the lab's `openssl` reads from
-stdin. The VPS writes that plaintext file for the duration of a run; the lab
-writes none. Encrypting at the source, so plaintext never crosses ssh, is a
-separate design change.
+`/tmp/onesrm-snapshot.db` inside that container, then the **app host encrypts
+it** in the same ssh command that reads it:
 
-- Schedule: 04:15 IST daily is the existing slot — Hermes cron job
+```bash
+ssh oracle "docker exec onesrm cat /tmp/onesrm-snapshot.db | age -r <recipient>"
+```
+
+Only ciphertext crosses ssh and only ciphertext is written on the lab. The
+plaintext snapshot exists only in the container's `/tmp` for the duration of a
+run, and the exit trap deletes it on success and failure. The age identity
+never exists on the app host; only the public recipient is passed there.
+
+- Schedule: unchanged. 04:15 IST is the existing slot — Hermes cron job
   `13d03e073334` (`15 4 * * *`, Asia/Kolkata), which still runs the pre-v2
-  script. The cutover repoints that job at this script once the key exists. It
-  does not add a slot. A second run at 16:15 IST is a post-cutover option that
-  moves RPO from 24 h to 12 h — plan §5.2 wants it once the measured job cost
-  allows, and only behind `flock -n`, because two runs share one destination.
-- Key: `/opt/data/keys/onesrm-backup.key`, mode 600, generated once with
-  `openssl rand -hex 32`. **A second copy lives outside this host** (password
-  manager); a key that exists only on the lab is not a recovery plan. The
-  script refuses a key inside `BACKUP_DEST`, a group/world-readable key, a key
-  file that is not exactly 64 hex characters, a snapshot that fails
-  `pragma integrity_check`, and a snapshot with 0 users.
-- Rotation: `key_id` is `sha256(keyfile)`, recorded in the manifest and in
-  `status.json`. A `key_id` that differs from the newest manifest's stops the
-  run — a new key cannot decrypt the existing artifacts. Re-verify the new key
-  against the off-host copy, then re-run once with `ALLOW_KEY_ROTATION=1`.
-- Status: `status.json` next to the artifacts, written atomically (temp + `mv`)
-  with `attempt_at`, `ok`, `artifact`, `sha256`, `bytes`, `duration_s`,
-  `key_id`, `last_success_at` and `error`. `last_success_at` comes from the
-  newest manifest, so it survives a failed run that overwrites the rest. Exit 0
-  also proves the artifact decrypts back to the bytes the snapshot was cut
-  from. The scheduler wrapper alerts on a non-zero exit and on an `ok` that has
-  gone stale.
-- Retention: 14 days; the newest artifact is never pruned.
-- Install, key generation and rollback: [ops/oclab/README.md](../ops/oclab/README.md).
+  script and publishes plaintext `.db` files. The cutover repoints that one job
+  at v3 after `age` and the recovery identity exist; it does not add a slot.
+  Never run two writers at 04:15: they share `status.json`, retention and the
+  artifact set. A second 16:15 run is a post-cutover option (RPO 24 h → 12 h)
+  and needs `flock -n`.
+- Recovery identity: `/opt/data/recovery/onesrm/backup.agekey`, directory 700,
+  file 600. Generate with `age-keygen -o <file>` once; the public recipient is
+  `age-keygen -y <file>`. **A second copy lives outside this host** (password
+  manager or offline vault); an identity that exists only on the lab is not a
+  recovery plan. The public recipient is an `age1…` key derived with
+  `age-keygen -y`; it is the only key material the app host ever sees. The
+  script refuses an identity inside `BACKUP_DEST`, a group/other-accessible
+  directory, a file not mode 600/400, a snapshot that fails `pragma
+  integrity_check`, and a snapshot with 0 users.
+- Rotation: the manifest records the recipient (`recipient`, `recipient_id`).
+  A recipient that differs from the newest `.db.age` manifest stops the run —
+  the new identity cannot decrypt the old artifacts. Re-verify the new identity
+  against the off-host copy, keep the old identity for the old artifacts, then
+  re-run once with `ALLOW_KEY_ROTATION=1`.
+- Publication: ciphertext and manifest are staged under `.staging/`; the
+  artifact is renamed first and the manifest last. The manifest carries
+  `complete: true`; a restore point is an artifact plus a complete manifest. A
+  killed upload leaves a `.part` or an artifact with no manifest, and the drill
+  refuses both.
+- Status: `status.json` is written atomically on every exit with `attempt_at`,
+  `finished_at`, `ok`, `artifact` (null unless published), `sha256`, `bytes`,
+  `duration_s`, `snapshot_age_s`, `last_success_at`, `recipient` and `error`.
+  `state.json` is written only after publication; a failed run never touches
+  it. `last_success_at` is the last published run, and `snapshot_age_s` is the
+  age of the newest complete restore point, so a failure shows staleness
+  without resetting the last-good clock. `--check` is the independent,
+  read-only age check: it reads `state.json` (falling back to the newest
+  complete manifest), prints JSON, and exits 1 above `MAX_AGE_HOURS` (default
+  26 = 24 h cadence + 2 h retry margin).
+- Targets until measured on the real hosts: RPO ≤ 26 h, RTO within the weekly
+  drill's printed elapsed time plus the time to fetch the artifact and identity
+  from their recovery copies. The local drill timing is not a real-world RTO.
+- Retention: 14 days, `.db.age` only; the newest artifact is never pruned.
+  Legacy plaintext `.db` and AES `.db.enc` files are not read, written or
+  pruned by v3.
+- Install, identity generation, cutover and rollback:
+  [ops/oclab/README.md](../ops/oclab/README.md).
 
 A local file alone never counts as remote success. Success is this job exiting
 0 with `status.json ok=true` **and** the weekly drill passing on that exact
@@ -356,20 +377,23 @@ artifact.
 
 ### Weekly drill — off-host artifact into an isolated app
 
-`ops/oclab/onesrm-db-restore-drill.sh <artifact>` verifies the ciphertext and
-plaintext sha256 against the manifest (a truncated or tampered object fails
-here), decrypts into a mode-700 temp dir, then checks `pragma integrity_check`,
-`users > 0`, schema equality with the manifest, and the migration-21/22 tables
-(`helper_cache`; `faculty*`) when the manifest declares that schema. It decrypts
-with the `iter` count recorded in the manifest. It boots the app image
+`ops/oclab/onesrm-db-restore-drill.sh <artifact.db.age>` requires a complete
+manifest, verifies the ciphertext and plaintext sha256 and both sizes (a
+truncated, modified or wrong-identity artifact fails here), decrypts with the
+recovery identity into a mode-700 temp dir, then checks
+`pragma integrity_check`, `users > 0`, schema equality, the users/faculty/helper
+row counts recorded in the manifest, and the migration-21/22 tables
+(`helper_cache`; `faculty*`) when the manifest declares that schema. It never
+contacts the app host. It boots the app image
 (`ghcr.io/thenabbu/onesrm:<VERSION>` from a checkout, else `:latest`;
 `ONESRM_IMAGE` overrides) as a throwaway container with `--network none` and a
 single bind mount of that temp dir onto `/app/data`, and requires `/healthz` 200
 from inside before printing `DRILL PASS` with the elapsed RTO and the snapshot
 age. It never mounts a `/docker/onesrm` volume. `--no-boot` runs the artifact
 checks alone. Every run also writes `<artifact>.drill-status.json` beside the
-artifact with `attempt_at`, `ok`, `last_success_at` and `error` — alert on that
-file, not on stdout.
+artifact with `attempt_at`, `ok`, `duration_s`, `snapshot_age_s`,
+`last_success_at`, `artifact` and `error`; a failed drill keeps the previous
+success. Alert on that file, not stdout.
 
 Run it weekly (Sunday), and again after any schema or key change. A failed
 drill means no proven recovery point: treat it as the page, not a warning.
