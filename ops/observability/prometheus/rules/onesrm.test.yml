@@ -1,9 +1,14 @@
-# promtool unit tests for onesrm.yml — every rule proven BOTH ways: it
-# fires on a crafted bad series and stays quiet on the matching good one.
-# Run: docker run --rm -v $PWD/ops/observability/prometheus:/etc/prometheus:ro \
-#        prom/prometheus:v3.13.4@sha256:87861b8c... promtool test rules \
-#        /etc/prometheus/rules/onesrm.test.yml
-# CI runs this via the promtool step in tests.yml.
+# promtool unit tests for onesrm.yml — every rule proven BOTH ways: it fires on
+# a crafted bad series and stays quiet on the matching good one. The cases the
+# task named are here by name: absent target, cold start, idle/off versus
+# expected live, low volume, sustained failures, resets, missing labels,
+# a stopped sampler, and prod/staging isolation.
+#
+# Run (pinned image, from the repo root):
+#   bash scripts/ci_promtool.sh
+# or by hand:
+#   docker run --rm --entrypoint promtool -v $PWD/ops/observability/prometheus:/etc/prometheus:ro \
+#     prom/prometheus:v3.13.4 test rules /etc/prometheus/rules/onesrm.test.yml
 
 rule_files:
   - onesrm.yml
@@ -11,10 +16,36 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
+  # ── OneSRMAppTargetMissing ─────────────────────────────────────────
+  # Missing target: NO up series at all. The scrape target was removed.
+  - interval: 1m
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OneSRMAppTargetMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: onesrm
+              job: onesrm
+              env: prod
+            exp_annotations:
+              summary: "OneSRM prod scrape target is gone from the scrape pool"
+              description: 'No up{job="onesrm",env="prod"} series exists. The target was removed or renamed, or Prometheus is scraping a config without it — the app itself may be fine, this is blind monitoring. Check the target list on /targets and prometheus.yml static_configs.'
+              runbook: "docs/runbook.md#onesrmapptargetmissing"
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '1x15'          # target present and healthy
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OneSRMAppTargetMissing
+        exp_alerts: []
+
   # ── OneSRMAppDown ──────────────────────────────────────────────────
   - interval: 1m
     input_series:
-      - series: 'up{job="onesrm"}'
+      - series: 'up{job="onesrm",env="prod"}'
         values: '0x15'          # down for 16m
     alert_rule_test:
       - eval_time: 10m
@@ -22,53 +53,385 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              service: onesrm
               job: onesrm
+              env: prod
             exp_annotations:
               summary: "OneSRM /internal/metrics unreachable for 5m"
-              description: "up==0 for job onesrm. App down, container restarting, or the scrape token file no longer matches METRICS_SECRET. Check: docker ps + docker logs onesrm; then the secrets/metrics_token file."
+              description: "up==0 for the prod target. App down, container restarting, or the scrape token file no longer matches METRICS_SECRET. Check: docker ps + docker logs onesrm; then the obs/secrets/metrics_token file."
+              runbook: "docs/runbook.md#onesrmappdown"
 
+  # Recovered: down past the 5m bar, then up again before the evaluation.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '0x12 1x20'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: OneSRMAppDown
+        exp_alerts: []
+
+  # Staging isolation: a failing staging target must not page the prod rule,
+  # and its presence must not hide a healthy prod target.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '1x20'
+      - series: 'up{job="onesrm",env="staging"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMAppDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: OneSRMAppTargetMissing
+        exp_alerts: []
+
+  # A series with NO env label is not ours: the scope matcher keeps it out,
+  # so an unlabelled scrape can never make a prod rule fire.
   - interval: 1m
     input_series:
       - series: 'up{job="onesrm"}'
-        values: '1x15'          # healthy the whole window
+        values: '0x20'
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 15m
         alertname: OneSRMAppDown
         exp_alerts: []
 
   # ── OneSRMPushTickStale ────────────────────────────────────────────
+  # Cold start: the gauge renders 0 until the first tick. time()-0 is a
+  # 56-year-old timestamp, not a missed deadline — must NOT fire.
   - interval: 1m
     input_series:
-      # gauge stamped at epoch 0 and never again = scheduler dead at boot
-      - series: 'onesrm_push_tick_last_success_timestamp_seconds'
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
         values: '0x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMPushTickStale
+        exp_alerts: []
+
+  # Firing: last success stamped once at t=0 and never again.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
+        values: '60x30'
     alert_rule_test:
       - eval_time: 15m
         alertname: OneSRMPushTickStale
         exp_alerts:
           - exp_labels:
               severity: critical
+              service: onesrm
+              env: prod
             exp_annotations:
-              summary: "No push tick for >10m"
-              description: "onesrm_push_tick_last_success_timestamp_seconds is >300s stale (for 5m). The every-minute tick scheduler is dead or disabled. On oclab, check /etc/cron.d/onesrm-push-tick, the tail of /var/log/onesrm-push-tick.log, and that cron is active."
+              summary: "No completed push tick for >10m"
+              description: "No completed tick for 5m+5m. If last_invocation is also old, the caller never reached the app (check /etc/cron.d/onesrm-push-tick and cron). If last_invocation is fresh, the tick is being called and raising — read the app log."
+              runbook: "docs/runbook.md#onesrmpushtickstale"
 
+  # Healthy: one tick per minute keeps the stamp == now.
   - interval: 1m
     input_series:
-      # healthy: one tick per minute keeps the stamp == now
-      - series: 'onesrm_push_tick_last_success_timestamp_seconds'
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
         values: '0+60x30'
     alert_rule_test:
       - eval_time: 15m
         alertname: OneSRMPushTickStale
         exp_alerts: []
 
+  # Recovery: stale past the bar, then the scheduler comes back.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
+        values: '60x10 0+120x30'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: OneSRMPushTickStale
+        exp_alerts: []
+
+  # ── OneSRMPushNeverTicked ─────────────────────────────────────────
+  # The cold-start guard hides a zero for 5m; 30m later it is a fault.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: OneSRMPushNeverTicked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+              env: prod
+            exp_annotations:
+              summary: "No push tick has ever succeeded since this start"
+              description: "last_success is still 0 after 30m: every tick since the process started failed or never arrived authenticated. Check PUSH_TICK_SECRET and the cron line, then the app log for raising ticks. The 5m stale alarm excludes 0 on purpose; this is the case that guard would otherwise hide."
+              runbook: "docs/runbook.md#onesrmpushneverticked"
+
+  # Inside the 30m grace after a deploy: quiet.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMPushNeverTicked
+        exp_alerts: []
+
+  # A tick has succeeded: the never-ticked rule is not this case.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_tick_last_success_timestamp_seconds{env="prod"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: OneSRMPushNeverTicked
+        exp_alerts: []
+
+  # ── OneSRMPushDeliveryNotReady ────────────────────────────────────
+  # Idle/off tick with push configured: the deadline is green, delivery is not.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_ready{env="prod"}'
+        values: '0x30'
+      - series: 'onesrm_push_configured{env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMPushDeliveryNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+              env: prod
+            exp_annotations:
+              summary: "Push is configured but cannot deliver"
+              description: "VAPID keys are present (push_configured 1) but push_ready is 0: mode is off or dry-run, or a key is incomplete. The tick still completes, which is why the dead-man cannot catch this. Check PUSH_MODE/PUSH_DRY_RUN and the VAPID vars in /docker/onesrm/.env."
+              runbook: "docs/runbook.md#onesrmpushdeliverynotready"
+
+  # Expected live and ready: quiet.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_ready{env="prod"}'
+        values: '1x30'
+      - series: 'onesrm_push_configured{env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMPushDeliveryNotReady
+        exp_alerts: []
+
+  # Push was never configured (no VAPID keys): deploying without the feature
+  # must not page for the feature.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_ready{env="prod"}'
+        values: '0x30'
+      - series: 'onesrm_push_configured{env="prod"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMPushDeliveryNotReady
+        exp_alerts: []
+
+  # Staging is allowed to run dry-run: the prod rule ignores it.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_ready{env="staging"}'
+        values: '0x30'
+      - series: 'onesrm_push_configured{env="staging"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMPushDeliveryNotReady
+        exp_alerts: []
+
+  # ── OneSRMPushModeMismatch ────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_mode_mismatch{env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMPushModeMismatch
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+              env: prod
+            exp_annotations:
+              summary: "Push mode differs from PUSH_EXPECTED_MODE"
+              description: "The configured push mode differs from what PUSH_EXPECTED_MODE says this deployment should do. Compare onesrm_push_mode{mode} with onesrm_push_expected_mode{mode} and fix .env, not the alert."
+              runbook: "docs/runbook.md#onesrmpushmodemismatch"
+
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_push_mode_mismatch{env="prod"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMPushModeMismatch
+        exp_alerts: []
+
+  # No PUSH_EXPECTED_MODE: the producer emits no series, so nothing fires.
+  - interval: 1m
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMPushModeMismatch
+        exp_alerts: []
+
+  # ── OneSRMCollectorFailing ────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OneSRMCollectorFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+              collector: db
+              env: prod
+            exp_annotations:
+              summary: "DB sampler has failed for 5m"
+              description: "onesrm_collector_ok is 0: the read-only sampler cannot read the DB, and every DB-derived gauge is absent. Check for a missing/locked /app/data/srm.db and the app log; /healthz alone will not reveal this."
+              runbook: "docs/runbook.md#onesrmcollectorfailing"
+
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OneSRMCollectorFailing
+        exp_alerts: []
+
+  # Cold start: a fresh process has no sample yet, which is not a failure.
+  - interval: 1m
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OneSRMCollectorFailing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OneSRMCollectorStalled
+        exp_alerts: []
+
+  # A sampler that never produced a sample while the app is up.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMCollectorNeverSampled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+              env: prod
+            exp_annotations:
+              summary: "App is up but the DB sampler never produced a sample"
+              description: "No onesrm_collector_ok series while the app target is up: the sampler thread never ran a sample, so every DB gauge is missing rather than zero. Check the onesrm-db-collector thread and the app log. A fresh process is inside this rule's 15m grace."
+              runbook: "docs/runbook.md#onesrmcollectorneversampled"
+
+  # Fresh process: inside the grace, no page.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OneSRMCollectorNeverSampled
+        exp_alerts: []
+
+  # App down: OneSRMAppDown owns that case, not this rule.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMCollectorNeverSampled
+        exp_alerts: []
+
+  # Sampler is producing: absent() is false.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="onesrm",env="prod"}'
+        values: '1x30'
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: OneSRMCollectorNeverSampled
+        exp_alerts: []
+
+  # ── OneSRMCollectorStalled ────────────────────────────────────────
+  # Stopped sampler: ok=1 from the last good sample, timestamp frozen.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '1x30'
+      - series: 'onesrm_collector_last_success_timestamp_seconds{collector="db",env="prod"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMCollectorStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+              collector: db
+              env: prod
+            exp_annotations:
+              summary: "DB sampler stalled with ok=1 (last success >10m old)"
+              description: "The sampler thread is not producing samples although its last sample succeeded, so every DB gauge is frozen at old values. A healthy zero is not this case. Restart the app and check the onesrm-db-collector thread."
+              runbook: "docs/runbook.md#onesrmcollectorstalled"
+
+  # Healthy: a sample every 20s keeps last_success == now.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '1x40'
+      - series: 'onesrm_collector_last_success_timestamp_seconds{collector="db",env="prod"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMCollectorStalled
+        exp_alerts: []
+
+  # A failing sampler is owned by OneSRMCollectorFailing, not this rule.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '0x30'
+      - series: 'onesrm_collector_last_success_timestamp_seconds{collector="db",env="prod"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OneSRMCollectorStalled
+        exp_alerts: []
+
+  # Recovery: a stalled sampler resumes sampling.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_collector_ok{collector="db",env="prod"}'
+        values: '1x40'
+      - series: 'onesrm_collector_last_success_timestamp_seconds{collector="db",env="prod"}'
+        values: '0x15 0+120x25'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: OneSRMCollectorStalled
+        exp_alerts: []
+
   # ── OneSRMSyncFailureRatioHigh ─────────────────────────────────────
   - interval: 1m
     input_series:
       # 3 errors/min vs 7 ok/min = 30% failure ratio, 600 syncs/hour
-      - series: 'onesrm_sync_total{pipeline="http",result="error",error="portal_down"}'
+      - series: 'onesrm_sync_total{pipeline="http",result="error",error="portal_down",env="prod"}'
         values: '0+3x130'
-      - series: 'onesrm_sync_total{pipeline="http",result="ok",error=""}'
+      - series: 'onesrm_sync_total{pipeline="http",result="ok",error="",env="prod"}'
         values: '0+7x130'
     alert_rule_test:
       - eval_time: 2h
@@ -76,16 +439,18 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
             exp_annotations:
               summary: ">20% of syncs failing for 30m"
-              description: "error ratio over 1h above 0.2 with >=10 syncs in the window. If the error label reads portal_cooldown/markup_changed it is a portal-side problem; bad_credentials concentrated on one class is a user problem. See the error= label breakdown in Grafana."
+              description: "Error ratio over 1h above 0.2 with >=10 completed syncs. If the error label reads portal_cooldown/markup_changed it is portal-side; bad_credentials concentrated on one class is a user problem. See the error= breakdown in Grafana."
+              runbook: "docs/runbook.md#onesrmsyncfailureratiohigh"
 
   - interval: 1m
     input_series:
       # healthy: 1% failure ratio
-      - series: 'onesrm_sync_total{pipeline="http",result="error",error="auth"}'
+      - series: 'onesrm_sync_total{pipeline="http",result="error",error="auth",env="prod"}'
         values: '0+1x130'
-      - series: 'onesrm_sync_total{pipeline="http",result="ok",error=""}'
+      - series: 'onesrm_sync_total{pipeline="http",result="ok",error="",env="prod"}'
         values: '0+99x130'
     alert_rule_test:
       - eval_time: 2h
@@ -96,18 +461,50 @@ tests:
     input_series:
       # 100% failing but only ~6 syncs/hour — below the >=10 traffic floor,
       # so the ratio must NOT page (a lone user with a bad password)
-      - series: 'onesrm_sync_total{pipeline="http",result="error",error="bad_credentials"}'
+      - series: 'onesrm_sync_total{pipeline="http",result="error",error="bad_credentials",env="prod"}'
         values: '0+0.5x30'
     alert_rule_test:
       - eval_time: 2h
         alertname: OneSRMSyncFailureRatioHigh
         exp_alerts: []
 
-  # ── OneSRMParseEmpty ───────────────────────────────────────────────
+  # Deploy reset: both counters restart mid-window. rate() handles the reset;
+  # the sustained share still pages.
   - interval: 1m
     input_series:
-      # page parsed empty once a minute = portal markup drift
-      - series: 'onesrm_parse_empty_total{page="attendance",pipeline="http"}'
+      - series: 'onesrm_sync_total{pipeline="http",result="error",error="portal_down",env="prod"}'
+        values: '0+3x30 0+3x100'
+      - series: 'onesrm_sync_total{pipeline="http",result="ok",error="",env="prod"}'
+        values: '0+7x30 0+7x100'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: OneSRMSyncFailureRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: onesrm
+            exp_annotations:
+              summary: ">20% of syncs failing for 30m"
+              description: "Error ratio over 1h above 0.2 with >=10 completed syncs. If the error label reads portal_cooldown/markup_changed it is portal-side; bad_credentials concentrated on one class is a user problem. See the error= breakdown in Grafana."
+              runbook: "docs/runbook.md#onesrmsyncfailureratiohigh"
+
+  # Staging isolation: 100% staging failures must not page the prod rule.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_sync_total{pipeline="http",result="error",error="portal_down",env="staging"}'
+        values: '0+3x130'
+      - series: 'onesrm_sync_total{pipeline="http",result="ok",error="",env="staging"}'
+        values: '0+7x130'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: OneSRMSyncFailureRatioHigh
+        exp_alerts: []
+
+  # ── OneSRMParseEmpty ──────────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      # repeated empties on every sync = portal markup drift
+      - series: 'onesrm_parse_empty_total{page="attendance",pipeline="http",env="prod"}'
         values: '0+1x130'
     alert_rule_test:
       - eval_time: 2h
@@ -115,14 +512,27 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
             exp_annotations:
-              summary: "Portal pages parsed empty (markup drift?)"
-              description: "onesrm_parse_empty_total increased in the last hour. The portal likely changed format. Check the page= label to see which page, then compare a probe capture against app/portal/parsers/."
+              summary: "Portal pages repeatedly parsed empty (markup drift?)"
+              description: "3+ parse-empty events in the last hour. A real markup change repeats on every sync; a single event is noise. Check the page= label, then compare a probe capture against the parser for that page."
+              runbook: "docs/runbook.md#onesrmparseempty"
 
+  # Isolated: ONE parse-empty event in the hour is a diagnostic, not a page.
   - interval: 1m
     input_series:
-      - series: 'onesrm_parse_empty_total{page="attendance",pipeline="http"}'
-        values: '5x130'         # flat: no new empties
+      - series: 'onesrm_parse_empty_total{page="attendance",pipeline="http",env="prod"}'
+        values: '1x130'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: OneSRMParseEmpty
+        exp_alerts: []
+
+  # Nothing empty at all.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_parse_empty_total{page="attendance",pipeline="http",env="prod"}'
+        values: '5x130'
     alert_rule_test:
       - eval_time: 2h
         alertname: OneSRMParseEmpty
@@ -131,28 +541,17 @@ tests:
   # ── OneSRMSyncP95TooSlow ───────────────────────────────────────────
   - interval: 1m
     input_series:
-      # every observation lands in the 150s bucket -> p95 = 150 > 90
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="1"}'
+      # every observation lands in the 150s bucket -> p95 = 150 > 90,
+      # on 10 observations/min (clears the >=10 minimum)
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="60",env="prod"}'
         values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="2"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="90",env="prod"}'
         values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="5"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="10"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="20"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="30"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="60"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="90"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="120"}'
-        values: '0x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="150"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="150",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="+Inf"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="+Inf",env="prod"}'
+        values: '0+10x130'
+      - series: 'onesrm_sync_duration_seconds_count{pipeline="http",env="prod"}'
         values: '0+10x130'
     alert_rule_test:
       - eval_time: 2h
@@ -160,34 +559,50 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
             exp_annotations:
-              summary: "Sync p95 above 90s for an hour"
-              description: "Slowest decile of syncs exceeds the 90s duration bucket for 1h. Portal slowness or scrape-lock queueing. Correlate with the syncs/min and lock-rejection panels."
+              summary: "Sync p95 above 90s for an hour (>=10 syncs)"
+              description: "Slowest decile of syncs exceeds the 90s bucket for 1h on at least 10 observations. Portal slowness or scrape-lock queueing. Correlate with the syncs/min and lock-rejection panels."
+              runbook: "docs/runbook.md#onesrmsyncp95tooslow"
 
+  # Sparse: slow, but only 6 syncs in the hour — p95 from six points is noise.
   - interval: 1m
     input_series:
-      # healthy: every observation inside the 2s bucket -> p95 = 2
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="1"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="90",env="prod"}'
+        values: '0x130'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="150",env="prod"}'
+        values: '0+0.1x130'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="+Inf",env="prod"}'
+        values: '0+0.1x130'
+      - series: 'onesrm_sync_duration_seconds_count{pipeline="http",env="prod"}'
+        values: '0+0.1x130'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: OneSRMSyncP95TooSlow
+        exp_alerts: []
+
+  # Healthy: every observation inside the 2s bucket -> p95 = 2
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="1",env="prod"}'
         values: '0+5x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="2"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="2",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="5"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="5",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="10"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="10",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="20"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="30",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="30"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="60",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="60"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="90",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="90"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="150",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="120"}'
+      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="+Inf",env="prod"}'
         values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="150"}'
-        values: '0+10x130'
-      - series: 'onesrm_sync_duration_seconds_bucket{pipeline="http",le="+Inf"}'
+      - series: 'onesrm_sync_duration_seconds_count{pipeline="http",env="prod"}'
         values: '0+10x130'
     alert_rule_test:
       - eval_time: 2h
@@ -198,7 +613,7 @@ tests:
   - interval: 1m
     input_series:
       # one rejection per minute = 15 in the 15m window (>10 threshold)
-      - series: 'onesrm_scrape_lock_rejections_total{op="sync"}'
+      - series: 'onesrm_scrape_lock_rejections_total{op="sync",env="prod"}'
         values: '0+1x130'
     alert_rule_test:
       - eval_time: 2h
@@ -206,14 +621,16 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
             exp_annotations:
               summary: "Scrape-lock rejections bursting"
-              description: ">10 sync rejections in 15m (for 5m). The portal call is holding the scrape lock too long or syncs are piling up. Check the p95 duration alert and docker logs onesrm."
+              description: ">10 sync rejections in 15m, sustained 5m. The portal call is holding the scrape lock too long. Check the sync p95 alert, then docker logs onesrm."
+              runbook: "docs/runbook.md#onesrmscrapelockrejectionsburst"
 
   - interval: 1m
     input_series:
       # occasional: 12 rejections spread over 2h (~1 per 10m) — under threshold
-      - series: 'onesrm_scrape_lock_rejections_total{op="sync"}'
+      - series: 'onesrm_scrape_lock_rejections_total{op="sync",env="prod"}'
         values: '0+0.1x130'
     alert_rule_test:
       - eval_time: 2h
@@ -224,7 +641,7 @@ tests:
   - interval: 1m
     input_series:
       # cooldown armed and never clearing (retries keep failing)
-      - series: 'onesrm_portal_cooldown_seconds'
+      - series: 'onesrm_portal_cooldown_seconds{env="prod"}'
         values: '300x30'
     alert_rule_test:
       - eval_time: 20m
@@ -232,15 +649,18 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
+              env: prod
             exp_annotations:
               summary: "Portal cooldown active >10m (retries still failing)"
-              description: "onesrm_portal_cooldown_seconds has stayed above 0 for 10m: the app is refusing syncs because consecutive portal attempts keep failing. Check onesrm.portal log lines and whether the portal is up at all."
+              description: "The app refuses syncs because consecutive portal attempts keep failing. Check onesrm.portal log lines and whether the portal is up at all."
+              runbook: "docs/runbook.md#onesrmportalcooldownactive"
 
   - interval: 1m
     input_series:
       # cooldown arms for 5m then clears (portal recovered) — the for:10m
       # guard must keep this quiet
-      - series: 'onesrm_portal_cooldown_seconds'
+      - series: 'onesrm_portal_cooldown_seconds{env="prod"}'
         values: '300x5 0x25'
     alert_rule_test:
       - eval_time: 20m
@@ -250,11 +670,10 @@ tests:
   # ── OneSRMHttp5xxRatioHigh ─────────────────────────────────────────
   - interval: 1m
     input_series:
-      # 100 req/min total, 20 of them 5xx = 20% (well over the 5% bar) and
-      # the 20-request floor is cleared immediately
-      - series: 'onesrm_http_requests_total{status_class="5xx",route="/api/refresh",method="POST"}'
+      # 100 user req/min, 20 of them 5xx = 20% and the floor is cleared
+      - series: 'onesrm_http_requests_total{status_class="5xx",route="/api/marks",method="GET",env="prod"}'
         values: '0+20x40'
-      - series: 'onesrm_http_requests_total{status_class="2xx",route="/",method="GET"}'
+      - series: 'onesrm_http_requests_total{status_class="2xx",route="/",method="GET",env="prod"}'
         values: '0+80x40'
     alert_rule_test:
       - eval_time: 30m
@@ -262,17 +681,55 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
             exp_annotations:
-              summary: ">5% of HTTP requests return 5xx for 15m"
-              description: "A handler is raising, not a user typing badly. Check the Errors-by-route panel for which route, then docker logs onesrm for the traceback. NtfyHandler already pages on the first 5xx, so this catches a low-grade but persistent rate."
+              summary: ">5% of user-facing HTTP requests return 5xx for 15m"
+              description: "A handler is raising on a user route (probes excluded, >=20 requests). Check the Errors-by-route panel, then docker logs onesrm for the traceback. NtfyHandler already pages on the first 5xx, so this catches a low-grade but persistent rate."
+              runbook: "docs/runbook.md#onesrmhttp5xxratiohigh"
 
+  # Probes only: a 100% failing /healthz is excluded and must not page.
   - interval: 1m
     input_series:
-      # a normal 4xx-heavy day: bad logins and bot 404s, zero 5xx
-      - series: 'onesrm_http_requests_total{status_class="4xx",route="<unmatched>",method="GET"}'
+      - series: 'onesrm_http_requests_total{status_class="5xx",route="/healthz",method="GET",env="prod"}'
+        values: '0+20x40'
+      - series: 'onesrm_http_requests_total{status_class="2xx",route="/internal/metrics",method="GET",env="prod"}'
+        values: '0+80x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OneSRMHttp5xxRatioHigh
+        exp_alerts: []
+
+  # Low volume: 100% of 11 requests is noise under the 20-request floor.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_http_requests_total{status_class="5xx",route="/api/marks",method="GET",env="prod"}'
+        values: '0+0.7x30'
+      - series: 'onesrm_http_requests_total{status_class="2xx",route="/",method="GET",env="prod"}'
+        values: '0+0.1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OneSRMHttp5xxRatioHigh
+        exp_alerts: []
+
+  # a normal 4xx-heavy day: bad logins and bot 404s, zero 5xx
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_http_requests_total{status_class="4xx",route="<unmatched>",method="GET",env="prod"}'
         values: '0+60x40'
-      - series: 'onesrm_http_requests_total{status_class="2xx",route="/",method="GET"}'
+      - series: 'onesrm_http_requests_total{status_class="2xx",route="/",method="GET",env="prod"}'
         values: '0+40x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: OneSRMHttp5xxRatioHigh
+        exp_alerts: []
+
+  # Staging isolation: a 20% staging 5xx rate must not page prod.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_http_requests_total{status_class="5xx",route="/api/marks",method="GET",env="staging"}'
+        values: '0+20x40'
+      - series: 'onesrm_http_requests_total{status_class="2xx",route="/",method="GET",env="staging"}'
+        values: '0+80x40'
     alert_rule_test:
       - eval_time: 30m
         alertname: OneSRMHttp5xxRatioHigh
@@ -281,43 +738,79 @@ tests:
   # ── OneSRMRouteLatencyDegraded ─────────────────────────────────────
   - interval: 1m
     input_series:
-      # every /login request lands past the 5s bucket: le=5 stays at 0 while
-      # +Inf climbs, so p95 interpolates inside (5, +Inf) and exceeds 5
-      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="2.5"}'
+      # every /login request lands in (5s,10s]: p95 interpolates above 5,
+      # on 10 requests/min (clears the 20-observation minimum)
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="5",env="prod"}'
         values: '0+0x45'
-      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="5"}'
-        values: '0+0x45'
-      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="10"}'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="10",env="prod"}'
         values: '0+10x45'
-      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="+Inf"}'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="+Inf",env="prod"}'
+        values: '0+10x45'
+      - series: 'onesrm_http_request_duration_seconds_count{route="/login",env="prod"}'
         values: '0+10x45'
     alert_rule_test:
-      - eval_time: 40m
+      - eval_time: 70m
         alertname: OneSRMRouteLatencyDegraded
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
               route: "/login"
             exp_annotations:
               summary: "A non-sync route has p95 above 5s for 30m"
-              description: "Route /login p95 exceeded 5s for 30m. Only /api/refresh and the login sync path are expected to run seconds; anything else means a slow query, lock contention or an upstream timeout on that page."
+              description: "Route /login p95 exceeded 5s for 30m on >=20 requests. A slow query, lock contention or an upstream timeout on that page. Sync and probe routes are excluded on purpose."
+              runbook: "docs/runbook.md#onesrmroutelatencydegraded"
 
+  # Sparse: three slow requests in the window are not a latency trend.
   - interval: 1m
     input_series:
-      # fast pages: everything inside the 5s bucket
-      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="5"}'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="5",env="prod"}'
+        values: '0+0x30'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="10",env="prod"}'
+        values: '0+0.1x30'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="+Inf",env="prod"}'
+        values: '0+0.1x30'
+      - series: 'onesrm_http_request_duration_seconds_count{route="/login",env="prod"}'
+        values: '0+0.1x30'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: OneSRMRouteLatencyDegraded
+        exp_alerts: []
+
+  # fast pages: everything inside the 5s bucket
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="5",env="prod"}'
         values: '0+10x45'
-      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="+Inf"}'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/login",le="+Inf",env="prod"}'
+        values: '0+10x45'
+      - series: 'onesrm_http_request_duration_seconds_count{route="/login",env="prod"}'
         values: '0+10x45'
     alert_rule_test:
-      - eval_time: 40m
+      - eval_time: 70m
+        alertname: OneSRMRouteLatencyDegraded
+        exp_alerts: []
+
+  # Probe routes are excluded: a slow /healthz must never page.
+  - interval: 1m
+    input_series:
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/healthz",le="5",env="prod"}'
+        values: '0+0x45'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/healthz",le="10",env="prod"}'
+        values: '0+10x45'
+      - series: 'onesrm_http_request_duration_seconds_bucket{route="/healthz",le="+Inf",env="prod"}'
+        values: '0+10x45'
+      - series: 'onesrm_http_request_duration_seconds_count{route="/healthz",env="prod"}'
+        values: '0+10x45'
+    alert_rule_test:
+      - eval_time: 70m
         alertname: OneSRMRouteLatencyDegraded
         exp_alerts: []
 
   # ── OneSRMWalGrowing ───────────────────────────────────────────────
   - interval: 1m
     input_series:
-      - series: 'onesrm_db_wal_bytes'
+      - series: 'onesrm_db_wal_bytes{env="prod"}'
         values: '536870912x130'   # 512MiB, held for the whole window
     alert_rule_test:
       - eval_time: 90m
@@ -325,13 +818,16 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
+              env: prod
             exp_annotations:
               summary: "SQLite WAL above 256MiB for 1h"
-              description: "onesrm_db_wal_bytes stayed above 256MiB for 1h: checkpoints are not completing, usually because a long-lived reader holds the snapshot. Reads will slow and the disk fills. Check for a stuck sync holding a connection."
+              description: "Checkpoints are not completing, usually because a long-lived reader holds the snapshot. Check for a stuck sync holding a connection; the disk fills next."
+              runbook: "docs/runbook.md#onesrmwalgrowing"
 
   - interval: 1m
     input_series:
-      - series: 'onesrm_db_wal_bytes'
+      - series: 'onesrm_db_wal_bytes{env="prod"}'
         values: '1048576x130'     # 1MiB, a healthy cycling WAL
     alert_rule_test:
       - eval_time: 90m
@@ -341,9 +837,9 @@ tests:
   # ── OneSRMRetentionNotPruning ──────────────────────────────────────
   - interval: 1m
     input_series:
-      - series: 'onesrm_rows_push_sent_log'
+      - series: 'onesrm_rows_push_sent_log{env="prod"}'
         values: '900000x200'      # 900k rows, never pruned
-      - series: 'onesrm_rows_usage_events'
+      - series: 'onesrm_rows_usage_events{env="prod"}'
         values: '1000x200'
     alert_rule_test:
       - eval_time: 150m
@@ -351,15 +847,18 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              service: onesrm
+              env: prod
             exp_annotations:
               summary: "A retention-managed table is not being pruned"
-              description: "push_sent_log or usage_events exceeded 500k rows for 2h. Both are pruned inside the every-minute push tick, so this means the tick is failing its retention step or the prune itself throws. Check the push tick log and the table's prune helper."
+              description: "push_sent_log or usage_events exceeded 500k rows for 2h. Both are pruned inside the every-minute push tick, so the tick is failing its retention step or the prune throws. Check the tick log and the prune helper."
+              runbook: "docs/runbook.md#onesrmretentionnotpruning"
 
   - interval: 1m
     input_series:
-      - series: 'onesrm_rows_push_sent_log'
+      - series: 'onesrm_rows_push_sent_log{env="prod"}'
         values: '4000x200'        # normal size after routine pruning
-      - series: 'onesrm_rows_usage_events'
+      - series: 'onesrm_rows_usage_events{env="prod"}'
         values: '2000x200'
     alert_rule_test:
       - eval_time: 150m
