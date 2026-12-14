@@ -18,6 +18,7 @@ from flask import request
 from . import db as dbmod
 from . import metrics
 from .db import ping
+from .faculty import store as faculty_store
 from .logging_setup import log_with_kv
 
 log_http = logging.getLogger("onesrm.http")
@@ -737,6 +738,11 @@ _DB_GAUGES = (
     ("onesrm_users_returning_24h", _returning_users_24h),
     ("onesrm_last_sync_age_seconds", _last_sync_age_seconds),
     ("onesrm_last_usage_event_age_seconds", _last_usage_event_age),
+    # The shared faculty mirror is the one dataset that is NOT per-student, so
+    # its coverage answers a question no user table can: how much of the
+    # directory has a detail page behind it. No name, slug or phone leaves the
+    # DB — one ratio.
+    ("onesrm_faculty_detail_coverage_ratio", faculty_store.coverage),
 )
 for _name, _fn in _DB_GAUGES:
     metrics.gauge(_name, lambda _n=_name: _snap_value(_n))

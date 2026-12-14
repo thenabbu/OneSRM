@@ -95,7 +95,36 @@ people absent and write 259 fake removals into the history.
 The rich profile blob (`about`, `education`, `research`, `publications`,
 `achievements`, `links`) is stored whole and is **not** diffed field by field.
 The portal's own envelopes change shape more often than the facts inside them.
-`profile_fetched_at` is what the page reports as freshness.
+
+## Refresh clocks
+
+`refresh.py` keeps one clock per fact, and the page reads only the last good one.
+
+- `faculty_meta.list_refreshed_at` — the last list sweep that COMMITTED.
+- `faculty_meta.list_attempt_at` — the last list attempt of any outcome. It buys
+  the failure backoff, so a dead upstream is not re-fired on every page view.
+- `faculty_meta.list_rejected_at` — the last truncated or unnormalisable payload
+  the sweep REFUSED. `refresh_list()` itself writes nothing on a refusal; the
+  scheduler stamps this from the skip, so no success stamp moves and nobody is
+  marked absent.
+- `faculty.profile_fetched_at` — the last SUCCESSFUL materialization of that
+  person's profile. A failed detail fetch does not move it, so the age the
+  profile page renders is the age of the data on screen.
+- `faculty.profile_attempt_at` — that row's detail retry throttle. A failed
+  fetch stamps this and nothing else, giving the same one-request-per-TTL bound.
+- `faculty_meta.detail_attempt_at` — the last detail slice, of any outcome. It
+  shares the six-hour gate with `detail_refreshed_at`, so a slice where the
+  whole directory failed still waits its window instead of re-firing.
+
+A row is due for a detail fetch when both `profile_fetched_at` and
+`profile_attempt_at` are older than `DETAIL_TTL_S`. Migration 24 resets a
+`profile_fetched_at` that no stored profile backs to `0` (unknown): it can only
+have come from the old failure path, and unknown is the honest answer.
+
+One in-process lock covers the list sweep AND the detail slice, released in a
+`finally` after the last stage. The CLI in `main()` runs in its own process and
+cannot take that lock, so a manual slice may duplicate bounded work; nothing it
+or the background thread writes can be lost, and both share the clocks above.
 
 ## What the contract refuses
 

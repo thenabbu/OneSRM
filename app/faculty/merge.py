@@ -222,7 +222,12 @@ def apply_profile(conn, fid, profile, source="srmup-detail", now=None):
     The blob is a whole document, so it is not diffed field-by-field: the
     portal's own `{Status, Message, Data}` envelopes change shape more often
     than the facts inside them, and a per-field diff would log churn, not
-    history. `profile_fetched_at` is what the UI reports as freshness.
+    history.
+
+    Returns True when a stored profile backs the clock this write stamped —
+    newly written OR an identical re-apply, which still proves the row's data
+    is current. False means nothing was stored and `profile_fetched_at` did not
+    move, which is what refresh_details counts as a failed materialization.
     """
     now = int(now or time.time())
     if not isinstance(profile, dict) or not profile:
@@ -233,7 +238,7 @@ def apply_profile(conn, fid, profile, source="srmup-detail", now=None):
     blob = json.dumps(profile, ensure_ascii=False, sort_keys=True)
     if blob == (row["profile_json"] or ""):
         conn.execute("UPDATE faculty SET profile_fetched_at=? WHERE id=?", (now, fid))
-        return False
+        return True
     conn.execute("UPDATE faculty SET profile_json=?, profile_fetched_at=? WHERE id=?",
                  (blob, now, fid))
     return True
