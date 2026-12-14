@@ -633,7 +633,8 @@ live on the old lab daemon 2026-10-18 and re-checked on oclab 2026-12-09:
   (see the compose comments for the numbers), named volumes, retention 30d
   + 2GB size cap (the root fs had 15GiB free at design time).
 - The scrape target is the app's compose service name, `onesrm:8080`
-  (`up{job="onesrm"} == 1`); `metrics_path:
+  (`up{job="onesrm",env="prod"} == 1` — `env` is the scope label every rule
+  selects, see [Operational alerts](#operational-alerts)); `metrics_path:
   /internal/metrics` and the `X-Metrics-Token` value comes from a mounted
   **secret file**, never inline (Prometheus `http_headers: … files:` —
   verified live: correct token scrapes `up == 1`, a deliberately-wrong
@@ -807,6 +808,156 @@ ssh oracle 'docker exec onesrm-prometheus wget -qO- localhost:9090/api/v1/rules'
 ssh oracle 'docker exec onesrm-alertmanager wget -qO- localhost:9093/metrics'
 ```
 
+### Operational alerts
+
+The pageable set is `ops/observability/prometheus/rules/onesrm.yml`; every rule
+carries a `runbook:` annotation that lands on one heading below. Two facts
+decide the shape of the set:
+
+- **Every rule selects `env="prod"`.** The scrape target carries that label.
+  Staging (`onesrm-dev`) is not scraped today; when it is, it must be labelled
+  `env="staging"` and the app rules will ignore it. A staging container that is
+  absent during a deploy is not an outage, and nothing may page for it.
+  Prod availability needs the opposite treatment: a target that vanishes from
+  the scrape pool emits no series, so `up == 0` alone is silent over a dead app.
+  That is why `OneSRMAppTargetMissing` exists beside `OneSRMAppDown`.
+- **Observer-host loss is the Watchdog's job, not an app rule's.** No rule in
+  this file can fire when Prometheus, Alertmanager or the box is gone; the
+  missed-ping path under [Independent checks](#independent-checks-off-box-probe-and-watchdog)
+  is the only cover for that.
+
+A rule pages only when the alert is a sustained user impact or a missed
+operational deadline. A single event is a dashboard signal; every ratio rule
+carries a minimum-traffic term, every repeat rule a repeat count.
+
+#### Alert coverage: enable now, and what is not here
+
+| Status | Alert | Why |
+|---|---|---|
+| Enabled | `OneSRMAppTargetMissing`, `OneSRMAppDown` | Prod availability, missing and failed, as separate actions |
+| Enabled | `OneSRMPushTickStale`, `OneSRMPushNeverTicked`, `OneSRMPushDeliveryNotReady`, `OneSRMPushModeMismatch` | Push deadline, the first-sample case the cold-start guard would hide, and delivery readiness; the readiness pair only exists where push is configured (`push_configured 1` / `PUSH_EXPECTED_MODE` set) |
+| Enabled | `OneSRMCollectorFailing`, `OneSRMCollectorStalled`, `OneSRMCollectorNeverSampled` | A failed sample, a stopped sampler and a sampler that never ran are three different faults; the second is why `ok=1` alone is not enough, the third is why the absent series needs its own rule |
+| Enabled | `OneSRMSyncFailureRatioHigh`, `OneSRMParseEmpty`, `OneSRMSyncP95TooSlow`, `OneSRMScrapeLockRejectionsBurst`, `OneSRMPortalCooldownActive` | Sustained sync impact, with traffic floors |
+| Enabled | `OneSRMHttp5xxRatioHigh`, `OneSRMRouteLatencyDegraded` | User-facing HTTP only: `/healthz` and `/internal/*` are excluded from both terms, because on a quiet day the monitor is most of the traffic |
+| Enabled | `OneSRMWalGrowing`, `OneSRMRetentionNotPruning` | Disk deadlines |
+| Needs data | Login/refresh outcome ratio | Producer exists (`onesrm_operation_total{operation,outcome}`, `outcome` includes `transport_failure`, `upstream_reject`, `bad_credentials`). A ratio over a handful of logins per hour is noise; enable only after a month of counts shows the normal mix, with a minimum-count term like the sync rule |
+| Needs a producer | Backup freshness | The backup runs on the **lab host** (`ops/oclab/onesrm-db-backup.sh`, `status.json` there), which this Prometheus cannot read. Dependency: a textfile exporter or pushgateway on the lab scraped from oclab, or a missed-ping monitor fed by the backup job. Do not add a rule against a file nothing exposes |
+| Needs a target | Staging availability | No `env="staging"` series exists. Dependency: a second target in the scrape pool, `METRICS_SECRET` injected into `onesrm-dev`, and `onesrm-obs-apply.sh` relaxed from its one-target assertion. Rule shape then: `up{job="onesrm",env="staging"} == 0`, never `absent()` |
+| Diagnostic only | `onesrm_helper_zip_total{outcome="partial"}`, `onesrm_faculty_refresh_total{stage}`, `onesrm_scope_call_duration_seconds` | A partial Helper archive and a slow SCOPE call are expected states with fallbacks; they stay on the dashboard |
+| Not enabled | Multi-window burn-rate paging | Traffic is too sparse for burn rates, and a paging SLO needs an independent destination so a dead Alertmanager cannot silence it |
+
+#### OneSRMAppTargetMissing
+
+No `up{job="onesrm",env="prod"}` series exists: the target was removed or
+renamed, or Prometheus loaded a config without it. The app may be healthy —
+this is blind monitoring. First action: `/targets` and the static config, not
+`docker ps`.
+
+#### OneSRMAppDown
+
+`up == 0` for 5m: the app is unreachable, crashing, or the mounted
+`metrics_token` no longer matches `METRICS_SECRET`. First action:
+`docker ps` + `docker logs onesrm`, then the token file.
+
+#### OneSRMPushTickStale
+
+No tick has completed for 10m. Read `onesrm_push_tick_last_invocation_timestamp_seconds`:
+also old means the caller never arrived (`/etc/cron.d/onesrm-push-tick`,
+`systemctl is-active cron`); fresh means ticks are being called and raising —
+read the app log. The cold-start value `0` is excluded on purpose.
+
+#### OneSRMPushNeverTicked
+
+No tick has EVER succeeded since this process started (`last_success` still 0
+after 30m; a deploy resets it, so the 30m is the grace). Every tick failed or
+none arrived authenticated. First action: `PUSH_TICK_SECRET` and the cron line,
+then the app log for raising ticks.
+
+#### OneSRMPushDeliveryNotReady
+
+`push_configured 1` but `push_ready 0`: the tick completes (dead-man green) and
+a reminder still cannot be delivered. First action: `PUSH_MODE`/`PUSH_DRY_RUN`
+and the VAPID vars in `/docker/onesrm/.env`. Only fires where push was set up.
+
+#### OneSRMPushModeMismatch
+
+`onesrm_push_mode{mode}` differs from `onesrm_push_expected_mode{mode}`. The
+series only exists when `PUSH_EXPECTED_MODE` is set, so the operator declared
+the intent. Fix `.env`, not the rule.
+
+#### OneSRMCollectorFailing
+
+`onesrm_collector_ok == 0` for 5m: the read-only sampler cannot read the DB, and
+every DB-derived gauge is absent (not zero). First action: check
+`/app/data/srm.db` exists and is readable; `/healthz` stays 200 through this.
+
+#### OneSRMCollectorNeverSampled
+
+The app target is up but `onesrm_collector_ok` does not exist: the sampler
+thread never produced a single sample, so every DB gauge is missing rather than
+zero. Gated on `up == 1`, so an app outage is not double-reported, and a fresh
+process is inside the 15m grace. First action: the `onesrm-db-collector`
+thread and the app log.
+
+#### OneSRMCollectorStalled
+
+`onesrm_collector_ok == 1` while the last success is over 10m old (30 missed
+20s samples): the sampler thread stopped, and every DB gauge is frozen at old
+values. A healthy zero is not this case, and a fresh process has no
+`last_success` series at all, so it does not fire. First action: restart the
+app, check the `onesrm-db-collector` thread.
+
+#### OneSRMSyncFailureRatioHigh
+
+>20% of completed syncs failing for 30m with at least 10 syncs in the hour. Read
+the `error=` label: `portal_cooldown`/`markup_changed` is portal-side,
+`bad_credentials` concentrated on one class is a user problem.
+
+#### OneSRMParseEmpty
+
+3+ parse-empty events in an hour: a markup change repeats on every sync, a
+single odd session does not. Read the `page=` label, then compare a probe
+capture against that page's parser. One isolated event is deliberately quiet.
+
+#### OneSRMSyncP95TooSlow
+
+p95 above the app's 90s bucket for an hour, on at least 10 observations.
+Sparse latency is not a page. Correlate with the syncs/min and lock-rejection
+panels; portal slowness or queueing.
+
+#### OneSRMScrapeLockRejectionsBurst
+
+More than 10 syncs refused in 15m, sustained 5m: the portal call holds the
+scrape lock long enough that users queue up. Check the sync p95 alert first.
+
+#### OneSRMPortalCooldownActive
+
+The cooldown has not cleared for 10m, so at least one retry of the first 5m
+step also failed. Check the portal itself and `onesrm.portal` log lines.
+
+#### OneSRMHttp5xxRatioHigh
+
+>5% 5xx on user-facing routes for 15m, on at least 20 requests. Probes are
+excluded from numerator and denominator. Find the route in the Errors panel,
+then the traceback in `docker logs onesrm`.
+
+#### OneSRMRouteLatencyDegraded
+
+A non-sync route's p95 above 5s for 30m, on at least 20 requests. `/api/refresh`
+and the probe routes are excluded; a slow page means a slow query, lock
+contention or an upstream timeout on that route.
+
+#### OneSRMWalGrowing
+
+The WAL held above 256MiB for an hour: checkpoints are not completing, usually
+a long-lived reader holding the snapshot. Find the stuck sync; the disk fills
+next.
+
+#### OneSRMRetentionNotPruning
+
+A retention-managed table above 500k rows for 2h. Both are pruned inside the
+every-minute push tick, so the prune step is failing — check the tick log.
+
 ### Independent checks (off-box probe and watchdog)
 
 Two paths exist so a dead OneSRM host still produces a page. Both are
@@ -873,7 +1024,8 @@ service — a dead-man endpoint that pages when the ping stops. A plain ntfy top
 only displays the pings; it is not an alarm on its own.
 
 **Three failures, three different pieces of evidence.** The app being unhealthy
-raises its own alert (`OneSRMAppDown`, `up{job="onesrm"} == 0` for 5m) and the
+raises its own alert (`OneSRMAppDown`, `up{job="onesrm",env="prod"} == 0` for
+5m; `OneSRMAppTargetMissing` covers the target vanishing outright) and the
 beats keep arriving, so a heartbeat gap is never how app failure shows up.
 Losing Alertmanager alone, or the whole box, stops the beats: no message is
 produced anywhere, and only the missed-ping service notices. Beats that stop
