@@ -703,7 +703,7 @@ def t_backup_check_and_last_good():
         st["ok"] = True
         st["last_success_at"] = "2099-01-01T00:00:00Z"
         json.dump(st, open(stp, "w", encoding="utf-8"))
-        env["MAX_AGE_HOURS"] = "0.001"
+        env["MAX_AGE_HOURS"] = "-1"   # deterministic: any snapshot age exceeds it
         r = subprocess.run(["bash", backup, "--check"], capture_output=True, text=True, env=env)
         assert r.returncode != 0, "--check trusted status.json over the artifact clock"
         assert "exceeds" in r.stdout, r.stdout
