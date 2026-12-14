@@ -407,6 +407,18 @@ def t_persist_returns_kept_columns():
         clocks = _clocks(netid)
         assert (clocks["marks_json"] == NEW_TS) is not expect_kept, clocks
         assert clocks["attendance_json"] == NEW_TS, clocks
+    # the LOGIN path (password set -> INSERT) creates the row, so it is the one
+    # that must stamp the clocks for a first-time account
+    res = {"ok": True, "data": {"courses": [{"code": "X"}], "monthly": [],
+                                "period": "Dec / 2026"},
+           "marks": [{"code": "K"}], "personal": {}, "subjects": {},
+           "portal_fees": [], "fetched": NEW_TS}
+    A.persist_sync("fb0120", res, password="pw")
+    row = _row("fb0120")
+    assert row["last_fetch"] == NEW_TS, row["last_fetch"]
+    clocks = _clocks("fb0120")
+    for col in ("attendance_json", "marks_json", "portal_fees_json"):
+        assert clocks.get(col) == NEW_TS, (col, clocks)
 
 
 # ── 14. closed vocabulary ───────────────────────────────────────────────
