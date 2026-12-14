@@ -153,6 +153,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq age
       - name: test_observability_assets (ops stack guard rails)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_observability_assets.py
+      - name: test_public_probe_fixture (real probe over a local TLS fixture)
+        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_public_probe_fixture.py
       # The config-only apply must fail safe: a rejected candidate leaves the
       # previous bundle active and verified. Runs the real script against a
       # throwaway root with stub docker/curl (no daemon, no network).
