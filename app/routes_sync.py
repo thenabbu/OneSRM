@@ -181,8 +181,7 @@ def _notify_exam_events(netid, events, conf=None, send_batch=None):
     for ev in events:
         for sub in subs:
             if conf["dry_run"] or (conf["allow"] and netid not in conf["allow"]):
-                log_with_kv(log_push, logging.INFO, "exam event held (dry-run/allowlist)",
-                            netid=netid, ev=ev["claim"])
+                log_with_kv(log_push, logging.INFO, "exam event held (dry-run/allowlist)", ev=ev["claim"])
                 continue
             if not push_store.claim_send(sub["id"], "event", 0, ev["claim"]):
                 continue  # already claimed for this device — at-most-once
@@ -217,7 +216,7 @@ def _notify_exam_events(netid, events, conf=None, send_batch=None):
             push_store.record_send_result(row_id, final, oc.get("http_status"))
             push_store.record_subscription_result(sub_row["id"], False, oc.get("http_status"))
             status = final
-        log_with_kv(log_push, logging.INFO, "exam event push", netid=netid,
+        log_with_kv(log_push, logging.INFO, "exam event push",
                     ev=job["claim"], http=oc.get("http_status"), status=status)
     return sent
 
@@ -361,8 +360,7 @@ def _merge_fetch_result(existing, res, netid=None):
     if preserved and netid:
         # visibility: a keep because the fresh payload was empty is otherwise
         # silent — the subjects wipe (R1) shipped with no trace in the logs
-        log_with_kv(log_auth, logging.INFO, "preserve kept stored data",
-                    netid=netid, columns=",".join(preserved))
+        log_with_kv(log_auth, logging.INFO, "preserve kept stored data", columns=",".join(preserved))
     return (personal_json, marks_json, subjects_json, exams_json, faculty_json,
             fb_open, exam_events, attendance_json, portal_fees_json, preserved)
 
@@ -557,7 +555,7 @@ def api_login():
     ip = _client_ip()
     login_t0 = time.monotonic()
     if not _admit_ip(ip):
-        log_with_kv(log_auth, logging.WARNING, "login ip limited", ip=ip)
+        log_with_kv(log_auth, logging.WARNING, "login ip limited")
         _op_done("login", "local_refusal", login_t0)
         return {"ok": False, "error": f"Too many login attempts from this device (10/hour). Try again in {_ip_retry_text(ip)}."}, 429
 
@@ -569,8 +567,7 @@ def api_login():
         bad = _scope_only_credential_check(netid, password)
         if bad:
             payload, status, outcome = bad
-            log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid,
-                        ip=ip, error="portal_off bad credential")
+            log_with_kv(log_auth, logging.WARNING, "login failed", error="portal_off bad credential")
             _track("login_fail", detail="portal_off_bad_cred", user=netid)
             _op_done("login", outcome, login_t0)
             return payload, status
@@ -587,7 +584,7 @@ def api_login():
         _charge_ip(ip)
     login_ms = int((time.monotonic() - login_t0) * 1000)
     if not res["ok"]:
-        log_with_kv(log_auth, logging.WARNING, "login failed", netid=netid, ip=ip,
+        log_with_kv(log_auth, logging.WARNING, "login failed",
                     error=res["error"][:80], duration_ms=login_ms)
         _track("login_fail", detail=res["error"][:60], user=netid)
         _op_done("login", _LOGIN_OUTCOME.get(res.get("kind"), "unclassified"), login_t0)
@@ -631,8 +628,7 @@ def api_login():
     # refresh. Mixing them averages a 3s refresh with a 40s cold login and
     # makes both numbers useless.
     log_with_kv(log_auth, logging.INFO,
-                "login ok (portal disabled)" if portal_off else "login ok",
-                netid=netid, ip=ip, duration_ms=login_ms,
+                "login ok (portal disabled)" if portal_off else "login ok", duration_ms=login_ms,
                 subjects=len(res.get("marks", [])))
     _track("login_ok", detail="portal_off" if portal_off else f"{login_ms}ms", user=netid)
     _op_done("login", "ok", login_t0)
@@ -725,8 +721,7 @@ def _cached_sync_answer(netid, window):
     if age is None or age >= window:
         return None
     metrics.inc("onesrm_sync_cached_total")
-    log_with_kv(log_auth, logging.INFO, "sync cached",
-                netid=netid, age_s=int(age), window_s=window)
+    log_with_kv(log_auth, logging.INFO, "sync cached", age_s=int(age), window_s=window)
     _track("sync_cached", user=netid)
     return {"ok": True, "cached": True, "age_s": int(age)}
 
@@ -773,7 +768,7 @@ def _refresh_core(netid, password, source="request"):
         waited = time.monotonic() - t_join
         # the wait for somebody else's sync, separate from the work it took
         metrics.observe("onesrm_refresh_lock_wait_seconds", waited)
-        log_with_kv(log_auth, logging.INFO, "sync joined", netid=netid,
+        log_with_kv(log_auth, logging.INFO, "sync joined",
                     waited_ms=int(waited * 1000),
                     outcome="shared" if shared else "timeout")
         if shared:
@@ -808,7 +803,7 @@ def _refresh_core(netid, password, source="request"):
             # audit 2026-09-30: refresh failures were invisible — prod 07:43 logged
             # only "status=503" with no reason anywhere, so the failure class could
             # not be diagnosed after the fact. Same KV line as /api/login.
-            log_with_kv(log_auth, logging.WARNING, "refresh failed", netid=netid,
+            log_with_kv(log_auth, logging.WARNING, "refresh failed",
                         error=res["error"][:80])
             _track("sync_fail", detail=res["error"][:60], user=netid)
             # a local refusal never reached the portal; anything else failed
@@ -873,12 +868,12 @@ def api_refresh():
     t0 = time.monotonic()
     row = user_password(netid)
     if not row:
-        log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="no_stored_creds")
+        log_with_kv(log_auth, logging.WARNING, "refresh blocked", reason="no_stored_creds")
         _op_done("refresh", "refused", t0)
         return {"ok": False, "error": "no stored creds"}, 401
     password = decrypt_pw(row["password"])  # audit: was plaintext, now Fernet
     if not password:
-        log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="unreadable_creds")
+        log_with_kv(log_auth, logging.WARNING, "refresh blocked", reason="unreadable_creds")
         _op_done("refresh", "refused", t0)
         return {"ok": False, "error": "stored credentials unreadable — log in again"}, 401
     return _refresh_core(netid, password)
@@ -959,14 +954,14 @@ def api_login_preflight():
         netid, ip,
         busy=_portal_cooldown_remaining() > 0 or _sync_queue_depth() > 0)
     if admission == "limited":
-        log_with_kv(log_auth, logging.WARNING, "preflight ip limited", netid=netid, ip=ip)
+        log_with_kv(log_auth, logging.WARNING, "preflight ip limited")
         return {"ok": False, "error": "rate"}, 429
     if admission == "cooldown":
         # identical response to a fresh start — no per-netid discriminator
         # leaks to an unauthenticated caller (audit run-1 #14)
         return {"ok": True}
     if admission == "busy":
-        log_with_kv(log_auth, logging.WARNING, "preflight busy", netid=netid, ip=ip)
+        log_with_kv(log_auth, logging.WARNING, "preflight busy")
         return {"ok": False, "error": "portal busy"}, 503
     if not _check_portal_budget(ip, bucket="preflight"):  # audit: aggregate egress cap (takes _rate_lock — must run outside the admission above)
         return {"ok": False, "error": "rate"}, 429
@@ -977,7 +972,7 @@ def api_login_preflight():
         return {"ok": False, "error": "rate"}, 429
     threading.Thread(target=_run_preflight, args=(netid,), daemon=True,
                      name="srm-preflight").start()
-    log_with_kv(log_auth, logging.DEBUG, "preflight start", netid=netid, ip=ip)
+    log_with_kv(log_auth, logging.DEBUG, "preflight start")
     return {"ok": True}
 
 def api_login_progress():
