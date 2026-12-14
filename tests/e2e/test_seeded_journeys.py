@@ -227,6 +227,8 @@ def main():
         page.evaluate("() => localStorage.setItem('attView', 'table')")
         page.reload(wait_until="networkidle")
         page.evaluate(HOOK)
+        state0 = page.evaluate("""() => fetch('/api/scope/status')
+            .then(r => r.json()).then(d => d.state)""")
         check("the shell renders for the signed-in student",
               page.evaluate("() => document.body.dataset.netid") == "zz9999",
               page.evaluate("() => document.body.outerHTML.slice(0, 80)"))
@@ -391,10 +393,10 @@ def main():
         print("\n── 7. egress and page health")
         check("no request tried to leave the origin", not offsite, str(offsite[:3]))
         check("zero uncaught page exceptions", not page_errors, "; ".join(page_errors[:2]))
-        check("the server owes no sync at the end (nothing was armed by this run)",
+        check("this run armed no new sync (the state word did not move, nothing in flight)",
               page.evaluate("""() => fetch('/api/scope/status')
-                  .then(r => r.json()).then(d => d.state)""") in ("complete", "off"),
-              "state from /api/scope/status")
+                  .then(r => r.json()).then(d => d.state)""") == state0 != "running",
+              f"before={state0} after=this check's fetch")
 
         browser.close()
 
