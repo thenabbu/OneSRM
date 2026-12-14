@@ -436,3 +436,19 @@ def m021_faculty(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS faculty_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL DEFAULT '')""")
+
+
+@migration(version=23, description="feature_clocks_json on users (when each served payload last materialized from fresh portal data)")
+def m023_feature_clocks(conn):
+    # Per-feature materialization clock. `last_fetch` is the sync's own commit
+    # time, so a sync that KEPT stored marks (preserve-if-empty) advanced it
+    # while the served marks stayed days old - the served freshness was a lie.
+    # One JSON object {"attendance_json": ts, "marks_json": ts,
+    # "portal_fees_json": ts}, advanced only for the columns this sync wrote
+    # from fresh data. A row written before this migration has '{}', which the
+    # readers report as `unknown` - never backfilled from a guess.
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN feature_clocks_json TEXT NOT NULL DEFAULT '{}'")
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e):
+            raise

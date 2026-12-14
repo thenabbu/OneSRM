@@ -172,6 +172,81 @@ def _push_tick_last_ok_ts():
 metrics.gauge("onesrm_push_tick_last_success_timestamp_seconds", _push_tick_last_ok_ts)
 
 
+# ── push pipeline readiness / last-tick answers ───────────────────────────
+# The dead-man gauge above only says "a tick completed". These split the rest
+# of the questions an operator actually asks: did the scheduler CALL (auth
+# included)? is the configured mode the one ops expects? can delivery happen
+# at all? was anything due? what happened to it? Every series is derived from
+# env or from the last COMPLETED tick — no netid, host, endpoint or content.
+#
+# producers: the route handler stamps the invocation; _run_tick writes the
+# stats snapshot; push_send._record owns provider acceptance (send_total).
+_PUSH_TICK_LAST_INVOCATION = {"ts": 0.0}
+_PUSH_TICK_LAST = {"stats": {}}
+_PUSH_TICK_STATES = ("due", "claimed", "sent", "failed", "dead", "held",
+                     "audited", "skipped_deadline", "orphaned")
+
+
+def _push_tick_last_invocation_ts():
+    return _PUSH_TICK_LAST_INVOCATION["ts"]
+
+
+def _push_conf_now():
+    """The live push config, read at scrape time (late import avoids a cycle:
+    routes_push imports this module at load)."""
+    from .routes_push import _push_conf
+    return _push_conf()
+
+
+def _push_mode_now():
+    c = _push_conf_now()
+    return "off" if not c["enabled"] else ("dry-run" if c["dry_run"] else "live")
+
+
+def _push_tick_items():
+    st = _PUSH_TICK_LAST["stats"]
+    if not st:
+        return None      # no completed tick yet: no series, not a row of zeros
+    return [((("state", k),), st.get(k, 0)) for k in _PUSH_TICK_STATES]
+
+
+def _push_mode_series():
+    return [((("mode", _push_mode_now()),), 1)]
+
+
+def _push_expected_series():
+    from .routes_push import _expected_mode
+    want = _expected_mode()
+    return [((("mode", want),), 1)] if want else None
+
+
+def _push_mode_mismatch_series():
+    from .routes_push import _expected_mode
+    want = _expected_mode()
+    if not want:
+        return None      # nobody declared an intent: no match/mismatch claim
+    return [((), 0 if want == _push_mode_now() else 1)]
+
+
+def _push_configured():
+    return 1.0 if _push_conf_now()["configured"] else 0.0
+
+
+def _push_ready():
+    """Delivery is possible right now: live mode AND VAPID keys present."""
+    c = _push_conf_now()
+    return 1.0 if c["enabled"] and not c["dry_run"] and c["configured"] else 0.0
+
+
+metrics.gauge("onesrm_push_tick_last_invocation_timestamp_seconds", _push_tick_last_invocation_ts)
+metrics.gauge("onesrm_push_configured", _push_configured)
+metrics.gauge("onesrm_push_ready", _push_ready)
+metrics.gauge_family("onesrm_push_mode", _push_mode_series)
+metrics.gauge_family("onesrm_push_expected_mode", _push_expected_series)
+metrics.gauge_family("onesrm_push_mode_mismatch", _push_mode_mismatch_series)
+metrics.gauge_family("onesrm_push_tick_items", _push_tick_items)
+
+
 # ── DB collector: ONE sampled snapshot, rendered read-only ────────────────
 # GET /internal/metrics must not touch SQLite (plan 4.1): a scrape reads the
 # last snapshot this sampler produced. One short-lived connection per sample
@@ -192,15 +267,15 @@ _LAST_SCRAPE = {"size": 0.0}
 
 
 def _sample_db():
-    """Every DB-derived value over ONE connection. Raises when unreadable."""
-    path = dbmod._db_path()
-    # sqlite3.connect() CREATES an empty file at a missing path. The collector
-    # must never do that: the empty file then makes /healthz answer 200 again
-    # and the outage this exporter exists to report disappears.
-    if not os.path.isfile(path):
-        raise FileNotFoundError(path)
+    """Every DB-derived value over ONE read-only connection. Raises when the DB
+    is unreadable."""
+    # connect() is for writers: it CREATES a missing file (which hides the
+    # outage this exporter exists to report) and sets journal_mode on every
+    # open. A sampler must do neither, so it opens read-only — that is what
+    # makes the vanished-before-open race safe, with no isfile() pre-check
+    # (checking then opening was itself the race).
     with dbmod.suppress_query_metrics():
-        c = dbmod.connect(timeout=COLLECTOR_TIMEOUT_S)
+        c = dbmod.connect_ro(timeout=COLLECTOR_TIMEOUT_S)
         try:
             values = {name: float(fn(c)) for name, fn in _DB_GAUGES}
             family = _activity_by_hour(c)
