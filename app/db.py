@@ -32,6 +32,7 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from flask import current_app, g, has_app_context, has_request_context
 
@@ -142,6 +143,28 @@ def connect(timeout=None):
                     _journal_mode, mode)
     if _journal_mode == "wal":
         c.execute("PRAGMA synchronous=NORMAL")  # WAL-safe durability trade
+    return c
+
+
+def connect_ro(path=None, timeout=None):
+    """A READ-ONLY connection: opens an existing file, never creates one, and
+    never sets journal mode — both of which connect() does on purpose.
+
+    The metrics sampler samples a LIVE DB, so `immutable=1` is wrong here: it
+    tells SQLite the file cannot change and hides every commit after the open.
+    `mode=ro` keeps the WAL contract instead — it joins the live -shm sidecar
+    and sees committed rows, never the writer's in-flight ones. It works in
+    every supported journal mode (delete/truncate/persist/wal).
+
+    A missing file raises OperationalError instead of being created, which is
+    the point: an empty DB would make /healthz answer 200 again and hide the
+    outage. `timeout` is the per-statement lock wait (the sampler passes 2s)."""
+    p = _db_path() if path is None else path
+    wait = SQLITE_TIMEOUT_SECS if timeout is None else timeout
+    c = sqlite3.connect(Path(os.path.abspath(p)).as_uri() + "?mode=ro",
+                        uri=True, timeout=wait, factory=_TimedConnection)
+    c.row_factory = sqlite3.Row
+    c.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
     return c
 
 
@@ -267,14 +290,15 @@ def user_dashboard(netid):
     query too (app/views/profile.py)."""
     return _read("SELECT attendance_json, last_fetch, personal_details_json, "
                  "exam_schedule_json, marks_json, faculty_map_json, fb_open, "
-                 "scope_json "
+                 "scope_json, feature_clocks_json "
                  "FROM users WHERE netid=?", (netid,), one=True)
 
 
 def user_sync_state(netid):
     """persist_sync's pre-merge read (the columns _merge_fetch_result keys)."""
     return _read("SELECT personal_details_json, subjects_json, exam_schedule_json, "
-                 "marks_json, faculty_map_json, fb_open, attendance_json, portal_fees_json "
+                 "marks_json, faculty_map_json, fb_open, attendance_json, "
+                 "portal_fees_json, feature_clocks_json "
                  "FROM users WHERE netid=?", (netid,), one=True)
 
 
@@ -285,10 +309,14 @@ def user_portal_fees(netid):
 
 def write_user_sync(netid, pw_blob, attendance_json, fetched, personal_json,
                     marks_json, subjects_json, exams_json, faculty_json, fb_open,
-                    portal_fees_json="[]"):
+                    portal_fees_json="[]", clocks_json=None):
     """The users upsert persist_sync runs: pw_blob None = refresh (UPDATE in
     place, stored password untouched); set = login (INSERT ... ON CONFLICT:
     first fetch creates the row, later logins rotate the stored password).
+
+    `clocks_json` is the per-feature materialization clock (m023). None means
+    "this write is not a sync, leave the clocks alone" - a seeded or
+    back-filled row keeps reporting `unknown` instead of inheriting a stamp.
 
     photo_b64 dropped: write-only since photo scraping was removed Sep 25 2026.
     audit run-1: attendance goes through the preserve merge (was
@@ -296,20 +324,35 @@ def write_user_sync(netid, pw_blob, attendance_json, fetched, personal_json,
     subjects_json was ALSO discarded here despite the merge (R1)."""
     with transaction() as c:
         if pw_blob is None:
-            c.execute("UPDATE users SET attendance_json=?, last_fetch=?, "
-                      "personal_details_json=?, marks_json=?, subjects_json=?, "
-                      "exam_schedule_json=?, faculty_map_json=?, fb_open=?, "
-                      "portal_fees_json=? WHERE netid=?",
-                      (attendance_json, fetched, personal_json, marks_json,
-                       subjects_json, exams_json, faculty_json, fb_open,
-                       portal_fees_json, netid))
+            sets = ("attendance_json=?, last_fetch=?, personal_details_json=?, "
+                    "marks_json=?, subjects_json=?, exam_schedule_json=?, "
+                    "faculty_map_json=?, fb_open=?, portal_fees_json=?")
+            vals = [attendance_json, fetched, personal_json, marks_json,
+                    subjects_json, exams_json, faculty_json, fb_open,
+                    portal_fees_json]
+            if clocks_json is not None:
+                sets += ", feature_clocks_json=?"
+                vals.append(clocks_json)
+            c.execute(f"UPDATE users SET {sets} WHERE netid=?", (*vals, netid))
         else:
-            c.execute("INSERT INTO users(netid,password,attendance_json,last_fetch,personal_details_json,marks_json,subjects_json,exam_schedule_json,faculty_map_json,fb_open,portal_fees_json) VALUES(?,?,?,?,?,?,?,?,?,?,?) "
-                      "ON CONFLICT(netid) DO UPDATE SET password=excluded.password, attendance_json=excluded.attendance_json, marks_json=excluded.marks_json, subjects_json=excluded.subjects_json, "
-                      "last_fetch=excluded.last_fetch, personal_details_json=excluded.personal_details_json, exam_schedule_json=excluded.exam_schedule_json, faculty_map_json=excluded.faculty_map_json, fb_open=excluded.fb_open, portal_fees_json=excluded.portal_fees_json",
-                      (netid, pw_blob, attendance_json, fetched, personal_json,
-                       marks_json, subjects_json, exams_json, faculty_json, fb_open,
-                       portal_fees_json))
+            cols = ("netid,password,attendance_json,last_fetch,personal_details_json,"
+                    "marks_json,subjects_json,exam_schedule_json,faculty_map_json,"
+                    "fb_open,portal_fees_json")
+            vals = [netid, pw_blob, attendance_json, fetched, personal_json,
+                    marks_json, subjects_json, exams_json, faculty_json, fb_open,
+                    portal_fees_json]
+            upd = ("password=excluded.password, attendance_json=excluded.attendance_json, "
+                   "marks_json=excluded.marks_json, subjects_json=excluded.subjects_json, "
+                   "last_fetch=excluded.last_fetch, personal_details_json=excluded.personal_details_json, "
+                   "exam_schedule_json=excluded.exam_schedule_json, faculty_map_json=excluded.faculty_map_json, "
+                   "fb_open=excluded.fb_open, portal_fees_json=excluded.portal_fees_json")
+            if clocks_json is not None:
+                cols += ",feature_clocks_json"
+                vals.append(clocks_json)
+                upd += ", feature_clocks_json=excluded.feature_clocks_json"
+            marks = ",".join("?" * len(vals))
+            c.execute(f"INSERT INTO users({cols}) VALUES({marks}) "
+                      f"ON CONFLICT(netid) DO UPDATE SET {upd}", vals)
 
 
 def ensure_user_row(netid, pw_blob):
