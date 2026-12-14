@@ -104,7 +104,37 @@ def rules(*groups):
         sys.exit(f"rules not healthy: {bad[:3]}")
 
 
-{"targets": targets, "rules": rules}[sys.argv[1]](*sys.argv[2:])
+def grafana_health():
+    d = _json()
+    if d.get("database") != "ok":
+        sys.exit(f"/api/health reports database={d.get('database')!r}")
+
+
+def grafana_datasource(uid):
+    d = _json()
+    if d.get("uid") != uid:
+        sys.exit(f"datasource uid is {d.get('uid')!r}, expected {uid!r}")
+    if d.get("type") != "prometheus":
+        sys.exit(f"datasource {uid!r} has type {d.get('type')!r}, expected 'prometheus'")
+
+
+def grafana_dashboard(uid):
+    d = _json()
+    got = (d.get("dashboard") or {}).get("uid")
+    if got != uid:
+        sys.exit(f"dashboard uid is {got!r}, expected {uid!r}")
+
+
+def _json():
+    try:
+        return json.load(sys.stdin)
+    except Exception as e:
+        sys.exit(f"unreadable Grafana API response: {e}")
+
+
+{"targets": targets, "rules": rules, "grafana-health": grafana_health,
+ "grafana-datasource": grafana_datasource,
+ "grafana-dashboard": grafana_dashboard}[sys.argv[1]](*sys.argv[2:])
 PY
 
 # 2. Fetch and validate the candidate BEFORE any live file is touched.
@@ -187,16 +217,16 @@ grafana_get() {  # $1 = API path
 grafana_provisioned() {  # $1 = datasource uid, $2 = dashboard uid
   local body hint="a 401 means the secret-file admin password is stale"
   body=$(grafana_get /api/health) || { gerr="/api/health did not answer"; return 1; }
-  case "$body" in *'"database":"ok"'*) ;; *) gerr="/api/health says: $body"; return 1 ;; esac
+  printf '%s' "$body" | python3 "$TMP/probe.py" grafana-health 2>"$TMP/probe.err" \
+    || { gerr=$(cat "$TMP/probe.err"); return 1; }
   body=$(grafana_get "/api/datasources/uid/$1") \
     || { gerr="GET /api/datasources/uid/$1 failed, datasource not provisioned ($hint)"; return 1; }
-  case "$body" in
-    *'"type":"prometheus"'*) ;;
-    *) gerr="datasource '$1' is not prometheus: $body"; return 1 ;;
-  esac
+  printf '%s' "$body" | python3 "$TMP/probe.py" grafana-datasource "$1" 2>"$TMP/probe.err" \
+    || { gerr=$(cat "$TMP/probe.err"); return 1; }
   body=$(grafana_get "/api/dashboards/uid/$2") \
     || { gerr="GET /api/dashboards/uid/$2 failed, dashboard not provisioned ($hint)"; return 1; }
-  case "$body" in *"\"uid\":\"$2\""*) ;; *) gerr="dashboard uid '$2' missing from: $body"; return 1 ;; esac
+  printf '%s' "$body" | python3 "$TMP/probe.py" grafana-dashboard "$2" 2>"$TMP/probe.err" \
+    || { gerr=$(cat "$TMP/probe.err"); return 1; }
 }
 
 tree_sha() {  # content+name hash of one dir, order-stable
