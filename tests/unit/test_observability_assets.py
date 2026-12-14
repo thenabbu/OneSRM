@@ -465,7 +465,7 @@ def t_shell_scripts_parse():
         assert p.returncode == 0, f"{rel}: bash -n failed: {p.stderr.strip()}"
 
 
-# ── 16. backup + restore-drill scripts exist, parse, carry no key material ─
+# ── 16. backup + restore-drill scripts exist, parse, carry no key material ──
 def t_backup_and_drill_scripts():
     import subprocess
     for rel in ("ops/oclab/onesrm-db-backup.sh", "ops/oclab/onesrm-db-restore-drill.sh"):
@@ -476,89 +476,128 @@ def t_backup_and_drill_scripts():
         assert os.access(path, os.X_OK), f"{rel} is not executable"
 
 
-# ── 17. the backup key is only ever read from a file, never inline ────────
-def t_backup_key_hygiene():
+def age_tools():
+    import shutil
+    age = os.environ.get("AGE_BIN") or shutil.which("age")
+    keygen = os.environ.get("AGE_KEYGEN_BIN") or shutil.which("age-keygen")
+    assert age and keygen, ("age/age-keygen not installed; CI installs the distro "
+                            "package and local gates use AGE_BIN/AGE_KEYGEN_BIN")
+    return age, keygen
+
+
+def run_selftest(dest, rec, extra=None):
+    import subprocess
+    age, keygen = age_tools()
+    env = dict(os.environ, SELFTEST_DEST=dest, SELFTEST_RECOVERY=rec,
+               AGE_BIN=age, AGE_KEYGEN_BIN=keygen, **(extra or {}))
+    return subprocess.run(["bash", os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh"), "--selftest"],
+                          capture_output=True, text=True, env=env, timeout=300)
+
+
+def only_artifact(dest):
+    import glob
+    arts = glob.glob(os.path.join(dest, "srm-*.db.age"))
+    assert len(arts) == 1, f"expected exactly one .db.age artifact, found {arts}"
+    return arts[0]
+
+
+# ── 17. the age identity is only ever read from a file, never inline ──────
+def t_backup_identity_hygiene():
     text = oclab_rd("onesrm-db-backup.sh")
-    passes = re.findall(r"-pass\s+(\S+)", text)
-    assert passes, "backup script passes no key to openssl at all"
-    for p in passes:
-        assert p.startswith("file:"), f"inline passphrase instead of a key file: -pass {p}"
-    assert "BACKUP_KEY_FILE" in text, "no BACKUP_KEY_FILE override"
-    assert "chmod 600" in text, "the key file mode is never enforced"
-    assert "BEGIN" not in text, "a PEM/private-key block is committed in the script"
-    assert not re.search(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", text), \
-        "64-hex literal (key-shaped) committed in the script"
+    assert "BACKUP_IDENTITY_FILE" in text, "no BACKUP_IDENTITY_FILE override"
+    assert '"$AGE_KEYGEN" -y' in text, "the recipient is not derived from the identity"
+    assert "chmod 600" in text, "the identity file mode is never enforced"
+    assert "AGE-SECRET-KEY" not in text, "an age private key block is committed in the script"
+    assert not re.search(r"age1[0-9a-z]{20,}", text), "an age recipient literal is committed"
+    assert "RECOVERY_DIR" in text, "the recovery location has no name"
 
 
-# ── 18. runbook documents key locality, schedule and the drill ────────────
+# ── 18. runbook documents the identity, schedule, clocks and drill ────────
 def t_runbook_backup_and_drill():
     text = rd("docs/runbook.md")
     for anchor in ("onesrm-db-backup.sh", "onesrm-db-restore-drill.sh",
-                   "openssl rand -hex 32", "04:15", "status.json",
-                   "last_success_at", "drill-status.json", "systemctl list-timers"):
+                   "age-keygen", "age1", "/opt/data/recovery/onesrm",
+                   ".db.age", "04:15", "status.json", "state.json",
+                   "last_success_at", "snapshot_age_s", "drill-status.json",
+                   "--check", "MAX_AGE_HOURS", "complete: true",
+                   "systemctl list-timers"):
         assert anchor in text, f"runbook does not document {anchor!r}"
     assert re.search(r"copy lives outside this host", text), \
-        "the off-host key copy (password manager) is not documented"
+        "the off-host identity copy is not documented"
     assert "A local file alone never counts as remote success" in text, \
         "runbook does not state that a local artifact is not a backup"
     assert "hermes cron list" in text and "13d03e073334" in text, \
         "runbook does not name the live 04:15 scheduler (Hermes cron 13d03e073334)"
     assert "Nothing schedules" not in text and "proposed slot" not in text, \
         "runbook claims nothing schedules the backup, but job 13d03e073334 does"
-    assert "none survives on the lab" not in text, \
-        "runbook repeats the false 'no plaintext on the VPS' claim"
+    assert "separate design change" not in text, \
+        "runbook still calls source-side encryption a future change"
 
 
-# ── 19. backup --selftest: encrypt -> manifest -> decrypt on a fixture ────
+# ── 19. backup --selftest: WAL fixture -> age -> manifest -> decrypt ──────
 def t_backup_selftest_runs():
-    import hashlib, subprocess, tempfile, sqlite3
+    import hashlib, shutil, sqlite3, subprocess, tempfile
+    age, _ = age_tools()
     with tempfile.TemporaryDirectory() as td:
-        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
-        env = dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=key)
-        r = subprocess.run(["bash", os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh"), "--selftest"],
-                           capture_output=True, text=True, env=env, timeout=300)
+        dest, rec = os.path.join(td, "dest"), os.path.join(td, "recovery")
+        r = run_selftest(dest, rec)
         assert r.returncode == 0, f"selftest exit {r.returncode}: {r.stderr[-600:]}"
-        enc = [f for f in os.listdir(dest) if f.endswith(".db.enc")]
-        assert len(enc) == 1, f"expected exactly one artifact, found {enc}"
-        art = os.path.join(dest, enc[0])
+        art = only_artifact(dest)
         man = json.load(open(art + ".manifest.json", encoding="utf-8"))
-        for field in ("captured_at", "source", "app_revision", "schema_version",
-                      "plaintext_sha256", "ciphertext_sha256", "plaintext_bytes",
-                      "ciphertext_bytes", "key_id"):
+        for field in ("captured_at", "published_at", "source", "app_revision",
+                      "schema_version", "plaintext_sha256", "ciphertext_sha256",
+                      "plaintext_bytes", "ciphertext_bytes", "recipient",
+                      "recipient_id", "users", "faculty_rows", "helper_rows",
+                      "journal_mode", "complete", "format"):
             assert man.get(field) not in (None, ""), f"manifest missing {field}"
-        assert man["schema_version"] == 22, f"fixture schema drifted: {man['schema_version']}"
+        assert man["complete"] is True and man["format"] == "age-x25519-v1", man
+        assert man["schema_version"] == 22 and man["users"] == 2, man
+        assert man["faculty_rows"] == 1 and man["helper_rows"] == 1, man
+        assert man["journal_mode"] == "wal", f"fixture is not WAL: {man['journal_mode']}"
+        assert man["recipient"].startswith("age1"), man["recipient"]
         assert man["ciphertext_sha256"] == hashlib.sha256(open(art, "rb").read()).hexdigest(), \
             "manifest ciphertext sha256 does not match the artifact"
         st = json.load(open(os.path.join(dest, "status.json"), encoding="utf-8"))
         assert st["ok"] is True and st["sha256"] == man["ciphertext_sha256"] \
             and st["bytes"] == man["ciphertext_bytes"], f"status.json disagrees with the artifact: {st}"
+        assert st["last_success_at"] == man["published_at"], st
+        assert isinstance(st["snapshot_age_s"], int), st
+        state = json.load(open(os.path.join(dest, "state.json"), encoding="utf-8"))
+        assert state["artifact"] == art and state["last_success_at"] == man["published_at"], state
+        # decrypt with the separately held identity; the artifact is authenticated
         db = os.path.join(td, "out.db")
-        subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
-                        "-pass", f"file:{key}", "-in", art, "-out", db], check=True,
-                       capture_output=True)
+        subprocess.run([age, "-d", "-i", os.path.join(rec, "backup.agekey"),
+                        "-o", db, art], check=True, capture_output=True)
         assert hashlib.sha256(open(db, "rb").read()).hexdigest() == man["plaintext_sha256"], \
             "decrypted bytes do not match the manifest plaintext sha256"
         c = sqlite3.connect(db)
         assert c.execute("pragma integrity_check").fetchone()[0] == "ok"
-        assert c.execute("select count(*) from users").fetchone()[0] == 1
+        assert c.execute("select count(*) from users").fetchone()[0] == 2
+        assert c.execute("select count(*) from faculty").fetchone()[0] == 1
+        assert c.execute("select count(*) from helper_cache").fetchone()[0] == 1
 
 
-# ── 20. drill passes a real artifact and rejects a tampered one ───────────
+# ── 20. drill passes a real artifact and rejects tampered / orphan ones ───
 def t_restore_drill_runs():
     import shutil, subprocess, tempfile
+    age, _ = age_tools()
     drill = os.path.join(REPO, "ops/oclab/onesrm-db-restore-drill.sh")
     with tempfile.TemporaryDirectory() as td:
-        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
-        subprocess.run(["bash", os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh"), "--selftest"],
-                       check=True, capture_output=True, timeout=300,
-                       env=dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=key))
-        art = os.path.join(dest, [f for f in os.listdir(dest) if f.endswith(".db.enc")][0])
-        env = dict(os.environ, BACKUP_KEY_FILE=key)
+        dest, rec = os.path.join(td, "dest"), os.path.join(td, "recovery")
+        assert run_selftest(dest, rec).returncode == 0
+        art = only_artifact(dest)
+        env = dict(os.environ, BACKUP_IDENTITY_FILE=os.path.join(rec, "backup.agekey"),
+                   AGE_BIN=age)
         r = subprocess.run(["bash", drill, art, "--no-boot"], capture_output=True,
                            text=True, env=env, timeout=300)
         assert r.returncode == 0, f"drill exit {r.returncode}: {(r.stderr or r.stdout)[-600:]}"
         assert "DRILL PASS" in r.stdout, f"drill printed no PASS: {r.stdout[-400:]}"
-        bad = os.path.join(td, "bad.db.enc")
+        st = json.load(open(art + ".drill-status.json", encoding="utf-8"))
+        for field in ("attempt_at", "ok", "duration_s", "snapshot_age_s",
+                      "last_success_at", "artifact", "error"):
+            assert field in st, f"drill status missing {field}: {st}"
+        assert st["ok"] is True and st["last_success_at"] == st["attempt_at"], st
+        bad = os.path.join(td, "bad.db.age")
         data = bytearray(open(art, "rb").read())
         data[100] ^= 0xFF
         open(bad, "wb").write(data)
@@ -568,123 +607,125 @@ def t_restore_drill_runs():
         assert r2.returncode != 0, "drill accepted a tampered artifact"
         assert "tampered" in (r2.stderr + r2.stdout), \
             f"drill failed a tampered artifact for the wrong reason: {(r2.stderr or r2.stdout)[-400:]}"
+        # an artifact with no manifest is a killed publication, not a restore point
+        orphan = os.path.join(td, "orphan.db.age")
+        shutil.copyfile(art, orphan)
+        r3 = subprocess.run(["bash", drill, orphan, "--no-boot"], capture_output=True,
+                            text=True, env=env, timeout=300)
+        assert r3.returncode != 0 and "manifest missing" in (r3.stderr + r3.stdout), \
+            (r3.stderr or r3.stdout)[-400:]
 
 
-# ── 21. a failed run records the real cause, not the cleanup ssh's exit ───
+# ── 21. a failed run records the real cause and keeps the clock ───────────
 def t_backup_status_real_error():
     import subprocess, tempfile
     backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
     with tempfile.TemporaryDirectory() as td:
         env = dict(os.environ, BACKUP_DEST=os.path.join(td, "dest"),
-                   BACKUP_KEY_FILE=os.path.join(td, "absent.key"),
+                   BACKUP_IDENTITY_FILE=os.path.join(td, "absent.agekey"),
                    ONESRM_REMOTE="127.0.0.1")
         r = subprocess.run(["bash", backup], capture_output=True, text=True,
                            env=env, timeout=120)
-        assert r.returncode != 0, "a missing key must fail the run"
+        assert r.returncode != 0, "a missing identity must fail the run"
         st = json.load(open(os.path.join(td, "dest", "status.json"), encoding="utf-8"))
         err = st["error"] or ""
         assert st["ok"] is False, f"status says ok on a failed run: {st}"
-        assert "key file" in err, f"status lost the real cause: {err!r}"
+        assert "identity file" in err, f"status lost the real cause: {err!r}"
         assert "failed" not in err, \
-            f"status carries the cleanup ssh's ERR-trap text, not the cause: {err!r}"
+            f"status carries a trap line instead of the cause: {err!r}"
 
 
-# ── 22. garbage keys are refused and a rotation is explicit ───────────────
-def t_backup_key_shape_and_rotation():
-    import hashlib, secrets, subprocess, tempfile
-    backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
-
-    def run(dest, keyfile, extra=None):
-        env = dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=keyfile, **(extra or {}))
-        return subprocess.run(["bash", backup, "--selftest"], capture_output=True,
-                              text=True, env=env, timeout=300)
-
+# ── 22. a replaced identity stops the run until rotation is explicit ──────
+def t_backup_identity_rotation():
+    import tempfile
     with tempfile.TemporaryDirectory() as td:
-        dest, keyfile = os.path.join(td, "dest"), os.path.join(td, "key")
-        r = run(dest, keyfile)
-        assert r.returncode == 0, f"selftest exit {r.returncode}: {r.stderr[-600:]}"
-        # 64 bytes that are not hex: aes-256-cbc would encrypt with it happily
-        with open(keyfile, "w", encoding="utf-8") as f:
-            f.write("z" * 64)
-        os.chmod(keyfile, 0o600)
-        r = run(dest, keyfile)
-        assert r.returncode != 0, "a garbage key was accepted"
-        assert "64 hex" in (r.stderr + r.stdout), r.stderr[-400:]
-        # a different but valid key must stop the run until rotation is deliberate
-        new = secrets.token_hex(32)
-        with open(keyfile, "w", encoding="utf-8") as f:
-            f.write(new + "\n")
-        r = run(dest, keyfile)
-        assert r.returncode != 0, "a rotated key was accepted without ALLOW_KEY_ROTATION=1"
-        assert "key_id changed" in r.stderr, r.stderr[-400:]
-        r = run(dest, keyfile, {"ALLOW_KEY_ROTATION": "1"})
-        assert r.returncode == 0, f"ALLOW_KEY_ROTATION=1 did not allow it: {r.stderr[-600:]}"
+        dest = os.path.join(td, "dest")
+        r = run_selftest(dest, os.path.join(td, "rec1"))
+        assert r.returncode == 0, f"first selftest exit {r.returncode}: {r.stderr[-600:]}"
+        first = json.load(open(os.path.join(dest, "state.json"), encoding="utf-8"))
+        # a different recovery dir means a different identity, which cannot read
+        # the existing artifact; the run must refuse unless rotation is deliberate
+        os.remove(os.path.join(dest, "state.json"))
+        r = run_selftest(dest, os.path.join(td, "rec2"))
+        assert r.returncode != 0, "a replaced identity was accepted without ALLOW_KEY_ROTATION=1"
+        assert "recipient changed" in r.stderr, r.stderr[-400:]
+        assert only_artifact(dest), "the previous good artifact was removed"
         st = json.load(open(os.path.join(dest, "status.json"), encoding="utf-8"))
-        assert st["key_id"] == hashlib.sha256(open(keyfile, "rb").read()).hexdigest(), \
-            f"status key_id does not identify the key in use: {st['key_id']}"
+        assert st["ok"] is False and st["last_success_at"] == first["last_success_at"], st
+        r = run_selftest(dest, os.path.join(td, "rec2"), {"ALLOW_KEY_ROTATION": "1"})
+        assert r.returncode == 0, f"ALLOW_KEY_ROTATION=1 did not allow it: {r.stderr[-600:]}"
 
 
-# ── 23. a failed run leaves no ciphertext .part behind ────────────────────
+# ── 23. a failed run leaves no ciphertext or .part behind ─────────────────
 def t_backup_no_part_leftover():
-    import secrets, shutil, subprocess, tempfile
+    import os as _os, shutil, subprocess, tempfile
     backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
+    age, keygen = age_tools()
     with tempfile.TemporaryDirectory() as td:
         bindir = os.path.join(td, "bin")
-        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
-        os.makedirs(bindir)
-        # a valid key, so the stub breaks at `enc` and not at key generation
-        with open(key, "w", encoding="utf-8") as f:
-            f.write(secrets.token_hex(32) + "\n")
-        os.chmod(key, 0o600)
-        stub = os.path.join(bindir, "openssl")
+        dest, rec = os.path.join(td, "dest"), os.path.join(td, "recovery")
+        _os.makedirs(bindir)
+        stub = os.path.join(bindir, "age")
         with open(stub, "w", encoding="utf-8") as f:
-            f.write('#!/bin/sh\ncase "$1" in version) exec %s "$@" ;; esac\n'
-                    "echo 'stub refusing' >&2\nexit 1\n" % shutil.which("openssl"))
-        os.chmod(stub, 0o755)
+            f.write('#!/bin/sh\ncase "$1" in --version) exec %s "$@" ;; esac\n'
+                    "echo 'stub refusing' >&2\nexit 1\n" % age)
+        _os.chmod(stub, 0o755)
         env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
-                   SELFTEST_DEST=dest, SELFTEST_KEY=key)
+                   SELFTEST_DEST=dest, SELFTEST_RECOVERY=rec,
+                   AGE_BIN="age", AGE_KEYGEN_BIN=keygen)
         r = subprocess.run(["bash", backup, "--selftest"], capture_output=True,
                            text=True, env=env, timeout=120)
         assert r.returncode != 0, "the stub cannot encrypt, so the run must fail"
-        left = [f for f in os.listdir(dest) if f.endswith(".part")]
-        assert not left, f"failed run left ciphertext fragments behind: {left}"
-        st = json.load(open(os.path.join(dest, "status.json"), encoding="utf-8"))
+        left = [f for f in os.listdir(dest) if f.endswith((".part", ".db.age"))]
+        assert not left, f"failed run left artifact fragments behind: {left}"
+        assert not _os.path.exists(_os.path.join(dest, "state.json")), \
+            "a failed run wrote state.json (the last-good clock moved)"
+        st = json.load(open(_os.path.join(dest, "status.json"), encoding="utf-8"))
         assert st["ok"] is False and st["error"], f"status did not record the failure: {st}"
 
 
-# ── 24. the drill writes drill-status.json and reads iter from the manifest ─
-def t_drill_status_file():
-    import shutil, subprocess, tempfile
+# ── 24. --check reads the pair, not status.json, and catches a stale clock ─
+def t_backup_check_and_last_good():
+    import os as _os, subprocess, tempfile
     backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
-    drill = os.path.join(REPO, "ops/oclab/onesrm-db-restore-drill.sh")
     with tempfile.TemporaryDirectory() as td:
-        dest, key = os.path.join(td, "dest"), os.path.join(td, "key")
-        subprocess.run(["bash", backup, "--selftest"], check=True, capture_output=True,
-                       timeout=300, env=dict(os.environ, SELFTEST_DEST=dest, SELFTEST_KEY=key))
-        art = os.path.join(dest, [f for f in os.listdir(dest) if f.endswith(".db.enc")][0])
-        env = dict(os.environ, BACKUP_KEY_FILE=key)
-        r = subprocess.run(["bash", drill, art, "--no-boot"], capture_output=True,
-                           text=True, env=env, timeout=300)
-        assert r.returncode == 0, f"drill exit {r.returncode}: {(r.stderr or r.stdout)[-600:]}"
-        st = json.load(open(art + ".drill-status.json", encoding="utf-8"))
-        assert set(st) == {"attempt_at", "ok", "last_success_at", "error"}, st
-        assert st["ok"] is True and st["error"] is None, st
-        assert st["last_success_at"] == st["attempt_at"], \
-            f"a passing drill must record itself as the last success: {st}"
-        # the decrypt count comes from the manifest, never a hardcoded constant
-        bad = os.path.join(td, "bad.db.enc")
-        shutil.copyfile(art, bad)
-        man = json.load(open(art + ".manifest.json", encoding="utf-8"))
-        man["iter"] = 100000
-        with open(bad + ".manifest.json", "w", encoding="utf-8") as f:
-            json.dump(man, f)
-        r2 = subprocess.run(["bash", drill, bad, "--no-boot"], capture_output=True,
-                            text=True, env=env, timeout=300)
-        assert r2.returncode != 0, "the drill ignored the manifest iter count"
-        st2 = json.load(open(bad + ".drill-status.json", encoding="utf-8"))
-        assert st2["ok"] is False and st2["error"], st2
-        assert st2["last_success_at"] is None, \
-            "a first-ever failed drill cannot claim a success"
+        dest = os.path.join(td, "dest")
+        assert run_selftest(dest, os.path.join(td, "recovery")).returncode == 0
+        env = dict(os.environ, BACKUP_DEST=dest,
+                   AGE_BIN=os.environ.get("AGE_BIN") or "age")
+        r = subprocess.run(["bash", backup, "--check"], capture_output=True, text=True, env=env)
+        assert r.returncode == 0, f"fresh pair failed --check: {r.stdout} {r.stderr}"
+        out = json.loads(r.stdout)
+        assert out["ok"] is True and out["snapshot_age_s"] >= 0, out
+        # a status.json that lies about freshness cannot rescue an old pair
+        stp = os.path.join(dest, "status.json")
+        st = json.load(open(stp, encoding="utf-8"))
+        st["ok"] = True
+        st["last_success_at"] = "2099-01-01T00:00:00Z"
+        json.dump(st, open(stp, "w", encoding="utf-8"))
+        env["MAX_AGE_HOURS"] = "0.001"
+        r = subprocess.run(["bash", backup, "--check"], capture_output=True, text=True, env=env)
+        assert r.returncode != 0, "--check trusted status.json over the artifact clock"
+        assert "exceeds" in r.stdout, r.stdout
+
+
+# ── 25. v3 coexists with legacy files and never prunes them ───────────────
+def t_backup_legacy_coexistence():
+    import os as _os, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        dest = os.path.join(td, "dest")
+        _os.makedirs(dest)
+        legacy = _os.path.join(dest, "srm-20200101-000000.db.enc")
+        open(legacy, "wb").write(b"legacy aes placeholder")
+        open(legacy + ".manifest.json", "w", encoding="utf-8").write("{}")
+        assert run_selftest(dest, os.path.join(td, "recovery")).returncode == 0
+        assert _os.path.exists(legacy), "v3 deleted a legacy .db.enc artifact"
+        assert _os.path.exists(legacy + ".manifest.json"), "v3 deleted a legacy manifest"
+        readme = oclab_rd("README.md")
+        assert ".db.enc" in readme and "legacy" in readme.lower(), \
+            "README does not document how v3 coexists with legacy artifacts"
+        runbook = rd("docs/runbook.md")
+        assert "Legacy" in runbook or "legacy" in runbook, "runbook hides the legacy set"
 
 
 for name, fn in [
@@ -707,14 +748,15 @@ for name, fn in [
     ("scrape target names a service in the root compose file", t_scrape_target_is_app_service),
     ("oclab shell scripts pass bash -n", t_shell_scripts_parse),
     ("backup + drill scripts exist, parse, are executable", t_backup_and_drill_scripts),
-    ("backup key is read from a file only (no literal, no inline passphrase)", t_backup_key_hygiene),
-    ("runbook documents the key copy, the schedule and the drill", t_runbook_backup_and_drill),
-    ("backup --selftest encrypts, manifests and decrypts a fixture DB", t_backup_selftest_runs),
-    ("restore drill passes an artifact and rejects a tampered one", t_restore_drill_runs),
-    ("backup status.json records the real cause, not the cleanup ssh's exit", t_backup_status_real_error),
-    ("backup refuses a garbage key and a silent key rotation", t_backup_key_shape_and_rotation),
-    ("failed backup leaves no .part artifact", t_backup_no_part_leftover),
-    ("drill writes drill-status.json and decrypts with the manifest iter", t_drill_status_file),
+    ("backup identity is read from a 600 file only, never inline", t_backup_identity_hygiene),
+    ("runbook documents the recovery identity, clocks, schedule and drill", t_runbook_backup_and_drill),
+    ("backup --selftest encrypts a WAL fixture with age and manifests it", t_backup_selftest_runs),
+    ("restore drill passes an age artifact and rejects tampered/orphan ones", t_restore_drill_runs),
+    ("backup status.json records the real cause, not a trap line", t_backup_status_real_error),
+    ("a replaced identity stops the run until rotation is explicit", t_backup_identity_rotation),
+    ("failed backup leaves no artifact, .part or moved last-good clock", t_backup_no_part_leftover),
+    ("--check reads the pair and ignores a lying status.json", t_backup_check_and_last_good),
+    ("v3 coexists with legacy artifacts and never prunes them", t_backup_legacy_coexistence),
 ]:
     check(name, fn)
 
