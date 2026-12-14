@@ -145,29 +145,12 @@ chk('M27', "no in-app release-notes feed (NOTICES table + widget are gone)",
     and 'notices=' not in rd('app/views/dashboard.py'),
     ev=f"static_data={'NOTICES' in rd('app/static_data.py')} "
        f"partial={pathlib.Path('app/templates/partials/widgets/notices.html').exists()}")
-chk('M27b', "release pipeline present (tag+Release generated on VERSION change)",
+chk('M27b', "release notes are published after verified production deployment",
     pathlib.Path('scripts/release_notes.py').exists()
-    and pathlib.Path('.github/workflows/release.yml').exists()
-    and 'contents: write' in (rd('.github/workflows/release.yml')
-                              if pathlib.Path('.github/workflows/release.yml').exists() else ''))
-# M28: main is protected by required status checks, so the release machinery must
-# never push to main directly (GH006 every single release), and a push that
-# carries user-facing code without a version change must bump the trio itself.
-# Both halves were broken at once: the CHANGELOG step ran
-# `git push origin HEAD:main` (red on every release, silently leaving CHANGELOG
-# stale) and no step ever bumped a version, so main sat 21 commits past its tag.
-_REL_WF = '.github/workflows/release.yml'
-# A real push to main is the failure, not the word appearing in a comment: this
-# workflow documents the GH006 error by name, so comment lines are excluded.
-_push_main = [l for l in rd(_REL_WF).splitlines()
-              if 'HEAD:main' in l and not l.lstrip().startswith('#')]
-chk('M28', "release workflow: auto-bump job, PR+auto-merge, no direct push to main",
-    has(_REL_WF, r'^  bump:$', re.M)
-    and has(_REL_WF, r'gh pr merge .*--auto')
-    and not _push_main,
-    ev=f"bump_job={has(_REL_WF, r'^  bump:$', re.M)} "
-       f"auto_merge={has(_REL_WF, r'gh pr merge .*--auto')} "
-       f"direct_push={_push_main[:2]}")
+    and has('.github/workflows/build.yml', r'needs: \[candidate, production\]')
+    and has('scripts/release_manifest.sh', r'gh release edit .*--draft=false'))
+chk('M28', "release workflows do not write commits to protected branches",
+    not grep_repo(r'gh pr merge|HEAD:main|git push', '.github/workflows'))
 
 # ---------- MEDIUM: docs ----------
 chk('D27', "README/SECURITY carry no CDN origin (runtime CDN removed)",

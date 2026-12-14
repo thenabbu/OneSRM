@@ -18,6 +18,8 @@ import re
 import subprocess
 import sys
 
+from ci_unit import suites
+
 R = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -48,34 +50,16 @@ else:
     _d1_ok, _d1_ev = False, "AGENTS.md neither quotes the cache name nor says to derive it"
 chk("D1", "AGENTS.md does not quote a stale SW cache name", _d1_ok, _d1_ev)
 
-# D2 — every unit suite CI runs is listed in AGENTS.md's matrix as [unit],
-# and every [unit] row in AGENTS.md is a suite CI runs. Set equality both ways.
+# Confirm the CI entry point discovers all standalone unit suites.
 _yml = rd(".github/workflows/tests.yml")
 _unit_block = _yml.split("\n  docker:")[0]
-_ci = set(re.findall(r"tests/unit/(test_\w+)\.py", _unit_block))
-_doc = set(re.findall(r"tests/unit/(test_\w+)\.py[^\n]*#\s*\[unit\]", _ag))
-# An empty doc set means the doc stopped keeping a second hand-maintained list
-# and points at the hosted gate instead — that is the goal, not a failure.
-if _doc:
-    chk("D2", "AGENTS.md [unit] rows == suites CI runs (set equality)",
-        _ci == _doc,
-        f"only-CI={sorted(_ci - _doc)} only-doc={sorted(_doc - _ci)}")
-else:
-    chk("D2", "AGENTS.md keeps no duplicate suite list (points at gates.sh)",
-        "gates.sh" in _ag, "no [unit] rows; points at gates.sh" if "gates.sh" in _ag else "no rows AND no gates.sh pointer")
-
-# D3 — no unit suite sits on disk unrun by CI. A suite nobody runs is a
-# gate that was never armed, which reads as coverage and is not.
-_disk = {p.stem for p in (R / "tests/unit").glob("test_*.py")}
-chk("D3", "every tests/unit/test_*.py is run by tests.yml",
-    _disk <= _ci,
-    f"unrun={sorted(_disk - _ci)}")
-
-# D4 — no suite is listed in AGENTS.md twice under [unit] (the matrix was
-# 45 rows for 42 suites; duplicates hide a missing entry).
-_rows = re.findall(r"tests/unit/(test_\w+)\.py[^\n]*#\s*\[unit\]", _ag)
-_dupes = sorted({r for r in _rows if _rows.count(r) > 1})
-chk("D4", "AGENTS.md lists each [unit] suite once", not _dupes, f"dupes={_dupes}")
+_disk = {path for path in (R / "tests/unit").glob("test_*.py")}
+chk("D2", "AGENTS.md uses the hosted verdict and executable unit runner",
+    "gates.sh" in _ag and "ci_unit.py" in _ag)
+chk("D3", "the CI unit runner discovers every unit suite",
+    "python scripts/ci_unit.py" in _unit_block and _disk <= set(suites(False)))
+chk("D4", "AGENTS.md delegates the list to the unit runner",
+    not re.search(r"tests/unit/(test_\w+)\.py[^\n]*#\s*\[unit\]", _ag))
 
 # D5 — VERSION == pyproject == uv.lock (the trio). Already pinned by
 # test_audit_findings M23; restated here because AGENTS.md states the rule
@@ -152,13 +136,12 @@ _LOCAL_ONLY = {
 
 # D9 — every tests/e2e/test_*.py is run by CI or named in LOCAL_ONLY with a reason.
 _e2e_disk = {p.stem for p in (R / "tests/e2e").glob("test_*.py")}
-# CI arms the shared-server e2e suites as ARGUMENTS to ci_e2e_http.sh, which
-# `_ci` (unit paths only) never sees -- parse those args, the self-booting steps,
-# and run_push_duts' own list.
+# The runner reports the same manifest it executes in the browser job.
 _e2e_armed = set()
-_eb = re.search(r"ci_e2e_http\.sh((?:\s*\\?\s*\n?\s*test_[a-z_0-9]+)+)", _yml)
-if _eb:
-    _e2e_armed |= set(re.findall(r"test_[a-z_0-9]+", _eb.group(1)))
+if re.search(r"^\s*run: bash scripts/ci_e2e_http\.sh$", _yml, re.M):
+    _e2e_armed.update(subprocess.check_output(
+        ["bash", str(R / "scripts/ci_e2e_http.sh"), "--list"], cwd=R, text=True,
+    ).splitlines())
 _e2e_armed |= set(re.findall(r"tests/e2e/(test_[a-z_0-9]+)\.py", _wf))
 _rpd = R / "tests/e2e/run_push_duts.sh"
 if _rpd.exists():
