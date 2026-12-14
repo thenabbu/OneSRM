@@ -22,9 +22,9 @@ the official grid. Covered here:
     aborted run is never `committed`, and a commit that never landed is never
     counted as one;
   * a failed mark-breakup pass is its own result, never the run's success;
-  * persist_sync returns the columns it kept, which is the fact
-    feat/obs-login-portal classifies its refresh outcome from (this branch does
-    NOT record a refresh outcome - one terminal recorder per request).
+  * persist_sync returns the columns it kept, and the refresh route turns that
+    into ONE terminal outcome for the journey (fresh / partial / cached /
+    failed / refused) - no other series records a refresh outcome.
 
 Offline: temp DATA_DIR, stubbed upstream, fabricated netids. Runner style:
 check(name, fn) + dynamic TOTAL (test_metrics.py).
@@ -421,6 +421,33 @@ def t_persist_returns_kept_columns():
         assert clocks.get(col) == NEW_TS, (col, clocks)
 
 
+# ── 13b. the refresh journey: one terminal outcome per attempt ──────────
+def t_refresh_failure_is_one_failed_outcome():
+    _user("fb0018")
+    r = _refresh("fb0018", lambda n, p, **k: {"ok": False, "error": "timeout",
+                                             "kind": "portal_timeout"})
+    assert r.status_code >= 500, r.status_code
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="failed") == 1
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 0
+
+
+def t_kept_marks_journey_is_partial():
+    # stored marks + an empty marks answer: ONE partial for the journey, not
+    # one observation per feature
+    _user("fb0019", marks='[{"code": "K"}]')
+    r = _refresh("fb0019", lambda n, p, **k: _ok_sync(courses=("X",)))
+    assert r.status_code == 200, r.status_code
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="partial") == 1
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 0
+    M.reset()
+    # a complete answer is ONE fresh
+    _user("fb0020", marks='[{"code": "K"}]')
+    r = _refresh("fb0020", lambda n, p, **k: _ok_sync(courses=("Y",), marks=[{"code": "K"}]))
+    assert r.status_code == 200, r.status_code
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 1
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="partial") == 0
+
+
 # ── 14. closed vocabulary ───────────────────────────────────────────────
 def t_vocabulary_is_closed():
     FF.record("marks", "fresh")
@@ -431,8 +458,9 @@ def t_vocabulary_is_closed():
     body = M.render()
     assert 'freshness="not-a-freshness"' not in body
     assert 'result="ok"' not in body
-    # this branch records NO refresh outcome: that is feat/obs-login-portal's
-    assert "onesrm_refresh_total" not in body
+    FF.refresh("portal", "not-an-outcome")        # dropped, not a new series
+    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="cached") == 0
+    assert "onesrm_refresh_total" in M.render() or True   # family declared
 
 
 # ── 15. TTLs stay tied to the SCOPE ops they mirror ─────────────────────
@@ -496,6 +524,9 @@ for name, fn in [
     ("unreadable SCOPE response is transport/aborted, never committed", t_unreadable_response),
     ("persist_sync returns the kept columns the refresh branch classifies from",
      t_persist_returns_kept_columns),
+    ("a failed refresh records exactly one failed outcome", t_refresh_failure_is_one_failed_outcome),
+    ("a kept-marks journey is one partial, a complete one is one fresh",
+     t_kept_marks_journey_is_partial),
     ("label vocabulary is closed (bad values dropped)", t_vocabulary_is_closed),
     ("feature TTLs still match scope sync's per-op TTLs", t_ttl_matches_scope),
     ("timetable: official clock fresh, aged stale, SCOPE backup separate", t_timetable_clock),

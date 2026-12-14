@@ -44,18 +44,18 @@ Same probe at this head (`FAILS: none`): `old-valid-empty label: stale`; `kept m
   as a contributor; when it is 0 on an older row, the tab is `unknown` rather than green.
 - **Timetable keys on `getTimetableGrid` alone** — the backup renders from the grid, and the legend is an
   optional name lookup, so requiring it labelled a visibly-served backup as `missing`.
-- **Refresh-outcome ownership: removed from this branch.** `onesrm_refresh_total` and
-  `feature_freshness.refresh()` are gone. `feat/obs-login-portal` (O4b) already owns the one terminal
-  recorder per request (`onesrm_operation_total{operation="refresh"|"refresh_auto", outcome}`) and reads
-  its `partial` from `persist_sync`'s returned `preserved` list — the fact this branch exposes. Two
-  recorders for one request is what the brief forbids.
+- **Refresh-outcome ownership: this PR owns it.** `onesrm_refresh_total{feature_group,outcome}` is
+  recorded once per accepted attempt at the journey's terminal boundary — `cached`, `failed`,
+  `refused` (before any portal work) or `fresh`/`partial` — where `partial` is read from
+  `persist_sync`'s returned `preserved` list (a keep for attendance or marks). `feat/obs-login-portal`
+  is abandoned work, so there is no second recorder to collide with: one series, one owner.
 - `scope_result` / `scope_breakup_result` stay separate (a failed method-45 pass never claims the run).
 
 ## Verification
 
 | Check | Result |
 |---|---|
-| `tests/unit/test_feature_freshness.py` | **17/17** (was 12/12 over 7 cases) |
+| `tests/unit/test_feature_freshness.py` | **19/19** (was 12/12 over 7 cases) |
 | `test_metrics`, `test_db_layer`, `test_app_factory` | pass |
 | `test_scope_client`, `test_scope_sync_backoff`, `test_scope_only_mode`, `test_scope_fees` | pass |
 | `test_feedback`, `test_marks_view`, `test_sync_cache`, `test_auto_sync`, `test_fault_handling` | pass |
@@ -79,9 +79,9 @@ stopped commit, breakup failure, unreadable response, missing everywhere, closed
   that payload.** That is the intended answer when no trustworthy clock exists; the first sync that lands
   fresh data stamps it.
 - No version bump (`VERSION` / `pyproject.toml` / `uv.lock`) on a feature branch.
-- Merge order with O4b: both branches touch `persist_sync`. O4b keeps the `preserved` return and consumes
-  it; this branch keeps the same return and adds `_advance_clocks` on top. Whoever lands second rebases a
-  small hunk.
+- No other branch is needed for the refresh outcome: `feat/obs-login-portal` is abandoned, and its
+  `persist_sync` change (returning `preserved`) is already carried here and consumed by
+  `_refresh_core`.
 
 ## Not proved
 
