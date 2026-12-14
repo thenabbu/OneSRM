@@ -15,9 +15,11 @@
 set -euo pipefail
 
 REPO=thenabbu/OneSRM
-COMPOSE=/docker/onesrm/docker-compose.yml
-OVERLAY=/docker/onesrm/docker-compose.obs.yml
-OBS=/docker/onesrm/obs
+# Overridable so the script can be exercised against a fixture (the defaults are
+# the box paths); every path below is what the box uses.
+COMPOSE=${COMPOSE:-/docker/onesrm/docker-compose.yml}
+OVERLAY=${OVERLAY:-/docker/onesrm/docker-compose.obs.yml}
+OBS=${OBS:-/docker/onesrm/obs}
 SERVICES=(prometheus alertmanager grafana)
 # /api/v1/rules must show these four groups loaded.
 RULE_GROUPS=(onesrm-availability onesrm-sync-health onesrm-http onesrm-storage)
@@ -30,6 +32,49 @@ refuse() { echo "obs-apply: $*" >&2; exit 2; }  # usage errors, same code as one
 # A merged render is the only proof the fragment fits the box compose: compose
 # APPENDS sequence fields, and a duplicated item fails validation at `up` time.
 compose_ok() { docker compose -f "$COMPOSE" -f "$OVERLAY" config -q >/dev/null; }
+
+# Alertmanager v0.34.1 does NOT resolve url_file at load: a missing or malformed
+# secret lets the container boot and then fails every delivery, and the failure
+# only shows as a notify error in the log. This is therefore the only place
+# that mistake can surface before it costs a page. The check runs the pinned
+# image as the container's own uid against the same mount the container gets.
+AM_IMG=$(awk '/^[[:space:]]*image: prom\/alertmanager:/{print $2; exit}' "$OVERLAY" 2>/dev/null || true)
+
+check_secret() {  # $1 = file name; 0 = present and usable, 1 = absent
+  local f="$OBS/secrets/$1"
+  [ -e "$f" ] || return 1
+  [ -f "$f" ] || die "secrets/$1 is not a regular file (docker creates a directory when a bind source is missing) — remove it and write the URL"
+  [ -s "$f" ] || die "secrets/$1 is empty, so that delivery goes nowhere"
+  grep -Eq '^https?://[^[:space:]]+$' "$f" \
+    || die "secrets/$1 is not one http(s) URL (one line, no quotes, no whitespace)"
+  [ -n "$AM_IMG" ] || die "no alertmanager image pin in $OVERLAY"
+  docker run --rm --user 65534:65534 -v "$OBS/secrets:/etc/alertmanager/secrets:ro" \
+    --entrypoint /bin/sh "$AM_IMG" -c "test -r /etc/alertmanager/secrets/$1" \
+    || die "secrets/$1 is not readable by uid 65534 (the user Alertmanager runs as); chown it, runbook step 4"
+  return 0
+}
+
+check_heartbeat() {
+  # App alerts first: when this one is broken, EVERY page is silent.
+  check_secret ntfy_url || die "secrets/ntfy_url is missing; app alert delivery would fail silently"
+  if check_secret watchdog_url; then
+    echo "obs-apply: heartbeat: ENABLED (watchdog_url present, readable by uid 65534)"
+  else
+    echo "obs-apply: heartbeat: DISABLED (no secrets/watchdog_url)"
+    echo "obs-apply:   Watchdog dead-man coverage is OFF; app alerts are unaffected."
+    echo "obs-apply:   Enable with the missed-ping URL in $OBS/secrets/watchdog_url (600, uid 65534)."
+  fi
+}
+
+if [ "${1:-}" = "--check" ]; then
+  [ -f "$COMPOSE" ] || die "missing $COMPOSE"
+  [ -f "$OVERLAY" ] || die "missing $OVERLAY (install it from ops/oclab/obs/)"
+  [ -d "$OBS" ] || die "missing $OBS"
+  compose_ok || die "the overlay does not merge with $COMPOSE"
+  check_heartbeat
+  echo "obs-apply: check ok"
+  exit 0
+fi
 
 SHA=${1:-}
 [ -n "$SHA" ] || refuse "usage: onesrm-obs-apply.sh <commit-sha>"
@@ -55,6 +100,8 @@ done
 
 echo "obs-apply: pre-flight: $OVERLAY must render against $COMPOSE"
 compose_ok || die "refused: the overlay does not merge with $COMPOSE (compose error above); nothing was changed"
+echo "obs-apply: pre-flight: the secrets the alertmanager will read"
+check_heartbeat
 
 BACKUP="$OBS.bak-$(date -u +%Y%m%dT%H%M%SZ)"
 trap 'echo "obs-apply: FAILED; previous config kept at $BACKUP (volumes and secrets untouched)" >&2' ERR
@@ -105,6 +152,14 @@ verify() {
     || { echo "  grafana provisioning file missing in the container" >&2; return 1; }
   docker exec onesrm-grafana test -f /etc/grafana/dashboards/onesrm.json \
     || { echo "  grafana dashboard file missing in the container" >&2; return 1; }
+  # The runtime user, on the real mount: a secret the process cannot read is
+  # the failure this check exists for, and it is silent in every other view.
+  docker exec onesrm-alertmanager /bin/sh -c 'test -r /etc/alertmanager/secrets/ntfy_url' \
+    || { echo "  the running alertmanager cannot read secrets/ntfy_url" >&2; return 1; }
+  if [ -e "$OBS/secrets/watchdog_url" ]; then
+    docker exec onesrm-alertmanager /bin/sh -c 'test -r /etc/alertmanager/secrets/watchdog_url' \
+      || { echo "  the running alertmanager cannot read secrets/watchdog_url" >&2; return 1; }
+  fi
   return 0
 }
 

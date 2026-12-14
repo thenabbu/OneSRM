@@ -220,15 +220,16 @@ groups:
   # reaches the missed-ping receiver. Keep it minimal; O5 reworks the rest.
   - name: onesrm-heartbeat
     rules:
-      - alert: OneSRMWatchdog
+      - alert: Watchdog
         expr: vector(1)
         labels:
-          # The EMITTED alertname is what the Alertmanager route matches, so
-          # it stays the plain `Watchdog` that every missed-ping service and
-          # the standard Prometheus example recognise. promtool selects this
-          # rule by its declared name (OneSRMWatchdog) and asserts the emitted
-          # label in onesrm.test.yml - proved on promtool v3.13.4.
-          alertname: Watchdog
+          # Prometheus names the alert after this rule and OVERRIDES any
+          # alertname set in `labels` (proved on v3.13.4: a rule called
+          # OneSRMWatchdog with labels.alertname=Watchdog fired as
+          # alertname=OneSRMWatchdog, so the route never matched and the
+          # Watchdog landed on the app topic). The rule is therefore named
+          # Watchdog itself — the name the Alertmanager route matches and the
+          # one missed-ping services recognise.
           severity: heartbeat
         annotations:
           summary: "OneSRM monitoring heartbeat"

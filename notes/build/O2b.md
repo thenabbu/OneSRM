@@ -154,3 +154,52 @@ Commands run at this head: `bash -n` clean; `probe --selftest` 27/27;
 Not proved, unchanged from attempt 1: no real ntfy POST, no missed-ping page, no
 install on any host, nothing installed or deployed; the delivery tests use
 localhost/fixture URLs only.
+
+## Round 3 — the live proof, and the three bugs it found
+
+The round-2 claims were checked by booting the pinned images against local stub
+receivers (`scripts/obs_delivery_proof.sh`) and by running the real probe
+against a local TLS fixture (`tests/unit/test_public_probe_fixture.py`).
+Three of the claims did not hold.
+
+**1. The Watchdog never reached the heartbeat receiver.** The fired alert
+carried `alertname=OneSRMWatchdog`. Prometheus names an alert after its RULE
+and overrides any `alertname` placed in `labels` — the first live run showed
+both alerts arriving on `/app`:
+
+    POST /app alertname=OneSRMWatchdog status=firing
+    POST /app alertname=OneSRMProofApp status=firing
+
+The section above ("`alertname: Watchdog` as a rule label DOES override the
+emitted label") is wrong, and the promtool case that "proved" it is vacuous:
+promtool IGNORES the alertname in `exp_labels` (a deliberate
+`alertname: TotallyWrong` still passes). Fix: the rule is named `Watchdog`, so
+the emitted label and the route matcher are the same string, and the asset
+suite fails if a `labels.alertname` ever comes back.
+
+**2. `watchdog_url` was never mounted.** Both compose files bind only the files
+they list. Against the pinned image, as uid 65534:
+
+    OLD (per-file ntfy_url only):  watchdog_url=UNREADABLE
+    NEW (secrets directory):       ntfy_url=readable, watchdog_url=readable
+
+Alertmanager v0.34.1 also does not resolve `url_file` at load: it boots with the
+file missing, empty, or holding `not-a-url` (all four cases run against the
+image). A bad secret is therefore silent at startup and fails one delivery at a
+time. Fix: both topologies mount the secrets directory, and
+`onesrm-obs-apply.sh --check` verifies the file (one http(s) URL, readable by
+uid 65534) before activation.
+
+**3. The probe counted a receiver 4xx/5xx as delivered.** `curl` exits 0 when
+the transport worked, so a 500 from the topic counted as a page. Fix: only a
+2xx counts; anything else leaves the alert armed and the next tick retries.
+The same pass found two smaller things: the redirect check was dead code
+(`num_redirects` is always 0 without `-L`), and nothing serialized overlapping
+ticks. `num_redirects` is gone (a 302 is a non-200 and fails), and the state
+file now has an exclusive `flock`.
+
+Timing: with `repeat_interval: 5m` on `group_interval: 5m`, the beat repeated
+every 10 minutes, not five — Alertmanager re-sends on a `group_interval` flush,
+and the flush at 5m lands before the repeat timer has elapsed. The child route
+now uses `group_interval: 1m` so a re-send lands within one minute of the 5m
+repeat, and the runbook's grace is 15 minutes (two to three beats).
