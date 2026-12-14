@@ -456,9 +456,9 @@ jobs:
   # check's name.
   e2e-legs:
     needs: [changes]
-    # always(): a failed `changes` job must not skip the legs. Its empty output
-    # is not 'false', so everything runs.
-    if: always() && needs.changes.outputs.heavy != 'false'
+    # Run when diff detection fails. A superseded PR run must release the
+    # concurrency slot, including when a browser dependency install is stuck.
+    if: ${{ !cancelled() && needs.changes.outputs.heavy != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -797,7 +797,7 @@ jobs:
   # matrix legs, so this job keeps the name and reports their combined result.
   e2e:
     needs: [changes, e2e-legs]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
