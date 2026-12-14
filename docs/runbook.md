@@ -599,28 +599,71 @@ volume rm <project>_grafana-data && up` again, in the right order).
 ### Config-only apply and rollback (obs-apply)
 
 `ops/oclab/onesrm-obs-apply.sh` is the one activation path for this bundle,
-reached through the `obs-apply <sha>` verb of `onesrm-deploy`. It downloads
-`ops/observability/` from that commit, verifies the five required assets, backs
-the current config up to `/docker/onesrm/obs.bak-<UTC stamp>` (config dirs
-only: `secrets/` is never copied, read or printed), replaces `prometheus/`,
-`alertmanager/` and `grafana/`, then runs:
+reached through the `obs-apply <sha>` verb of `onesrm-deploy`. It runs in this
+order:
 
-```bash
-docker compose -f /docker/onesrm/docker-compose.yml \
-  -f /docker/onesrm/docker-compose.obs.yml \
-  up -d --no-deps --force-recreate prometheus alertmanager grafana
-```
+1. **Serialize.** It takes `/docker/onesrm/.obs-apply.lock`. A second apply
+   refuses with exit 2 and changes nothing. It does not queue behind a failed
+   one.
+2. **Validate the candidate before touching live files.** `promtool check
+   config` and `check rules` run from the pinned Prometheus image,
+   `amtool check-config` from the pinned Alertmanager image, and the dashboard
+   JSON is parsed. A candidate that fails here exits 1 with "nothing was
+   changed".
+3. **Pre-flight the rendered Compose** (`docker compose ... config -q`).
+4. **Keep a verified copy** of the live config at
+   `/docker/onesrm/obs.bak-<UTC stamp>-<pid>`. Config dirs only: `secrets/` is
+   never copied. `diff -r` proves the copy before anything is replaced.
+5. **Activate**: replace `prometheus/`, `alertmanager/` and `grafana/`, then
+   recreate only those three services with `--no-deps --force-recreate`.
 
 `--no-deps` plus the three named services is the whole guarantee: `onesrm` and
 `onesrm-dev` are never recreated, and no volume is ever deleted.
 `--force-recreate` is what makes it an activation — the configs are bind mounts
 read at container start, and Prometheus's reload endpoint is off.
 
-It then verifies read-only: `up{job="onesrm"}` is up, `/api/v1/rules` shows the
-four expected groups, and the provisioning and dashboard files are present
-inside `onesrm-grafana`. Any failure restores the backup, recreates the three
-services and exits non-zero. The summary prints the revision, the bundle sha256
-and each container's status.
+Verification reads live state, not files on disk:
+
+- the scrape pool the candidate declares holds exactly one target, and that
+  target is `up`. One object answers both questions, so a healthy target
+  elsewhere cannot vouch for it;
+- every rule group the candidate declares is loaded, and every rule in them
+  reports `health: ok`;
+- Grafana's own API returns the provisioned datasource and dashboard. A file at
+  the mount proves nothing if provisioning failed;
+- the six config files each container reads hash to the candidate's bytes, and
+  the installed tree equals the candidate's tree.
+
+The Grafana probe authenticates with the admin password in
+`obs/secrets/grafana_admin`, read inside the container and never printed. A
+password changed outside that file fails verification and rolls the apply back;
+reset it with the recipe under Access.
+
+Any failure from the copy onward takes one recovery path: restore the verified
+copy, recreate the three services, verify again. The command then exits
+non-zero and names which case happened:
+
+- `'<step>' failed; previous config was restored, recreated and verified` — the
+  rollback worked. `<sha>` was not activated and the backup path is kept.
+- `ROLLBACK COPY|RECREATE|VERIFICATION FAILED after '<step>'` — the rollback did
+  not complete. The message names the retained path and the exact recreate
+  command.
+
+Manual recovery, only after a failed rollback:
+
+```bash
+# 1. restore the retained copy named in the error (rsync, or cp -a on a host
+#    without it; delete stale files with the rsync form)
+B=/docker/onesrm/obs.bak-20261214T101500Z-1234
+sudo rsync -a --delete $B/prometheus/ /docker/onesrm/obs/prometheus/
+sudo rsync -a --delete $B/alertmanager/ /docker/onesrm/obs/alertmanager/
+sudo rsync -a --delete $B/grafana/ /docker/onesrm/obs/grafana/
+# 2. load it (never a bare `up`, never `down -v`)
+cd /docker/onesrm && docker compose -f docker-compose.yml -f docker-compose.obs.yml \
+  up -d --no-deps --force-recreate prometheus alertmanager grafana
+# 3. re-apply the previous commit sha, which re-runs every check
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/onesrm-deploy'
+```
 
 ```bash
 # apply the bundle committed at <sha>
@@ -628,6 +671,14 @@ ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <git-sha>" /usr/local/bin/onesrm-dep
 # roll back = apply the previous bundle's sha again
 ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/onesrm-deploy'
 ```
+
+Re-running the same sha is safe: the candidate is immutable, the lock serializes
+applies, and every run takes its own backup. Keep `obs.bak-*` directories until
+a later apply verifies; nothing prunes them automatically.
+
+No new host package or permission is needed. `python3` and `flock` are in the
+base image, the validator images are the ones already deployed, and the Grafana
+secret is read through the container's own uid.
 
 ### Access
 
@@ -781,9 +832,10 @@ ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/o
 docker volume rm opensrm_prometheus-data opensrm_alertmanager-data opensrm_grafana-data
 ```
 
-Every `obs-apply` leaves a config backup at `/docker/onesrm/obs.bak-<stamp>`
-(secrets excluded); prune old ones by hand. The app runs with or without the
-stack (the metrics endpoint returns 401 to nothing).
+Every `obs-apply` leaves a config backup at
+`/docker/onesrm/obs.bak-<stamp>-<pid>` (secrets excluded). Keep them until a
+later apply verifies; nothing prunes them automatically. The app runs with or
+without the stack (the metrics endpoint returns 401 to nothing).
 
 ## Push tick (scheduler, alerting, dead-man)
 

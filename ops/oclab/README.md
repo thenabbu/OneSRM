@@ -37,7 +37,10 @@ The key that may run it lives in `ubuntu`'s `authorized_keys` with
 `onesrm-deploy obs-apply <sha>` execs `/usr/local/bin/onesrm-obs-apply.sh`,
 which activates the observability bundle committed at that SHA. It is config
 only: it recreates `prometheus`, `alertmanager` and `grafana` with `--no-deps`,
-never the app services, and never deletes a volume.
+never the app services, and never deletes a volume. It serializes on
+`/docker/onesrm/.obs-apply.lock`, validates the candidate with the pinned
+`promtool`/`amtool` before touching live files, verifies the loaded state after,
+and restores plus re-verifies the retained bundle on any failure.
 
 ```bash
 scp ops/oclab/obs/docker-compose.obs.yml ops/oclab/onesrm-obs-apply.sh oracle:/tmp/
