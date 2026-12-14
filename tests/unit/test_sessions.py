@@ -325,8 +325,9 @@ def t_guard_403_logged_with_error():
 
 
 def t_logout_emits_auth_line():
-    """Session mutations keep emitting their onesrm.auth line: a real
-    logout logs 'logout ok' with the netid (incident 2026-10-10 contract)."""
+    """Session mutations keep emitting their onesrm.auth line. Since the
+    operational-log contract the line carries the per-request correlation id
+    instead of the netid (incident 2026-10-10 kept the line, not the id)."""
     tok = A.make_session_token("zz9999")
     h, detach = _capture("onesrm.auth")
     try:
@@ -339,8 +340,10 @@ def t_logout_emits_auth_line():
     seen = [(r.getMessage(), getattr(r, "kv", {})) for r in h.records]
     hit = [(m, kv) for m, kv in seen if m == "logout ok"]
     assert hit, f"no onesrm.auth 'logout ok' record on real logout; got: {seen!r}"
-    assert hit[0][1].get("netid") == "zz9999", \
-        f"logout auth record must name the netid, got kv={hit[0][1]!r}"
+    assert hit[0][1].get("netid") is None, \
+        f"the account id must never be emitted, got kv={hit[0][1]!r}"
+    assert hit[0][1].get("rid"), \
+        f"logout auth record must carry the request correlation id, got kv={hit[0][1]!r}"
 
 
 TESTS = [
