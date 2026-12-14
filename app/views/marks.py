@@ -272,3 +272,15 @@ def _scope_marks(scope_json):
                     "max_total": max_total,
                     "scope": True})
     return out
+
+
+def scope_marks_freshness(scope_json, now=None):
+    """Freshness of the stored SCOPE marks fallback: `missing` with nothing
+    stored, else fresh/stale from the oldest op it renders, `unknown` when an
+    old record carries no timestamp."""
+    entry = (scope_json or {}).get("getInternalMarkDetails") if isinstance(scope_json, dict) else None
+    ts = entry.get("ts") if isinstance(entry, dict) else None
+    if not _scope_marks(scope_json):
+        return "missing"
+    from ..feature_freshness import MARKS_TTL_S, label
+    return label(ts, MARKS_TTL_S, now)
