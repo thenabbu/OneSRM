@@ -463,7 +463,10 @@ _LOGIN_OUTCOME = {
     "rate_limited": "local_refusal",
     "portal_cooldown": "local_refusal",
     "portal_off": "local_refusal",
-    "portal_down": "upstream_reject",
+    # `portal_down` is the scraper's default error and the 5xx/transport class
+    # (errors.py KIND_STATUS): the portal never answered. Kept apart from the
+    # three kinds below, where the portal DID answer and refused us.
+    "portal_down": "transport_failure",
     "portal_blocked": "upstream_reject",
     "portal_throttled": "upstream_reject",
     "markup_changed": "upstream_reject",
@@ -742,10 +745,16 @@ def _refresh_core(netid, password, source="request"):
     seconds into the user-facing number would overstate what people feel.
     """
     t_refresh = time.monotonic()
+    recorded = False
 
     def _done(outcome):
         # fresh|cached|partial|refused|failed — one per accepted attempt, the
-        # terminal answer this account actually got (plan 4.3 item 2)
+        # terminal answer this account actually got (plan 4.3 item 2). Guarded
+        # so an exception handler further out can never add a second one.
+        nonlocal recorded
+        if recorded:
+            return
+        recorded = True
         _op_done("refresh" if source == "request" else "refresh_auto", outcome, t_refresh)
 
     # single flight: join the sync already running for this account, or
@@ -841,6 +850,13 @@ def _refresh_core(netid, password, source="request"):
         flight["outcome"] = outcome
         _done(outcome)
         return {"ok": True}
+    except Exception:
+        # A crash before any branch above decided is still one terminal answer
+        # for this account: a refresh that raised used to record nothing at all,
+        # which is the silent-success hole this family exists to close. `_done`
+        # is idempotent, so the persistence handler's own `failed` stands.
+        _done("failed")
+        raise
     finally:
         # publish the result before the flight leaves the map: a joiner
         # holding this flight while it finished still shares the answer

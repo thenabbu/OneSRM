@@ -42,8 +42,8 @@ from app import routes_sync as R  # noqa: E402
 
 PW = "fixture-pw-7f21"
 LOGIN_NETID = "zz0o4b"
-OUTCOMES = ("ok", "bad_credentials", "upstream_reject", "local_refusal",
-            "unexpected", "unclassified")
+OUTCOMES = ("ok", "bad_credentials", "upstream_reject", "transport_failure",
+            "local_refusal", "unexpected", "unclassified")
 REFRESH_OUTCOMES = ("fresh", "cached", "partial", "refused", "failed")
 
 # The shape a real successful fetch returns; empty payloads are what make the
@@ -170,10 +170,16 @@ def t_rejection_vs_upstream_reject():
     assert _op("login", "upstream_reject") == 1
     assert _op("login", "bad_credentials") == 0, \
         "a blocked/changed page must never be sold as a credential rejection"
-    for kind in ("portal_throttled", "markup_changed", "portal_down"):
+    for kind in ("portal_throttled", "markup_changed"):
         _reset()
         _login(A.sync_error(kind, "upstream said no"))
         assert _op("login", "upstream_reject") == 1, kind
+    # the portal never answered at all: an outage, not a refusal we can read
+    _reset()
+    _login(A.sync_error("portal_down", "portal not responding"))
+    assert _op("login", "transport_failure") == 1, \
+        "a typed transport failure must not look like a portal-side reject"
+    assert _op("login", "upstream_reject") == 0
 
 
 def t_local_refusal_and_unclassified():
@@ -359,6 +365,32 @@ def t_refresh_join_inherits_one_outcome():
         "the joiner's own wait is a work duration, not a second outcome"
 
 
+# ── 4c. a refresh that CRASHED is still one terminal answer ───────────────
+def t_refresh_crash_is_one_failed():
+    """The mirror of the login 500 hole: `fetch_attendance` raising used to
+    leave the refresh with NO observation at all, so a crashing pipeline looked
+    like traffic that never happened."""
+    _reset()
+    seed()
+    c = A.db()
+    c.execute("UPDATE users SET password=? WHERE netid='zz9999'", (A.encrypt_pw(PW),))
+    c.commit()
+    c.close()
+    orig = R.fetch_attendance
+    R.fetch_attendance = _boom(RuntimeError("simulated pipeline crash"))
+    cl = A.app.test_client()
+    cl.set_cookie("srm_session", mint_token())
+    try:
+        r = cl.post("/api/refresh")
+    finally:
+        R.fetch_attendance = orig
+    assert r.status_code == 500, r.status_code
+    assert _op("refresh", "failed") == 1, "a crashed refresh must still be observed once"
+    assert _attempts("refresh", REFRESH_OUTCOMES) == 1, "exactly one terminal observation"
+    assert _op("refresh", "fresh") == 0
+    assert _op("refresh", "refused") == 0, "a crash is not a local refusal"
+
+
 # ── 5. no credential or portal text in what the app logs ────────────────
 def t_no_credential_or_body_in_logs():
     records = []
@@ -402,6 +434,7 @@ for name, fn in [
     ("refresh failed vs refused, one observation each", t_refresh_failed_and_refused),
     ("refresh cached records cache age separately", t_refresh_cached_carries_cache_age),
     ("refresh join inherits one outcome, one lock wait", t_refresh_join_inherits_one_outcome),
+    ("refresh crash: 500 and exactly one failed observation", t_refresh_crash_is_one_failed),
     ("no credential or portal body in logs or exposition", t_no_credential_or_body_in_logs),
 ]:
     check(name, fn)
