@@ -7,6 +7,7 @@ inferred later from logs:
   * a view picks portal or SCOPE        app/views/dashboard, app/views/timetable,
                                         app/views/fees
   * a SCOPE run finishes                app/scope/sync.scope_cold_sync
+  * a refresh journey ends              app/routes_sync._refresh_core
 
 A feature's freshness is derived from the clock the durable payload carries:
 users.feature_clocks_json[<column>] for the portal columns (advanced only when
@@ -15,10 +16,11 @@ marks cannot stamp them), users.scope_json[<op>].ts for a SCOPE payload, and
 timetable_groups.tt_fetched_at for the official grid. A record with no clock
 stays `unknown`; it is never backfilled from a guess.
 
-The refresh JOURNEY's outcome belongs to feat/obs-login-portal
-(onesrm_operation_total{operation="refresh"}); this module records what was
-served and how a SCOPE run ended, so one request has exactly one terminal
-recorder after both land.
+The refresh JOURNEY is recorded here too, once per accepted attempt at its
+terminal boundary: whether the sync was cache, failed, or committed something
+while keeping something else. That is the same question as the served labels -
+did this refresh actually bring new data - so it lives in one place with them
+and no other series records a refresh outcome.
 
 Every label value is checked against a closed set here, so a typo at a call
 site cannot mint a new series.
@@ -30,6 +32,8 @@ from . import metrics
 FEATURES = ("attendance", "marks", "timetable", "fees")
 FRESHNESS = ("fresh", "stale", "missing", "valid_empty", "unknown")
 SOURCES = ("portal", "scope")
+REFRESH_OUTCOMES = ("fresh", "cached", "partial", "refused", "failed")
+FEATURE_GROUPS = ("portal", "scope")
 SCOPE_RESULTS = ("committed", "partial", "auth", "transport", "decode",
                  "cache", "disabled", "aborted")
 
@@ -98,6 +102,13 @@ def record(feature, freshness, source="portal"):
         return
     metrics.inc("onesrm_feature_responses_total", feature=feature, freshness=freshness)
     metrics.inc("onesrm_fallback_served_total", feature=feature, source=source)
+
+
+def refresh(feature_group, outcome):
+    """One terminal observation per accepted refresh attempt."""
+    if feature_group in FEATURE_GROUPS and outcome in REFRESH_OUTCOMES:
+        metrics.inc("onesrm_refresh_total", feature_group=feature_group,
+                    outcome=outcome)
 
 
 def scope_result(result):
