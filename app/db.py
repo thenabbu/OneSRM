@@ -32,6 +32,7 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from flask import current_app, g, has_app_context, has_request_context
 
@@ -142,6 +143,28 @@ def connect(timeout=None):
                     _journal_mode, mode)
     if _journal_mode == "wal":
         c.execute("PRAGMA synchronous=NORMAL")  # WAL-safe durability trade
+    return c
+
+
+def connect_ro(path=None, timeout=None):
+    """A READ-ONLY connection: opens an existing file, never creates one, and
+    never sets journal mode — both of which connect() does on purpose.
+
+    The metrics sampler samples a LIVE DB, so `immutable=1` is wrong here: it
+    tells SQLite the file cannot change and hides every commit after the open.
+    `mode=ro` keeps the WAL contract instead — it joins the live -shm sidecar
+    and sees committed rows, never the writer's in-flight ones. It works in
+    every supported journal mode (delete/truncate/persist/wal).
+
+    A missing file raises OperationalError instead of being created, which is
+    the point: an empty DB would make /healthz answer 200 again and hide the
+    outage. `timeout` is the per-statement lock wait (the sampler passes 2s)."""
+    p = _db_path() if path is None else path
+    wait = SQLITE_TIMEOUT_SECS if timeout is None else timeout
+    c = sqlite3.connect(Path(os.path.abspath(p)).as_uri() + "?mode=ro",
+                        uri=True, timeout=wait, factory=_TimedConnection)
+    c.row_factory = sqlite3.Row
+    c.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
     return c
 
 

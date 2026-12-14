@@ -267,15 +267,15 @@ _LAST_SCRAPE = {"size": 0.0}
 
 
 def _sample_db():
-    """Every DB-derived value over ONE connection. Raises when unreadable."""
-    path = dbmod._db_path()
-    # sqlite3.connect() CREATES an empty file at a missing path. The collector
-    # must never do that: the empty file then makes /healthz answer 200 again
-    # and the outage this exporter exists to report disappears.
-    if not os.path.isfile(path):
-        raise FileNotFoundError(path)
+    """Every DB-derived value over ONE read-only connection. Raises when the DB
+    is unreadable."""
+    # connect() is for writers: it CREATES a missing file (which hides the
+    # outage this exporter exists to report) and sets journal_mode on every
+    # open. A sampler must do neither, so it opens read-only — that is what
+    # makes the vanished-before-open race safe, with no isfile() pre-check
+    # (checking then opening was itself the race).
     with dbmod.suppress_query_metrics():
-        c = dbmod.connect(timeout=COLLECTOR_TIMEOUT_S)
+        c = dbmod.connect_ro(timeout=COLLECTOR_TIMEOUT_S)
         try:
             values = {name: float(fn(c)) for name, fn in _DB_GAUGES}
             family = _activity_by_hour(c)
