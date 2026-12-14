@@ -5,23 +5,28 @@ attendance / marks / timetable dashboards. Jinja templates + a **pre-compiled**
 Tailwind 4 + daisyUI 5 stylesheet (no runtime CDN). Design rules live in
 `DESIGN.md`; the workflow skill lives outside this repo.
 
-**The one gate that matters:**
+## Required checks
+
+Develop and commit in a worktree, push the branch, then open or update its PR.
+GitHub Actions runs the required checks for that PR head. Use the gate command
+from the worktree to read those results.
 
 ```bash
-bash scripts/gates.sh          # lint + static gates + unit + e2e, nothing else needed
-bash scripts/gates.sh --fast   # lint + static gates only (~15 s)
-bash scripts/gates.sh --list   # what it would run, derived from tests.yml
+bash scripts/gates.sh             # current required PR checks
+bash scripts/gates.sh --watch     # wait for the required checks
+bash scripts/gates.sh 123         # PR number from a detached worktree
 ```
 
-It exits **3** with `GATES GREEN (PARTIAL: <what>)` when it skipped anything —
-a partial run is not a push bar. Exit 0 (`GATES GREEN`) means nothing was skipped. It reads the suite list out of
-`.github/workflows/tests.yml`, so a suite added to CI is picked up
-automatically — **never hand-maintain a second list of suites in this file.**
+Exit 0 means GitHub reports the required checks green for local `HEAD`, exit 1
+means a required check failed, and exit 3 means checks are pending or missing.
+Exit 2 means the gate could not check this checkout or PR. If HEAD moves, check
+the new commit. The workflow files own the suite lists and GitHub branch
+protection owns the required check names.
 
-`--fast` is for iteration only. Anything that touches templates, CSS or JS needs
-the full `bash scripts/gates.sh` before you push: `--fast` skips the golden-drift
-step (`capture_golden.sh --check`, ~2.5 min), and a stale golden is the single
-most common red on this branch (6 of 27 merged PRs).
+GitHub Actions runs the full gate, Docker builds, Playwright, golden capture,
+and web builds. Keep the Hermes host for edits and focused, lightweight checks.
+Oracle can run selected offline unit tests through `onesrm-compute oracle`.
+Use the GitHub PR as the full verification entry point.
 
 ## Where things run
 
@@ -82,19 +87,21 @@ scripts/              # gates.sh · check_docs.py · check_architecture.py ·
                       # scans.yml (blocking); SHA-pinned actions; `uv lock --check`
 ```
 
-Suites: run `bash scripts/gates.sh --list`. Counts are deliberately absent —
-they went stale three times. If you need a number, derive it.
+See `.github/workflows/tests.yml` for the exact suite list.
 
 ## Dev loop
 
-```bash
-cd /opt/data/opensrm-repo
-uvx --quiet ruff check app/     # scope ruff to the files you edited; never `ruff --fix`
-# bash scripts/build-web.sh     # after template/JSX edits that add utility
-#                               # classes; the dist CSS is committed and CI
-#                               # fails if it is stale
-bash scripts/gates.sh           # the bar
-```
+1. Edit in a worktree based on `origin/dev`. Run focused checks as needed.
+2. Commit, push the feature branch, and create or update a PR targeting `dev`.
+3. Use `bash scripts/gates.sh --watch` and record the passing PR head and run links.
+
+If `web` reports generated asset drift, run `bash scripts/gates.sh --artifact web`.
+After `web` is green, `bash scripts/gates.sh --artifact golden` can recover a
+golden-data patch from a failed `e2e` run. These commands print the downloaded
+patch path for the current PR head. Read the failed check and review the patch
+with `git apply --stat` and `git apply --check` before applying it. Commit the
+reviewed generated changes and push again. Commit a web patch before taking a
+new golden patch so the capture uses the updated bundle.
 
 Fresh DB per boot: `DATA_DIR=$(mktemp -d)`. Pick a free port first —
 8084/8085 get squatted. Migrations run inside `create_app()`.

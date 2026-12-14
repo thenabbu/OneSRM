@@ -1,5 +1,11 @@
 # OneSRM golden capture
 
+For OneSRM PRs, GitHub Actions performs the capture and drift check. Once
+the PR's `web` check is green, use `bash scripts/gates.sh --artifact golden`
+from the clean worktree for the failed PR head. Review the downloaded patch
+before applying it. The hosted patch updates the compared data files and
+preserves the committed screenshots.
+
 Deterministic baseline of ONE revision of the app. `--repo` decides which
 checkout is captured, so an old SHA can be baselined from a detached worktree
 while HEAD stays on another branch; the resolved SHA is recorded in
