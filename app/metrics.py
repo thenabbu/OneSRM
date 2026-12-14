@@ -99,6 +99,7 @@ _HELP = {
     "onesrm_active_users_total": "Page-relevant events per opaque user handle.",
     "onesrm_db_queries_total": "SQLite statements by leading verb.",
     "onesrm_events_total": "Tracker events recorded, by event/target/uid.",
+    "onesrm_helper_zip_total": "Helper ZIP archives finished, by class and provider scope.",
     "onesrm_http_requests_total": "HTTP responses by route template, method and status class.",
     "onesrm_item_views_total": "In-tab item interactions by item and tab.",
     "onesrm_parse_empty_total": "Portal pages parsed with nothing usable, by page and pipeline.",
