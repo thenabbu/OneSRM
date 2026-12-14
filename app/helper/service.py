@@ -387,12 +387,16 @@ def _filename(title, url, kind):
     return base[:120]
 
 
-def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT):
+def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT, stale=None):
     """[(member_name, url)] for one card of a subject, ready to zip.
 
     Reads the `direct` URL attached at fetch time, so building an archive costs
     no extra requests. `source` and `group_key` narrow it to one card: a whole
     subject measured ~297 MB, one card is 1-60 MB.
+
+    `stale`, when given a list, receives every source whose payload was past its
+    TTL and still contributed a member: an archive built out of an expired cache
+    must not report itself as fresh.
     """
     out, seen = [], set()
     for payload in subject_payloads(subject, kick=False):
@@ -416,6 +420,8 @@ def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT):
                     n += 1
                 seen.add(name.lower())
                 out.append((name, url))
+                if stale is not None and payload.get("stale") and src not in stale:
+                    stale.append(src)
                 if len(out) >= limit:
                     return out
     return out
@@ -455,12 +461,16 @@ class ZipJob:
     download always had.
     """
 
-    def __init__(self, source=None):
+    def __init__(self, source=None, stale=False):
         # `source` is a CLOSED three-value vocabulary: the two providers, or
         # "all" when the archive spans both. prometheus_client allows one label
         # set per metric name, so the label is always present and this is the
         # only value ever invented; a host, URL or filename never becomes one.
         self.source = source if source in SOURCES else "all"
+        # `cache` says whether any contributing payload was past its TTL: the
+        # member URLs then came from an expired cache, which is the difference
+        # between "the origin dropped files" and "we cached dead links".
+        self.stale = bool(stale)
         self.q = queue.Queue(maxsize=ZIP_QUEUE)
         self.cancelled = threading.Event()
         self.done = threading.Event()   # the pump thread has exited
@@ -521,7 +531,8 @@ class ZipJob:
             self._outcome = self._classify()
             self._signalled = True
         cls = self._outcome
-        labels = {"source": self.source}
+        labels = {"source": self.source,
+                  "cache": "stale" if self.stale else "fresh"}
         metrics.inc("onesrm_helper_zip_total", outcome=cls, **labels)
         log_with_kv(log, logging.INFO, "helper zip finished", outcome=cls,
                     members=self.planned, written=self.wrote,

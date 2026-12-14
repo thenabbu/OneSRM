@@ -389,9 +389,10 @@ def t_legacy_payload_is_ignored():
 
 
 def t_bundle_resolves_and_dedupes():
-    """Two files with one title must not collide inside the zip."""
+    """Two files with one title must not collide inside the zip, and a payload
+    past its TTL must be reported so the archive cannot call itself fresh."""
     payloads = [
-        {"source": "dspace", "groups": [{"key": "papers", "label": "P", "items": [
+        {"source": "dspace", "stale": True, "groups": [{"key": "papers", "label": "P", "items": [
             {"title": "21CSC201J", "url": "http://ds/h/1", "meta": "Jun-2025",
              "kind": "", "direct": "http://ds/bitstream/1/a.pdf"},
             {"title": "21CSC201J", "url": "http://ds/h/2", "meta": "May-2023",
@@ -403,13 +404,20 @@ def t_bundle_resolves_and_dedupes():
              "meta": "", "kind": "", "direct": "https://files.thehelpers.tech/u1.pdf"}]}]},
     ]
     with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads):
-        out = S.bundle({"code": "21CSC201J"})
+        stale = []
+        out = S.bundle({"code": "21CSC201J"}, stale=stale)
     names = [n for n, _u in out]
     assert len(out) == 3, out
     assert len(set(names)) == 3, names          # the duplicate title got a suffix
     assert names[0] == "21CSC201J Jun-2025.pdf", names
     assert names[1] == "21CSC201J May-2023.pdf", names
     assert names[2] == "Unit 1.pdf", names
+    assert stale == ["dspace"], stale           # only the expired payload, once
+    # a fresh-only card must report nothing stale
+    with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads[1:]):
+        fresh = []
+        S.bundle({"code": "21CSC201J"}, stale=fresh)
+    assert fresh == [], fresh
 
     # src= + group= narrow the archive to one card: a whole subject measured ~297 MB.
     with mock.patch.object(S, "subject_payloads", lambda s, kick=False: payloads):
@@ -433,14 +441,15 @@ def t_zip_iter_streams_a_valid_archive():
 
 
 def zip_counts():
-    """Every (outcome, source) series this suite has emitted — exact counts."""
+    """Every (outcome, source, cache) series this suite emitted — exact counts."""
     seen = {}
     for outcome in ("full", "partial", "empty", "failed", "cancelled"):
         for source in ("all", "dspace", "thehelpers"):
-            n = metrics.get("onesrm_helper_zip_total", outcome=outcome,
-                            source=source)
-            if n:
-                seen[(outcome, source)] = n
+            for cache in ("fresh", "stale"):
+                n = metrics.get("onesrm_helper_zip_total", outcome=outcome,
+                                source=source, cache=cache)
+                if n:
+                    seen[(outcome, source, cache)] = n
     return seen
 
 
@@ -450,8 +459,8 @@ def t_zip_classifies_full_partial_failed_empty():
     metrics.reset()
     good = {"http://x/a.pdf": b"%PDF-1.4 A", "http://x/b.pdf": b"%PDF-1.4 B"}
 
-    def run(entries, source=None):
-        job = S.ZipJob(source)
+    def run(entries, source=None, stale=False):
+        job = S.ZipJob(source, stale=stale)
         with mock.patch.object(S.http, "fetch", lambda url, **k: good.get(url)):
             data = b"".join(S.zip_iter(entries, job))
             assert job.done.wait(5), "pump did not exit"
@@ -481,9 +490,18 @@ def t_zip_classifies_full_partial_failed_empty():
     job, _data = run([])
     assert (job.outcome(), job.planned) == ("empty", 0), (job.outcome(), job.planned)
 
-    # 4 archives -> 4 signals, one bucket each, none double-counted
-    assert zip_counts() == {("full", "dspace"): 1, ("partial", "all"): 1,
-                            ("failed", "all"): 1, ("empty", "all"): 1}, zip_counts()
+    # an archive built from an expired payload says so, and is otherwise a
+    # normal full result: the class measures members, the cache label explains
+    # links that may have died since they were cached
+    job, _data = run([("a.pdf", "http://x/a.pdf")], "thehelpers", stale=True)
+    assert job.outcome() == "full", job.outcome()
+
+    # 5 archives -> 5 signals, one bucket each, none double-counted
+    assert zip_counts() == {("full", "dspace", "fresh"): 1,
+                            ("partial", "all", "fresh"): 1,
+                            ("failed", "all", "fresh"): 1,
+                            ("empty", "all", "fresh"): 1,
+                            ("full", "thehelpers", "stale"): 1}, zip_counts()
 
 
 def t_zip_cancel_before_first_byte():
@@ -509,7 +527,7 @@ def t_zip_cancel_before_first_byte():
         assert job.done.wait(5), "pump did not exit after the cancel"
     assert len(calls) <= S.ZIP_WORKERS, f"work launched after the cancel: {len(calls)}"
     assert job.wrote == 0 and job.outcome() == "cancelled", (job.wrote, job.outcome())
-    assert zip_counts() == {("cancelled", "thehelpers"): 1}, zip_counts()
+    assert zip_counts() == {("cancelled", "thehelpers", "fresh"): 1}, zip_counts()
     del it
 
 
@@ -538,7 +556,7 @@ def t_zip_cancel_mid_stream():
         pass
     assert job.wrote < 40 and job.outcome() == "cancelled", (job.wrote, job.outcome())
     assert len(calls) < 40, f"kept downloading after the close: {len(calls)}"
-    assert zip_counts() == {("cancelled", "all"): 1}, zip_counts()
+    assert zip_counts() == {("cancelled", "all", "fresh"): 1}, zip_counts()
 
 
 def t_zip_cancel_with_full_queue():
@@ -562,7 +580,7 @@ def t_zip_cancel_with_full_queue():
         assert job.done.wait(5), "producer wedged on a full queue after the cancel"
     assert job.q.qsize() <= S.ZIP_QUEUE, job.q.qsize()
     assert job.outcome() == "cancelled", job.outcome()
-    assert zip_counts() == {("cancelled", "all"): 1}, zip_counts()
+    assert zip_counts() == {("cancelled", "all", "fresh"): 1}, zip_counts()
     del it
 
 
@@ -621,7 +639,7 @@ def t_zip_one_terminal_signal_per_archive():
             assert job.done.wait(5), "pump did not exit after an early disconnect"
         assert job.outcome() == "cancelled", job.outcome()
         job.finish()                            # a late second call must not count
-    assert zip_counts() == {("cancelled", "all"): 3}, zip_counts()
+    assert zip_counts() == {("cancelled", "all", "fresh"): 3}, zip_counts()
 
 
 def t_prewarm_uses_group_semester():
