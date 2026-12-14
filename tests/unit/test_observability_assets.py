@@ -435,8 +435,37 @@ def t_apply_config_preflight():
     assert seq.count("compose_ok") == 2, \
         "obs-apply must pre-flight the merged config before AND after copying the bundle"
     assert seq.index("compose_ok") < seq.index('install_bundle "$BUNDLE"') \
-        < seq.rindex("compose_ok") < seq.index("\nrecreate\n"), \
-        "order must be: pre-flight -> copy -> re-check -> recreate"
+        < seq.rindex("compose_ok"), \
+        "order must be: pre-flight -> copy -> re-check"
+    tail = script[script.index('echo "obs-apply: activating bundle'):]
+    assert tail.index('install_bundle "$BUNDLE"') < tail.index("compose_ok") \
+        < tail.index("if ! recreate"), \
+        "the activation order must be: copy -> re-check -> recreate"
+
+
+# ── 12c. the apply path is serialized, validated, and recovered as one path ─
+def t_apply_serialized_and_validated():
+    script = oclab_rd(APPLY_REL)
+    assert "flock -n 9" in script and "LOCK=$ROOT/.obs-apply.lock" in script, \
+        "obs-apply does not serialize activations on a lock"
+    validate = script.index('echo "obs-apply: validating the candidate bundle"')
+    backup = script.index('BACKUP="$OBS.bak-')
+    assert validate < backup, \
+        "the candidate must be validated before the live config is backed up"
+    assert "promtool check config" in script and "amtool check-config" in script, \
+        "the candidate is not validated with the pinned promtool/amtool"
+    assert "recover()" in script, "the single recovery path is missing"
+
+
+# ── 12d. the validator images are the overlay's exact pins ───────────────
+def t_apply_validator_pins():
+    script = oclab_rd(APPLY_REL)
+    images = re.findall(r"^    image: (\S+)$", oclab_rd(FRAGMENT_REL), re.M)
+    for var in ("PROM_IMG", "AM_IMG"):
+        m = re.search(rf"^{var}='([^']+)'$", script, re.M)
+        assert m, f"{var} is missing from onesrm-obs-apply.sh"
+        assert m.group(1) in images, \
+            f"{var}={m.group(1)} is not an image pin in {FRAGMENT_REL}"
 
 
 # ── 13. no volume-deleting teardown anywhere in the runbook ──────────────
@@ -744,6 +773,8 @@ for name, fn in [
     ("VPS fragment marks merged sequence fields with !override", t_fragment_merge_override),
     ("obs-apply's required assets exist in ops/observability/", t_apply_script_assets),
     ("obs-apply pre-flights the merged compose config before up -d", t_apply_config_preflight),
+    ("obs-apply serializes, validates first, and recovers through one path", t_apply_serialized_and_validated),
+    ("obs-apply validates with the overlay's exact image pins", t_apply_validator_pins),
     ("runbook has no volume-deleting teardown", t_runbook_no_volume_teardown),
     ("scrape target names a service in the root compose file", t_scrape_target_is_app_service),
     ("oclab shell scripts pass bash -n", t_shell_scripts_parse),
