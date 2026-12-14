@@ -8,14 +8,17 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 _TMP = tempfile.mkdtemp(prefix="fac-refresh-")
 os.environ["DATA_DIR"] = _TMP
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from app.faculty import contract, fetch, refresh, search, store  # noqa: E402
+from app import metrics  # noqa: E402
+from app.faculty import contract, fetch, merge, refresh, search, store  # noqa: E402
 from app.migrations import migrate_db  # noqa: E402
+from app.views import faculty as views_faculty  # noqa: E402
 from app.views.faculty import _your_teachers  # noqa: E402
 
 TOTAL, FAILS = 0, 0
@@ -33,7 +36,19 @@ def check(name, fn):
 
 
 import contextlib  # noqa: E402
+import logging  # noqa: E402
 import sqlite3  # noqa: E402
+
+
+class _Captured(logging.Handler):
+    """Collect what telemetry said, so a test can assert what it must not say."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
 
 _CONN = sqlite3.connect(os.path.join(_TMP, "srm.db"), isolation_level=None,
                         check_same_thread=False)
@@ -269,6 +284,281 @@ def t_refresh_details_persists():
     assert "hello" in (r["profile_json"] or ""), r["profile_json"][:60]
 
 
+# ---- one slice at a time, and the clocks that prove what happened ---------
+def t_single_flight_covers_the_detail_slice():
+    """Hold the detail stage, kick again: the second kick must not enter."""
+    fresh()
+    now = int(time.time())
+    store.meta_set(_CONN, "list_refreshed_at", now)        # the list is not due
+    store.meta_set(_CONN, "list_attempt_at", now)
+    store.meta_set(_CONN, "detail_refreshed_at", 0)        # the details are
+    store.meta_set(_CONN, "detail_attempt_at", 0)
+    entered, release, calls = threading.Event(), threading.Event(), []
+    real = refresh.refresh_details
+
+    def held(limit=0, now=None):
+        calls.append(limit)
+        entered.set()
+        assert release.wait(5), "the test never released the detail stage"
+        return {"due": 0, "done": 0}
+
+    refresh.refresh_details = held
+    try:
+        assert refresh.kick_if_stale(_CONN) is True, "the kick refused to start"
+        assert entered.wait(5), "the detail stage never started"
+        assert refresh._RUNNING.locked(), "the lock does not span the detail stage"
+        assert refresh.kick_if_stale(_CONN) is False, \
+            "a second kick entered while the detail slice was in flight"
+        release.set()
+        deadline = time.time() + 5
+        while refresh._RUNNING.locked() and time.time() < deadline:
+            time.sleep(0.01)
+    finally:
+        refresh.refresh_details = real
+        release.set()
+        if refresh._RUNNING.locked():
+            refresh._RUNNING.release()
+    assert len(calls) == 1, f"{len(calls)} detail slices ran, expected 1"
+    assert not refresh._RUNNING.locked(), "the lock leaked past the detail stage"
+
+
+def t_lock_released_when_the_detail_stage_raises():
+    fresh()
+    now = int(time.time())
+    store.meta_set(_CONN, "list_refreshed_at", now)
+    store.meta_set(_CONN, "detail_refreshed_at", 0)
+    store.meta_set(_CONN, "detail_attempt_at", 0)
+    real = refresh.refresh_details
+
+    def boom(limit=0, now=None):
+        raise RuntimeError("slice exploded")
+
+    refresh.refresh_details = boom
+    try:
+        assert refresh.kick_if_stale(_CONN) is True
+        deadline = time.time() + 5
+        while refresh._RUNNING.locked() and time.time() < deadline:
+            time.sleep(0.01)
+    finally:
+        refresh.refresh_details = real
+        if refresh._RUNNING.locked():
+            refresh._RUNNING.release()
+    assert not refresh._RUNNING.locked(), "a failed detail stage leaked the lock"
+
+
+def t_lock_released_when_thread_start_fails():
+    fresh()
+    store.meta_set(_CONN, "list_refreshed_at", 0)
+    store.meta_set(_CONN, "list_attempt_at", 0)
+    real = refresh.threading.Thread
+
+    class NoThread:
+        def __init__(self, **kw):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    refresh.threading.Thread = NoThread
+    try:
+        try:
+            refresh.kick_if_stale(_CONN)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("a failed thread launch must propagate")
+    finally:
+        refresh.threading.Thread = real
+        if refresh._RUNNING.locked():
+            refresh._RUNNING.release()
+    assert not refresh._RUNNING.locked(), "a failed thread launch leaked the lock"
+
+
+def t_failed_detail_keeps_last_good_clock():
+    """A 404 must not date the CV it failed to replace, nor name it in the log."""
+    fresh()
+    metrics.reset()
+    old = int(time.time()) - 40 * 86400            # stale data, but REAL data
+    insert("Last Good", eid="700011")
+    _CONN.execute("UPDATE faculty SET slug='last-good', profile_json=?,"
+                  " profile_fetched_at=? WHERE employee_id='700011'",
+                  ('{"about": {"summary": "real"}}', old))
+    real_sitemap, real_fetch = fetch.sitemap_detail_urls, fetch.fetch_profile
+    fetch.sitemap_detail_urls = lambda: []
+
+    def boom(url):
+        # Exactly what requests raises: the URL, and the slug inside it.
+        raise RuntimeError(f"404 Client Error: Not Found for url: {url}")
+
+    fetch.fetch_profile = boom
+    now = old + refresh.DETAIL_TTL_S + 60
+    captured = _Captured()
+    refresh.log.addHandler(captured)
+    try:
+        res = refresh.refresh_details(limit=5, now=now)
+        failed = metrics.get("onesrm_faculty_refresh_total", stage="detail", outcome="failed")
+        r = _CONN.execute("SELECT profile_fetched_at, profile_attempt_at, profile_json"
+                          " FROM faculty WHERE employee_id='700011'").fetchone()
+        inside = refresh.refresh_details(limit=5, now=now + 60)
+        after = refresh.refresh_details(limit=5, now=now + refresh.DETAIL_TTL_S + 120)
+    finally:
+        refresh.log.removeHandler(captured)
+        fetch.sitemap_detail_urls, fetch.fetch_profile = real_sitemap, real_fetch
+    assert res["done"] == 0, res
+    assert r["profile_fetched_at"] == old, "a failed fetch moved the last-good clock"
+    assert r["profile_attempt_at"] == now, r["profile_attempt_at"]
+    assert "real" in r["profile_json"], "the usable profile was lost"
+    assert inside["due"] == 0, "the failed row was re-requested inside its retry window"
+    assert after["due"] == 1, "the retry never became due again"
+    assert failed == 1, f"{failed} failed detail fetches recorded, expected 1"
+    assert metrics.get("onesrm_faculty_refresh_total",
+                       stage="detail", outcome="committed") == 0
+    leaks = [line for line in captured.lines if "srmup" in line or "last-good" in line]
+    assert not leaks, f"the failure log named the person or the upstream URL: {leaks}"
+
+
+def t_good_detail_stamps_both_clocks():
+    fresh()
+    metrics.reset()
+    insert("Fresh Person", eid="700017")
+    _CONN.execute("UPDATE faculty SET slug='fresh-person' WHERE employee_id='700017'")
+    real_sitemap, real_fetch = fetch.sitemap_detail_urls, fetch.fetch_profile
+    fetch.sitemap_detail_urls = lambda: []
+    fetch.fetch_profile = lambda url: {"full_name": "Fresh Person", "employee_id": "700017",
+                                       "about": {"summary": "materialised"}}
+    now = int(time.time()) - 3600
+    try:
+        res = refresh.refresh_details(limit=5, now=now)
+        r = _CONN.execute("SELECT profile_fetched_at, profile_attempt_at FROM faculty"
+                          " WHERE employee_id='700017'").fetchone()
+        st = store.stats(_CONN)
+    finally:
+        fetch.sitemap_detail_urls, fetch.fetch_profile = real_sitemap, real_fetch
+    assert res == {"due": 1, "done": 1}, res
+    assert (r["profile_fetched_at"], r["profile_attempt_at"]) == (now, now), tuple(r)
+    assert st["detail_refreshed_at"] == now, st["detail_refreshed_at"]
+    assert st["detail_attempt_at"] == now, st["detail_attempt_at"]
+    assert metrics.get("onesrm_faculty_refresh_total",
+                       stage="detail", outcome="committed") == 1
+
+
+def t_truncated_list_stamps_rejection_only():
+    """A truncated payload: refusal recorded, success stamp unmoved, nobody absent."""
+    fresh()
+    metrics.reset()
+    insert("Real Person")
+    store.meta_set(_CONN, "list_refreshed_at", 111)
+    store.meta_set(_CONN, "list_attempt_at", 0)
+    store.meta_set(_CONN, "detail_refreshed_at", int(time.time()))   # no slice needed
+    real_fetch, real_details = fetch.fetch_list, refresh.refresh_details
+    fetch.fetch_list = lambda: [{"name": f"x{i}", "employee_id": str(i)} for i in range(3)]
+    refresh.refresh_details = lambda limit=0, now=None: {"due": 0, "done": 0}
+    try:
+        assert refresh.kick_if_stale(_CONN) is True, "the list was due and nothing started"
+        deadline = time.time() + 5
+        while refresh._RUNNING.locked() and time.time() < deadline:
+            time.sleep(0.01)
+        st = store.stats(_CONN)
+    finally:
+        fetch.fetch_list, refresh.refresh_details = real_fetch, real_details
+        if refresh._RUNNING.locked():
+            refresh._RUNNING.release()
+    assert st["list_refreshed_at"] == 111, "a truncated payload moved the success stamp"
+    assert st["list_rejected_at"] > 0, "the refusal left no evidence"
+    assert (st["present"], st["absent"]) == (1, 0), "a truncated payload marked people absent"
+    assert metrics.get("onesrm_faculty_refresh_total",
+                       stage="list", outcome="rejected") == 1
+    assert metrics.get("onesrm_faculty_refresh_total",
+                       stage="list", outcome="committed") == 0
+
+
+def t_chunk_failure_keeps_earlier_chunks_and_no_absence():
+    fresh()
+    metrics.reset()
+    insert("Old Timer", eid="800001")
+    store.meta_set(_CONN, "list_refreshed_at", 111)
+    real_fetch, real_apply = fetch.fetch_list, merge.apply
+    rows = [{"name": f"Person {i:03d}", "employee_id": f"9{i:05d}"}
+            for i in range(refresh.CHUNK * 2 + 10)]
+    fetch.fetch_list = lambda: rows
+
+    def flaky(conn, rec, source, now=None):
+        if rec["name"] == "Person 045":            # first row of the SECOND chunk
+            raise RuntimeError("disk I/O error")
+        return real_apply(conn, rec, source, now)
+
+    merge.apply = flaky
+    try:
+        try:
+            refresh.refresh_list(now=1000)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("a chunk failure must propagate, not be swallowed")
+        st = store.stats(_CONN)
+    finally:
+        fetch.fetch_list, merge.apply = real_fetch, real_apply
+    assert st["total"] == refresh.CHUNK + 1, \
+        f"{st['total']} rows: the first chunk should have committed"
+    assert st["list_refreshed_at"] == 111, "a partial sweep moved the success stamp"
+    assert st["absent"] == 0, "a partial sweep marked people absent"
+    assert metrics.get("onesrm_faculty_refresh_total",
+                       stage="list", outcome="committed") == 0
+
+
+def t_migration_24_resets_unbacked_clocks():
+    """Pre-24 database: a clock with no profile behind it is unknown, not fresh."""
+    path = os.path.join(tempfile.mkdtemp(prefix="fac-mig-"), "srm.db")
+    c = sqlite3.connect(path, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    try:
+        migrate_db(c)
+        c.execute("ALTER TABLE faculty DROP COLUMN profile_attempt_at")   # pre-24 shape
+        c.execute("DELETE FROM schema_version WHERE version=24")
+        c.execute("INSERT INTO faculty(name, name_norm) VALUES('Backed','backed')")
+        c.execute("INSERT INTO faculty(name, name_norm) VALUES('Polluted','polluted')")
+        c.execute("UPDATE faculty SET profile_json='{\"about\":{\"summary\":\"real\"}}',"
+                  " profile_fetched_at=111 WHERE name_norm='backed'")
+        c.execute("UPDATE faculty SET profile_fetched_at=222 WHERE name_norm='polluted'")
+        migrate_db(c)
+        backed = c.execute("SELECT profile_fetched_at, profile_attempt_at, profile_json"
+                           " FROM faculty WHERE name_norm='backed'").fetchone()
+        polluted = c.execute("SELECT profile_fetched_at, profile_attempt_at FROM faculty"
+                             " WHERE name_norm='polluted'").fetchone()
+        version = c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+    finally:
+        c.close()
+        shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+    assert version == 24, version
+    assert tuple(backed) == (111, 0, '{"about":{"summary":"real"}}'), tuple(backed)
+    assert tuple(polluted) == (0, 0), "an unbacked failure stamp survived as freshness"
+
+
+def t_profile_age_reports_last_good_only():
+    fresh()
+    insert("Backed Person", eid="700012")
+    insert("Never Fetched", eid="700013")
+    _CONN.execute("UPDATE faculty SET profile_json='{\"about\":{\"summary\":\"real\"}}',"
+                  " profile_fetched_at=? WHERE employee_id='700012'",
+                  (int(time.time()) - 2 * 86400,))
+    backed = views_faculty._profile(_CONN, store.get(_CONN, "700012"), "zz9999")
+    unknown = views_faculty._profile(_CONN, store.get(_CONN, "700013"), "zz9999")
+    assert backed["profile_age"] == "2d ago", backed["profile_age"]
+    assert unknown["profile_age"] == "", "a never-fetched row claimed an age"
+
+
+def t_coverage_counts_only_backed_rows():
+    fresh()
+    insert("Has Data", eid="700014")
+    insert("No Data", eid="700015")
+    insert("Gone", eid="700016", present=0)
+    _CONN.execute("UPDATE faculty SET profile_json='{\"about\":{}}'"
+                  " WHERE employee_id='700014'")
+    assert store.coverage(_CONN) == 0.5, store.coverage(_CONN)
+    fresh()
+    assert store.coverage(_CONN) == 0.0, "an empty mirror must not divide by zero"
+
+
 CHECKS = [
     ("staff_names: modes stripped, spaces collapsed, placeholders dropped", t_staff_names),
     ("staff_names: an all-id-0 subject is nobody", t_staff_names_all_zero_subject_skipped),
@@ -285,6 +575,21 @@ CHECKS = [
     ("kick: a failed attempt backs off instead of re-firing", t_kick_backs_off_after_a_failed_attempt),
     ("details: the sitemap supplies the URL a slug lacks", t_detail_url_comes_from_the_sitemap),
     ("details: a fetched profile is committed, not lost", t_refresh_details_persists),
+    ("kick: one lock spans the detail slice, and it is released",
+     t_single_flight_covers_the_detail_slice),
+    ("kick: a failing detail stage still releases the lock",
+     t_lock_released_when_the_detail_stage_raises),
+    ("kick: a failed thread launch releases the lock", t_lock_released_when_thread_start_fails),
+    ("details: a failed fetch keeps the last-good clock and backs off",
+     t_failed_detail_keeps_last_good_clock),
+    ("details: a stored profile stamps both clocks", t_good_detail_stamps_both_clocks),
+    ("sweep: a truncated payload stamps only the rejection", t_truncated_list_stamps_rejection_only),
+    ("sweep: a chunk failure commits earlier chunks, no success stamp, no absence",
+     t_chunk_failure_keeps_earlier_chunks_and_no_absence),
+    ("migration 24: unbacked clocks become unknown, backed ones stay",
+     t_migration_24_resets_unbacked_clocks),
+    ("profile age: only real data gets a date", t_profile_age_reports_last_good_only),
+    ("coverage: only backed rows count", t_coverage_counts_only_backed_rows),
 ]
 
 

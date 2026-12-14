@@ -452,3 +452,25 @@ def m023_feature_clocks(conn):
     except sqlite3.OperationalError as e:
         if "duplicate column name" not in str(e):
             raise
+
+
+@migration(version=24, description="profile_attempt_at on faculty (detail retry throttle, separate from the last-good profile_fetched_at)")
+def m024_faculty_detail_attempt(conn):
+    # A failed detail fetch used to advance `profile_fetched_at`, so the clock
+    # the profile page renders as "last updated" was really a retry throttle:
+    # a 404 stamped it and the CV under it stayed months old. The throttle gets
+    # its own column; `profile_fetched_at` now only moves when a profile is
+    # actually stored.
+    #
+    # An older row whose clock is not backed by a stored profile can only have
+    # been stamped by that failure path - 30 days of "fetched" with nothing
+    # stored. Its freshness is unknown, not fresh, so it is reset to 0 and
+    # becomes due again. A row WITH a blob keeps its clock: that one is backed
+    # by real data.
+    try:
+        conn.execute("ALTER TABLE faculty ADD COLUMN profile_attempt_at INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError as e:
+        if "duplicate column name" not in str(e):
+            raise
+    conn.execute("UPDATE faculty SET profile_fetched_at=0"
+                 " WHERE profile_fetched_at<>0 AND profile_json=''")
