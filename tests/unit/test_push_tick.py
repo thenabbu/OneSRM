@@ -10,6 +10,7 @@ os.environ["PUSH_TICK_SECRET"] = "s3kr3t-tick"
 
 import app.app as A
 from app import metrics as M
+from app import observability as OBS
 from app import push_store as S
 from app.push_calc import IST
 
@@ -190,6 +191,201 @@ try:
 finally:
     os.environ.pop("METRICS_SECRET", None)
     A._PUSH_TICK_LAST_OK["ts"] = 0.0
+
+# ── pipeline signals: invocation, readiness, dispositions ─────────────
+# Rendered through the SAME exposition /internal/metrics serves, so these are
+# the operator's view, not a test-only accessor.
+def series(name):
+    out = {}
+    for ln in M.render().splitlines():
+        if ln.startswith("#") or not ln.startswith(name):
+            continue
+        if ln[len(name):][:1] not in (" ", "{"):
+            continue                     # mode must not match mode_mismatch
+        head, _, val = ln.rpartition(" ")
+        out[head] = float(val)
+    return out
+
+def sval(name, **labels):
+    lbl = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    return series(name).get(name + ("{" + lbl + "}" if lbl else ""))
+
+def setenv(**kv):
+    for k, v in kv.items():
+        if v is None: os.environ.pop(k, None)
+        else: os.environ[k] = v
+
+# no intent declared -> no expected/mismatch series at all (never a fake 0)
+setenv(PUSH_ENABLED=None, PUSH_DRY_RUN=None, PUSH_EXPECTED_MODE=None,
+       VAPID_PRIVATE_KEY=None, VAPID_PUBLIC_KEY=None, VAPID_SUBJECT=None)
+check("no PUSH_EXPECTED_MODE -> no expected/mismatch series",
+      series("onesrm_push_expected_mode") == {} and series("onesrm_push_mode_mismatch") == {},
+      str(series("onesrm_push_expected_mode")))
+check("mode off series present, configured 0, ready 0",
+      sval("onesrm_push_mode", mode="off") == 1.0
+      and sval("onesrm_push_configured") == 0.0 and sval("onesrm_push_ready") == 0.0,
+      str(series("onesrm_push_mode")))
+
+# unconfigured live is "misconfigured": ready stays 0 even in live mode
+setenv(PUSH_ENABLED="1", PUSH_DRY_RUN=None, PUSH_EXPECTED_MODE="live")
+check("live without VAPID keys -> configured 0, ready 0, mismatch 0",
+      sval("onesrm_push_configured") == 0.0 and sval("onesrm_push_ready") == 0.0
+      and sval("onesrm_push_mode_mismatch") == 0.0 and sval("onesrm_push_mode", mode="live") == 1.0,
+      str(series("onesrm_push_mode_mismatch")))
+
+# dry run: mode says so, readiness stays 0 (nothing can be delivered)
+setenv(PUSH_DRY_RUN="1", VAPID_PRIVATE_KEY="PRIV", VAPID_PUBLIC_KEY="PUB",
+       VAPID_SUBJECT="mailto:a@b.c")
+check("dry-run -> mode{dry-run}=1, ready 0",
+      sval("onesrm_push_mode", mode="dry-run") == 1.0 and sval("onesrm_push_ready") == 0.0,
+      str(series("onesrm_push_mode")))
+
+# expected live + actually live + configured -> ready, no mismatch
+setenv(PUSH_DRY_RUN=None)
+check("expected live, actually live -> ready 1, mismatch 0",
+      sval("onesrm_push_ready") == 1.0 and sval("onesrm_push_mode_mismatch") == 0.0,
+      str(series("onesrm_push_ready")))
+
+# expected live, actually off -> the mismatch signal
+setenv(PUSH_ENABLED=None)
+check("expected live, actually off -> mismatch 1, ready 0",
+      sval("onesrm_push_mode_mismatch") == 1.0 and sval("onesrm_push_ready") == 0.0,
+      str(series("onesrm_push_mode_mismatch")))
+
+# the tick RESPONSE carries the same answer for the cron log (the route tick
+# uses the REAL clock, so due is asserted on the seeded-clock snapshots below)
+reset_log()
+r = cl.post("/internal/push/tick", headers={"X-Push-Tick": "s3kr3t-tick"})
+j = r.get_json()
+check("tick response: mode off, expected live, ready false",
+      r.status_code == 200 and j["mode"] == "off" and j["expected_mode"] == "live"
+      and j["ready"] is False, str(j))
+setenv(PUSH_EXPECTED_MODE=None)
+
+# auth: a bad secret moves NOTHING; a good one stamps invocation (liveness),
+# and only a COMPLETED tick stamps last-success
+M.reset()
+OBS._PUSH_TICK_LAST_INVOCATION["ts"] = 0.0
+A._PUSH_TICK_LAST_OK["ts"] = 0.0
+r = cl.post("/internal/push/tick", headers={"X-Push-Tick": "wrong"})
+check("bad auth: no invocation stamp, no success stamp",
+      r.status_code == 401 and OBS._PUSH_TICK_LAST_INVOCATION["ts"] == 0.0
+      and A._PUSH_TICK_LAST_OK["ts"] == 0.0, str(OBS._PUSH_TICK_LAST_INVOCATION))
+r = cl.post("/internal/push/tick", headers={"X-Push-Tick": "s3kr3t-tick"})
+check("authenticated tick: invocation AND success stamped",
+      r.status_code == 200 and OBS._PUSH_TICK_LAST_INVOCATION["ts"] > 0
+      and A._PUSH_TICK_LAST_OK["ts"] > 0, str(OBS._PUSH_TICK_LAST_INVOCATION))
+
+# application failure AFTER authenticated invocation: the caller is proven
+# alive while completion is not
+run_before = A._run_tick
+OBS._PUSH_TICK_LAST_INVOCATION["ts"] = 0.0
+A._PUSH_TICK_LAST_OK["ts"] = 0.0
+A._run_tick = lambda **kw: (_ for _ in ()).throw(RuntimeError("boom"))
+try:
+    r = cl.post("/internal/push/tick", headers={"X-Push-Tick": "s3kr3t-tick"})
+finally:
+    A._run_tick = run_before
+check("tick raises after auth: invocation stamped, success NOT stamped",
+      r.status_code == 500 and OBS._PUSH_TICK_LAST_INVOCATION["ts"] > 0
+      and A._PUSH_TICK_LAST_OK["ts"] == 0.0, f"{r.status_code} {OBS._PUSH_TICK_LAST_INVOCATION}")
+OBS._PUSH_TICK_LAST_INVOCATION["ts"] = 0.0
+
+# dispositions in the last-tick snapshot: each state, one tick
+reset_log(); sent_jobs.clear()
+A._run_tick(now=NOW, conf=dict(CONF_LIVE, enabled=False), send_batch=fake_batch)
+check("off snapshot: due 1 / audited 1 / claimed 0",
+      sval("onesrm_push_tick_items", state="due") == 1.0
+      and sval("onesrm_push_tick_items", state="audited") == 1.0
+      and sval("onesrm_push_tick_items", state="claimed") == 0.0,
+      str(series("onesrm_push_tick_items")))
+reset_log()
+A._run_tick(now=NOW, conf=dict(CONF_LIVE, dry_run=True), send_batch=fake_batch)
+check("dry-run snapshot: due 1 / audited 1 / claimed 0",
+      sval("onesrm_push_tick_items", state="due") == 1.0
+      and sval("onesrm_push_tick_items", state="audited") == 1.0
+      and sval("onesrm_push_tick_items", state="claimed") == 0.0,
+      str(series("onesrm_push_tick_items")))
+reset_log()
+res = A._run_tick(now=NOW, conf=dict(CONF_LIVE, configured=False), send_batch=fake_batch)
+check("unconfigured live: response ready false, audited not claimed",
+      res["ready"] is False and res["audited"] == 1 and res["claimed"] == 0, str(res))
+
+reset_log(); sent_jobs.clear()
+A._run_tick(now=NOW, conf=CONF_LIVE, send_batch=fake_batch)
+res2 = A._run_tick(now=NOW, conf=CONF_LIVE, send_batch=fake_batch)
+check("ready but idle: second tick due 0, ready true",
+      res2["ready"] is True and res2["due"] == 0
+      and sval("onesrm_push_tick_items", state="due") == 0.0, str(res2))
+
+reset_log(); sent_jobs.clear()
+A._run_tick(now=NOW, conf=dict(CONF_LIVE, allow={"zz9990"}), send_batch=fake_batch)
+check("held work visible in the snapshot",
+      sval("onesrm_push_tick_items", state="held") == 1.0
+      and sval("onesrm_push_tick_items", state="claimed") == 0.0,
+      str(series("onesrm_push_tick_items")))
+
+reset_log(); sent_jobs.clear()
+A._run_tick(now=NOW, conf=CONF_LIVE, send_batch=fake_batch, deadline_s=-1)
+check("deadline skipping visible in the snapshot",
+      sval("onesrm_push_tick_items", state="skipped_deadline") == 1.0
+      and sval("onesrm_push_tick_items", state="claimed") == 0.0,
+      str(series("onesrm_push_tick_items")))
+
+# one due batch counts ONCE: a retryable failure + its retry is one reminder
+M.reset(); reset_log(); sent_jobs.clear()
+def fail_batch(jobs, deadline):
+    for j in jobs:
+        j["outcome"] = {"ok": False, "http_status": 503, "dead": False, "retryable": True}
+    sent_jobs.extend(jobs)
+    return jobs
+res = A._run_tick(now=NOW, conf=CONF_LIVE, send_batch=fail_batch)
+check("provider reject: failed 1, reminder claimed once",
+      res["failed"] == 1 and res["claimed"] == 1
+      and M.get("onesrm_push_reminders_claimed_total") == 1
+      and sval("onesrm_push_tick_items", state="failed") == 1.0, str(res))
+res = A._run_tick(now=NOW, conf=CONF_LIVE, send_batch=fake_batch)
+check("retried claim: sent 1, counter STILL 1 (no double count)",
+      res["sent"] == 1 and res["claimed"] == 1
+      and M.get("onesrm_push_reminders_claimed_total") == 1, str(res))
+
+# an accepted send is provider acceptance, NOT device delivery: no receipt row
+reset_log(); sent_jobs.clear()
+real_webpush = A.push_send.webpush
+class _Resp201:
+    status_code = 201
+A.push_send.webpush = lambda **kw: _Resp201()
+try:
+    res = A._run_tick(now=NOW, conf=CONF_LIVE)      # the REAL send_batch path
+finally:
+    A.push_send.webpush = real_webpush
+check("accepted send: sent 1, provider acceptance counted",
+      res["sent"] == 1 and M.get("onesrm_push_send_total", outcome="ok") == 1, str(res))
+check("provider acceptance is NOT a device receipt (0 receipt rows)",
+      S.count_events("zz9999", "receipt", 0) == 0,
+      str(S.count_events("zz9999", "receipt", 0)))
+
+# expired endpoint: dead cleanup, subscription gone, counted as dead
+M.reset(); reset_log(); sent_jobs.clear()
+def dead_batch(jobs, deadline):
+    for j in jobs:
+        j["outcome"] = {"ok": False, "http_status": 410, "dead": True, "retryable": False}
+    sent_jobs.extend(jobs)
+    return jobs
+res = A._run_tick(now=NOW, conf=CONF_LIVE, send_batch=dead_batch)
+check("expired endpoint: dead 1, subscription deleted, sent 0",
+      res["dead"] == 1 and res["sent"] == 0 and S.list_subscriptions() == []
+      and sval("onesrm_push_tick_items", state="dead") == 1.0, str(res))
+S.upsert_subscription("zz9999", "https://fcm.googleapis.com/push/abc", "pk", "au", "Chrome")
+
+# telemetry privacy: literal state labels only — no student, device or content
+body = M.render()
+check("no PII in the new series",
+      "zz9999" not in body and "fcm.googleapis.com" not in body
+      and "Lab C-6/7" not in body and "Operating Systems" not in body,
+      "render leaked a fixture identifier")
+setenv(PUSH_ENABLED=None, PUSH_DRY_RUN=None, PUSH_EXPECTED_MODE=None,
+       VAPID_PRIVATE_KEY=None, VAPID_PUBLIC_KEY=None, VAPID_SUBJECT=None)
 
 print("ok  push tick" if not fails else f"FAILURES: {fails}")
 sys.exit(1 if fails else 0)

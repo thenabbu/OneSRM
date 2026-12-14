@@ -76,6 +76,7 @@ timetable stores: live DB (snapshot 2026-10-05) — labs carry rooms
 |-----|---------|---------|
 | `PUSH_ENABLED` | off | Master switch. Off = tick still computes and logs (dry audit), never sends |
 | `PUSH_DRY_RUN` | off | Log what would be sent while "enabled"; no claims, no sends |
+| `PUSH_EXPECTED_MODE` | empty | The mode this deployment is *supposed* to run: `live`, `dry-run` or `off`. Set it and the app publishes expected-vs-actual readiness and a mismatch signal; unset (or unrecognised) asserts nothing |
 | `PUSH_ALLOW_NETIDS` | empty | Comma list; when set, only these netids are sent to (others are counted `held`) |
 | `PUSH_TICK_SECRET` | — | Header secret for `/internal/push/tick`; missing → every tick 401 |
 | `VAPID_PUBLIC_KEY` | — | base64url P-256 public key (safe to display) |
@@ -148,11 +149,67 @@ minimal skip rule for the scheduler's IPs to the Cloudflare WAF and note it
 here.
 
 Tick response is JSON counts only:
-`{"ok": true, "mode": "off|dry-run|live", "due": N, "claimed": N, "sent": N,
+`{"ok": true, "mode": "off|dry-run|live", "expected_mode": "live|dry-run|off|null",
+"ready": true|false, "due": N, "claimed": N, "sent": N,
 "failed": N, "dead": N, "held": N, "audited": N, "skipped_deadline": N,
-"orphaned": N}` — logged through `log_with_kv` as `onesrm.push`. Every send
-also logs netid, push-service host, HTTP status. Endpoint URLs are never
-logged (only a 12-char hash prefix).
+"orphaned": N}` — logged through `log_with_kv` as `onesrm.push`. `ok` means the
+tick ran; it can coexist with `failed > 0`. Every send also logs netid,
+push-service host, HTTP status. Endpoint URLs are never logged (only a 12-char
+hash prefix).
+
+## Tick health signals (which producer owns which answer)
+
+An HTTP 200 from `/internal/push/tick` only proves the scheduler reached the
+app. These series split the rest of the questions, so "no reminders arrived"
+does not need a log read to classify. All labels are literal states — no
+student, device, endpoint or notification content ever enters telemetry.
+
+| Signal | Producer | Answers |
+|--------|----------|---------|
+| `onesrm_push_tick_last_invocation_timestamp_seconds` | route handler, after the secret check and before any work | Did the scheduler call us with a valid secret? |
+| `onesrm_push_tick_last_success_timestamp_seconds` | route handler, after `_run_tick` returns | Did a tick complete? (Existing `OneSRMPushTickStale` input, unchanged) |
+| `onesrm_push_tick_total{outcome}` | route handler | Authenticated invocations by result (`ok`/`error`) |
+| `onesrm_push_reminders_claimed_total` | `_run_tick`, on a fresh claim only | Eligible reminders claimed — one per occurrence, retries and overlapping ticks excluded |
+| `onesrm_push_tick_items{state}` | `_run_tick`, at completion | Last tick's counts: `due`, `claimed`, `sent`, `failed`, `dead`, `held`, `audited`, `skipped_deadline`, `orphaned` |
+| `onesrm_push_mode{mode}` | config, read per scrape | Configured mode: `off`, `dry-run` or `live` |
+| `onesrm_push_expected_mode{mode}` | `PUSH_EXPECTED_MODE` | What this deployment is supposed to do. Absent when unset |
+| `onesrm_push_mode_mismatch` | config, read per scrape | `1` when configured mode differs from expected. Absent when no expectation |
+| `onesrm_push_configured` | config, read per scrape | `1` when the VAPID key pair and subject are all present |
+| `onesrm_push_ready` | config, read per scrape | `1` when live mode and VAPID keys are both present (delivery possible now) |
+| `onesrm_push_send_total{outcome}` | `push_send._record`, per attempt | Provider acceptance class: `ok` = push service returned 2xx, not device delivery |
+| `push_events` kind `receipt` | `POST /api/push/receipt` from the service worker | The owned device actually displayed a test push |
+
+**Reading a state:**
+
+| State | Signal |
+|-------|--------|
+| Ready but idle | `onesrm_push_ready 1` and `onesrm_push_tick_items{state="due"} 0` |
+| Disabled | `onesrm_push_mode{mode="off"} 1` |
+| Dry run | `onesrm_push_mode{mode="dry-run"} 1` |
+| Misconfigured | `onesrm_push_configured 0` (ready stays 0 even in live mode) |
+| Mode mismatch | `onesrm_push_mode_mismatch 1` |
+| Held work | `onesrm_push_tick_items{state="held"} > 0` (allowlist) |
+| Deadline skipping | `onesrm_push_tick_items{state="skipped_deadline"} > 0` |
+| Send failures | `onesrm_push_tick_items{state="failed"} > 0`, classed by `onesrm_push_send_total` |
+| Expired subscriptions | `onesrm_push_tick_items{state="dead"} > 0`; the row is deleted |
+| Stale scheduler | `last_invocation` old — the caller never reached the app |
+| Failed ticks | `last_invocation` fresh, `last_success` old — called, but completing raised |
+
+**Configuring expected mode.** Set `PUSH_EXPECTED_MODE` to `live`, `dry-run`
+or `off` in the project env file `/docker/onesrm/.env` (and the master
+registry, same rule as every other push var — see the compose gotcha above),
+then recreate the container. Suggested values: `live` in prod, `dry-run` in
+staging, `off` in dev. A wrong value is ignored on purpose: only the operator
+can declare intent, so the app never guesses.
+
+**Provider acceptance and device receipt are separate.** `sent` and
+`onesrm_push_send_total{outcome="ok"}` mean the push service accepted the
+POST. Only a `receipt` row proves a device showed it, and only test pushes ask
+for one. Never read the first as delivery.
+
+The existing dead-man rule still watches the last-success gauge with the same
+300 s / 5 m threshold; this change adds series for operators and leaves alert
+threshold redesign to its own PR.
 
 ## Rollout (in order)
 

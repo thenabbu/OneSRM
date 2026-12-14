@@ -83,20 +83,35 @@ Four attempts, four terminal observations, one each. `onesrm_login_duration_seco
 6. `tests/unit/test_login_outcomes.py` (new, 12 checks) + fees parse outcomes pinned in
    `test_metrics.py::t_parse_empty` + a CI step.
 
-## Composition note for the PR4 landing unit
+## Composition with PR #410 (O4a) — resolved at merge
 
-O4a independently shipped the refresh terminal outcome as
-`onesrm_refresh_total{feature_group="portal",outcome}` from the same `preserved` rule. This
-branch ships the plan §4.2 family `onesrm_operation_total{operation="refresh",outcome}` (the
-one that also carries duration). At composition keep ONE: recommended is the
-`onesrm_operation_*` family (the plan names it), which makes O4a's `feature_freshness.refresh()`
-plus its five call sites in `_refresh_core`/`api_refresh` a ~15-line deletion, together with
-the two assertions in `test_feature_freshness.py` that read it. Both are fed by the same
-`preserved` list, so while both exist they cannot disagree — but two families for one number
-is the drift this wave exists to remove.
+#410 merged to `dev` first, so both terminal refresh counters existed at once:
+`onesrm_refresh_total{feature_group="portal",outcome}` from O4a and this branch's
+`onesrm_operation_total{operation="refresh",outcome}`. The plan names the
+`onesrm_operation_*` family, so that is the one kept and O4a's copy is gone:
 
-`_merge_fetch_result`/`persist_sync` return `preserved` on both branches with the same hunks,
-so that part of the merge should be trivial.
+- `app/feature_freshness.py`: `refresh()`, `REFRESH_OUTCOMES` and `FEATURE_GROUPS` deleted;
+  the module docstring now points the journey outcome at `routes_sync._op_done`.
+- `app/routes_sync.py`: `_outcome()` and `_record_refused()` deleted (both only fed the
+  removed family); `api_refresh`'s two refusal branches call `_op_done` directly.
+- `app/metrics.py`: `onesrm_refresh_total` definition deleted.
+- `tests/unit/test_feature_freshness.py`: its two refresh-outcome tests now assert
+  `onesrm_operation_total`, so the refresh suite keeps that coverage instead of losing it.
+
+O4a's other families are untouched — `onesrm_feature_responses_total`,
+`onesrm_fallback_served_total`, `onesrm_scope_result_total`, the per-column
+`feature_clocks_json` advance and the `preserved` return all still drive the served-freshness
+work. Only the duplicate terminal counter left.
+
+O4a's `_wait(kind)` calls also went: they wrote the superseded
+`onesrm_refresh_duration_seconds{kind}`, which folded a cache hit and a join wait into the
+same histogram as real work time. Cache age, lock wait and work duration each have their own
+family here, which is the split the card asks for.
+
+`git merge origin/dev` produced seven conflict hunks, all in `app/routes_sync.py`: they were
+`_advanced`/`_advance_clocks` (kept verbatim from dev), one comment, and the five refresh
+branches, where this branch's single `_done(outcome)` replaced dev's `_wait()`+`_outcome()`
+pair. No force-push, so the merge commit is ordinary history on the topic branch.
 
 ## Verification (code head 70847d51; branch head aa9cfb2e)
 

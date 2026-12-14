@@ -367,6 +367,43 @@ def _merge_fetch_result(existing, res, netid=None):
             fb_open, exam_events, attendance_json, portal_fees_json, preserved)
 
 
+def _advanced(res):
+    """Columns this sync writes from THIS fetch's portal data.
+
+    The same tests _merge_fetch_result uses to prefer fresh over stored. Not
+    `column not in preserved`: attendance_json is also "preserved" when only
+    the period anchor or the absence history was kept while the course rows
+    came from this fetch — and the course rows are what the panel serves.
+    """
+    out = []
+    if (res.get("data") or {}).get("courses"):
+        out.append("attendance_json")
+    if res.get("marks"):
+        out.append("marks_json")
+    if "portal_fees" in res:          # present-but-empty is a real answer
+        out.append("portal_fees_json")
+    return out
+
+
+def _advance_clocks(existing, res):
+    """Per-feature materialization clock after this sync (users.feature_clocks_json).
+
+    Only a column that received fresh data gets this sync's stamp: a sync that
+    KEPT stored marks advances `last_fetch` but must not claim the marks were
+    refreshed, which is what the served-freshness metric used to report.
+    """
+    raw = existing["feature_clocks_json"] if existing else None
+    try:
+        clocks = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        clocks = {}
+    if not isinstance(clocks, dict):
+        clocks = {}
+    for col in _advanced(res):
+        clocks[col] = res["fetched"]
+    return clocks
+
+
 def persist_sync(netid, res, password=None):
     """Persist one sync — the single copy of what /api/login and /api/refresh
     each did: users upsert through _merge_fetch_result, then (post-commit) the
@@ -383,7 +420,8 @@ def persist_sync(netid, res, password=None):
      preserved) = _merge_fetch_result(existing, res, netid=netid)
     write_user_sync(netid, encrypt_pw(password) if password is not None else None,
                     attendance_json, res["fetched"], personal_json, marks_json,
-                    subjects_json, exams_json, faculty_json, fb_open, portal_fees_json)
+                    subjects_json, exams_json, faculty_json, fb_open, portal_fees_json,
+                    clocks_json=json.dumps(_advance_clocks(existing, res)))
     # one-shot exam pushes (official release / room allotment): post-commit,
     # background thread — detection already read pre-write rows, and the
     # single gunicorn worker must not wait on a push round-trip
@@ -398,7 +436,8 @@ def persist_sync(netid, res, password=None):
     # this one is disk-bound, and mixing them hides which is actually slow.
     metrics.observe("onesrm_sync_phase_duration_seconds",
                     time.monotonic() - t_persist, phase="persist")
-    # columns kept from storage because the fresh payload was empty/absent
+    # columns kept from storage because the fresh payload was empty/absent:
+    # the refresh route labels its journey partial vs fresh from this.
     return preserved
 
 

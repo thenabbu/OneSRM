@@ -22,6 +22,7 @@ import logging
 import os
 import sys
 import tempfile
+import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -324,6 +325,40 @@ def t_refresh_cached_carries_cache_age():
         os.environ["SYNC_MIN_INTERVAL_S"] = "0"
 
 
+# ── 4b. a joined refresh inherits the runner's ONE outcome ───────────────
+def t_refresh_join_inherits_one_outcome():
+    _reset()
+    seed()
+    c = A.db()
+    c.execute("UPDATE users SET password=? WHERE netid='zz9999'", (A.encrypt_pw(PW),))
+    c.commit()
+    c.close()
+    # the flight a concurrent refresh of the same account left behind: done,
+    # outcome already decided by the runner
+    done = threading.Event()
+    done.set()
+    R._sync_flights["zz9999"] = {"done": done, "res": {"ok": True, "joined": True},
+                                 "outcome": "fresh"}
+    orig = R.fetch_attendance
+    R.fetch_attendance = _boom(AssertionError("a joiner must never fetch the portal"))
+    cl = A.app.test_client()
+    cl.set_cookie("srm_session", mint_token())
+    try:
+        r = cl.post("/api/refresh")
+    finally:
+        R.fetch_attendance = orig
+        R._sync_flights.clear()
+    assert r.status_code == 200, r.data[:200]
+    assert r.get_json().get("joined") is True, r.data[:200]
+    assert _op("refresh", "fresh") == 1, "the joiner inherits the runner's outcome"
+    assert _attempts("refresh", REFRESH_OUTCOMES) == 1, "one request, one observation"
+    assert M.hist_count("onesrm_refresh_lock_wait_seconds") == 1, \
+        "the wait for somebody else's sync is its own observation"
+    assert M.hist_count("onesrm_operation_duration_seconds",
+                        operation="refresh", outcome="fresh") == 1, \
+        "the joiner's own wait is a work duration, not a second outcome"
+
+
 # ── 5. no credential or portal text in what the app logs ────────────────
 def t_no_credential_or_body_in_logs():
     records = []
@@ -366,6 +401,7 @@ for name, fn in [
     ("refresh fresh vs partial, one observation each", t_refresh_fresh_and_partial),
     ("refresh failed vs refused, one observation each", t_refresh_failed_and_refused),
     ("refresh cached records cache age separately", t_refresh_cached_carries_cache_age),
+    ("refresh join inherits one outcome, one lock wait", t_refresh_join_inherits_one_outcome),
     ("no credential or portal body in logs or exposition", t_no_credential_or_body_in_logs),
 ]:
     check(name, fn)
