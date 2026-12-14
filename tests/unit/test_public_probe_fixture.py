@@ -181,6 +181,8 @@ class Fixture:
         httpd = Server(("127.0.0.1", 0), Handler)
         httpd.state = self.state
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        # The fixture must not offer the protocols a scanner (rightly) refuses.
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(cert_path, key_path)
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
