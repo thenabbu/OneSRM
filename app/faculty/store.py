@@ -94,7 +94,22 @@ def stats(conn):
     return {"total": r["total"], "present": r["present"], "absent": r["absent"],
             "phones": r["phones"],
             "list_refreshed_at": int(m.get("list_refreshed_at") or 0),
-            "detail_refreshed_at": int(m.get("detail_refreshed_at") or 0)}
+            "list_rejected_at": int(m.get("list_rejected_at") or 0),
+            "detail_refreshed_at": int(m.get("detail_refreshed_at") or 0),
+            "detail_attempt_at": int(m.get("detail_attempt_at") or 0)}
+
+
+def coverage(conn):
+    """Share of present rows whose freshness clock is backed by a stored profile.
+
+    The number the mirror is judged on: a directory where every row's About and
+    publications came from a real detail page, not a stamped-and-404'd clock.
+    """
+    r = conn.execute(
+        "SELECT COALESCE(SUM(srmup_present),0) present,"
+        " COALESCE(SUM(CASE WHEN srmup_present=1 AND profile_json<>'' THEN 1 ELSE 0 END),0) covered"
+        " FROM faculty").fetchone()
+    return (r["covered"] / r["present"]) if r["present"] else 0.0
 
 
 def meta_get(conn, key):

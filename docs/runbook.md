@@ -531,6 +531,7 @@ label reaches any observability asset):
 | Storage & freshness | `onesrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `onesrm_last_sync_age_seconds`, `onesrm_last_usage_event_age_seconds` |
 | Served freshness | `onesrm_feature_responses_total{feature,freshness}` (fresh / stale / missing / valid_empty / unknown) and `onesrm_fallback_served_total{feature,source}` (portal / scope) — one pair per feature per render, dated by the payload's own clock (`feature_clocks_json`, `scope_json[op].ts`, `tt_fetched_at`), so a sync that KEEPS stored data cannot green it. `valid_empty` is a recognized zero that is still young; once it ages past the TTL it reports `stale` |
 | SCOPE runs | `onesrm_scope_result_total{result}` (committed / partial / cache / disabled / aborted / auth / transport / decode — one per run, at the blob write) and `onesrm_scope_breakup_result_total{result}` for the mark-breakup pass, which is never folded into the run |
+| Helper | `onesrm_helper_zip_total{outcome,source,cache}` — one per archive, emitted at the pump's exit: full / partial / empty / failed / cancelled. `source` is a closed three-value vocabulary (dspace / thehelpers / all for a card that spans both) and `cache` is fresh / stale (stale: a payload that contributed members was past its TTL, so the links may have died since). A URL, filename or query string is never a label and never a log field |
 | Process | `onesrm_process_rss_bytes`, `onesrm_process_threads` |
 
 Guarded by the `X-Metrics-Token` header matching `METRICS_SECRET`; **unset =
@@ -679,6 +680,10 @@ mkdir -p /docker/onesrm/obs/secrets && cd /docker/onesrm/obs
 printf '<the METRICS_SECRET value>'  > secrets/metrics_token     # no newline
 printf '<grafana admin password>'    > secrets/grafana_admin
 printf '<the ntfy topic URL incl. the template=... params from the compose file header>' > secrets/ntfy_url
+#    OPTIONAL: only if you have a missed-ping (dead-man) endpoint. Without this
+#    file the stack still boots and app alerts still flow; the Watchdog has
+#    nowhere to beat, so that coverage is simply off until you add it.
+printf '<the missed-ping URL>'       > secrets/watchdog_url
 chmod 600 secrets/*
 
 # 4. bind mounts keep host ownership: the containers run as uid 65534
@@ -686,13 +691,18 @@ chmod 600 secrets/*
 #    owned by your user. Hand the files over with a one-shot container
 #    (docker group membership is all that is needed, no sudo):
 docker run --rm -v /docker/onesrm/obs/secrets:/s alpine:3.20 \
-  sh -c 'chown 65534:65534 /s/metrics_token /s/ntfy_url; chown 472:472 /s/grafana_admin'
+  sh -c 'chown 65534:65534 /s/metrics_token /s/ntfy_url; chown 472:472 /s/grafana_admin;
+         [ -e /s/watchdog_url ] && chown 65534:65534 /s/watchdog_url'
 
 # 5. activate a committed bundle by SHA — this is the only bring-up/upgrade
 #    path. Never `docker compose up -d` here: a bare up reconciles
 #    onesrm/onesrm-dev as well.
 ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <git-sha>" /usr/local/bin/onesrm-deploy'
 ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml -f /docker/onesrm/docker-compose.obs.yml ps prometheus alertmanager grafana'
+# 6. say which heartbeat mode the box is in, and fail loudly if a secret is
+#    present but unusable. obs-apply runs the same check before it activates
+#    anything; this is the read-only form.
+ssh oracle '/usr/local/bin/onesrm-obs-apply.sh --check'
 ```
 
 Re-ordering gotchas burned into the steps above: if Grafana's first boot
@@ -796,6 +806,121 @@ ssh -L 3100:127.0.0.1:3100 oracle   # then open http://localhost:3100
 ssh oracle 'docker exec onesrm-prometheus wget -qO- localhost:9090/api/v1/rules'
 ssh oracle 'docker exec onesrm-alertmanager wget -qO- localhost:9093/metrics'
 ```
+
+### Independent checks (off-box probe and watchdog)
+
+Two paths exist so a dead OneSRM host still produces a page. Both are
+deliberately outside Alertmanager's app route.
+
+**The public probe runs off the OneSRM host.** It is installed on the lab
+host, never on oclab: a probe that dies with the box it watches has proved
+nothing. "The lab host" here is the active Hermes host, not the retired lab
+machine. It checks, in order and each capped at 10 s: DNS, the TLS handshake,
+`GET /healthz` == 200, `GET /login` == 200 with no redirect, and that the login
+body is the real form rather than a maintenance or interstitial page. Two
+consecutive failures page; the first pass after a paging streak sends one
+recovery message, and a failed delivery is retried on the next pass (that
+message is the only all-clear, so it is not allowed to vanish). A notification
+counts only when the topic answers 2xx — a 4xx or 5xx over a working connection
+is not a delivery — and an exclusive lock on the state file serializes ticks, so
+the timer, the cron fallback and a hand-run can never interleave their writes.
+
+Install (on the lab host, as root):
+
+```bash
+scp ops/oclab/onesrm-public-probe.sh <lab>:/tmp/
+scp ops/oclab/units/onesrm-public-probe.service ops/oclab/units/onesrm-public-probe.timer <lab>:/tmp/
+ssh <lab> 'sudo install -m 755 /tmp/onesrm-public-probe.sh /usr/local/bin/onesrm-public-probe.sh'
+ssh <lab> 'sudo install -m 644 /tmp/onesrm-public-probe.service /tmp/onesrm-public-probe.timer /etc/systemd/system/'
+ssh <lab> 'sudo systemctl daemon-reload && sudo systemctl enable --now onesrm-public-probe.timer'
+```
+
+`ops/oclab/units/onesrm-public-probe.cron` is the fallback where systemd timers
+are unavailable (`/etc/cron.d/onesrm-public-probe`, mode 644 root:root). Run
+the timer OR the cron entry, never both.
+
+State is one small JSON file, written atomically, at
+`/var/lib/onesrm-public-probe/state.json` (the unit's `StateDirectory`
+creates it). `--state PATH` overrides it. The file holds the consecutive
+failure count, whether the current streak has already paged, the message count
+and the last check time; deleting it just restarts the streak count.
+
+Exit codes: **0** healthy, or one failure still inside the grace window
+(systemd treats it as success), **1** confirmed failing streak (the alert has
+already been sent, and `SuccessExitStatus=0 1` keeps an outage from showing as
+a crashed unit), **2** misconfigured — no topic file, unknown argument, or a
+state file it cannot write — which is the only state that should mark the unit
+failed.
+
+**Two ntfy topics, both secrets.** The probe posts to its own operator topic,
+read from `PROBE_NTFY_URL_FILE` (default
+`/etc/onesrm-public-probe/ntfy_url`); Alertmanager keeps
+`/etc/alertmanager/secrets/ntfy_url` for app alerts. They are separate on
+purpose: a broken Prometheus or Alertmanager must not be able to silence the
+probe. Neither URL is in the tree, and `tests/unit/test_observability_assets.py`
+fails if one is ever pasted in.
+
+**Watchdog.** The `Watchdog` rule (`expr: vector(1)`, no `for:`) fires
+forever, and the Alertmanager route `alertname="Watchdog"` sends it to the
+`heartbeat` receiver only. The rule carries that name because Prometheus sets
+`alertname` from the rule's name and overrides any `alertname` in `labels`
+(live-proved: a rule called `OneSRMWatchdog` fired as `alertname=OneSRMWatchdog`,
+so the route never matched and every beat landed on the app topic). That
+receiver reads a third secret file,
+`/etc/alertmanager/secrets/watchdog_url`; Alertmanager mounts the whole secrets
+directory, so a new secret needs no compose edit. Point it at a **missed-ping**
+service — a dead-man endpoint that pages when the ping stops. A plain ntfy topic
+only displays the pings; it is not an alarm on its own.
+
+**Three failures, three different pieces of evidence.** The app being unhealthy
+raises its own alert (`OneSRMAppDown`, `up{job="onesrm"} == 0` for 5m) and the
+beats keep arriving, so a heartbeat gap is never how app failure shows up.
+Losing Alertmanager alone, or the whole box, stops the beats: no message is
+produced anywhere, and only the missed-ping service notices. Beats that stop
+while app alerts still arrive mean the Watchdog rule or its route is gone (a
+misconfiguration), not an outage — that is the case `promtool` and
+`onesrm-obs-apply.sh --check` are for.
+
+**The two modes are explicit.** `onesrm-obs-apply.sh --check` prints
+`heartbeat: ENABLED` or `heartbeat: DISABLED`, and exits non-zero when the file
+exists but cannot be used. With the file absent the stack still boots and every
+app alert still reaches ntfy; the Watchdog has nowhere to beat, so that coverage
+is off and the check says so on every apply. With it present, the check proves
+the file holds one http(s) URL and that uid 65534 — the user Alertmanager
+actually runs as — can read it on the mounted path. That check is not optional:
+Alertmanager v0.34.1 does not resolve `url_file` at load (verified against the
+pinned image: it boots with the file missing, empty, or holding `not-a-url`), so
+a bad secret never fails startup. It appears only as one notify error per beat
+in the container log, and nothing pages.
+
+Timing: `group_wait 10s`, `repeat_interval 5m`, `group_interval 1m` — the
+effective heartbeat is one delivery every **five to six minutes**, the starting
+point in plan §5.1. The repeat is an exact multiple of the group interval, and
+the short flush matters: Alertmanager re-sends on a `group_interval` tick and
+only once the repeat timer has elapsed, so the 5m/5m pair that looks right beats
+every ten minutes instead (measured on the pinned image: 06:50:16 then
+07:00:16). With a 1m flush the re-send lands within a minute of the repeat.
+
+Give the missed-ping service a **15-minute** grace, not 10: one late beat can
+stretch the gap to six minutes, and 10 minutes leaves no room for a second
+delayed flush. 15 minutes tolerates two missed beats, and the page still lands
+about 20 minutes after the last beat that did arrive.
+
+Test a missed ping without breaking anything: stop the Alertmanager container
+and wait. The Watchdog messages stop immediately; the page arrives one grace
+period after the last beat that did land, so a 30-minute window covers the
+worst case. Then start the container and confirm the pings resume. To test the
+watchdog rule alone, `amtool alert add Watchdog severity=heartbeat` inside the
+Alertmanager container sends one manual beat — that proves the receiver, not the
+absence detection.
+
+**Rollback.** Probe: `sudo systemctl disable --now onesrm-public-probe.timer`
+(or delete `/etc/cron.d/onesrm-public-probe`), then remove
+`/usr/local/bin/onesrm-public-probe.sh`. Alertmanager: `ops/oclab/onesrm-obs-apply.sh`
+backs the deployed bundle up before it copies a new one — restore that backup,
+`docker compose up -d alertmanager`, and the single-route config is back. The
+app's own alert route is untouched by this section, so app alerting never
+depends on the rollback order.
 
 ### What each panel means
 

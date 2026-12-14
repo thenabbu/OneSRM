@@ -104,6 +104,7 @@ _HELP = {
     "onesrm_active_users_total": "Page-relevant events per opaque user handle.",
     "onesrm_db_queries_total": "SQLite statements by leading verb.",
     "onesrm_events_total": "Tracker events recorded, by event/target/uid.",
+    "onesrm_helper_zip_total": "Helper ZIP archives finished, by class and provider scope.",
     "onesrm_http_requests_total": "HTTP responses by route template, method and status class.",
     "onesrm_item_views_total": "In-tab item interactions by item and tab.",
     "onesrm_parse_empty_total": "Portal pages parsed with nothing usable, by page and pipeline.",
@@ -170,6 +171,8 @@ _HELP = {
     "onesrm_user_db_bytes": "Users by stored-row size (cumulative buckets).",
     "onesrm_collector_ok": "Collector health: 1 = last sample succeeded, 0 = failed.",
     "onesrm_collector_last_success_timestamp_seconds": "Unix time of the collector's last successful sample.",
+    "onesrm_faculty_refresh_total": "Faculty mirror refresh outcomes by stage: attempt, rejected, committed or failed.",
+    "onesrm_faculty_detail_coverage_ratio": "Share of present faculty rows whose freshness clock is backed by a stored profile.",
 }
 
 
