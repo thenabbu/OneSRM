@@ -36,14 +36,8 @@ permissions:
   contents: read
 
 concurrency:
-  # `github.workflow` belongs in the group. This file runs TWICE on a dev push:
-  # once standalone (push trigger) and once as the reusable job that Build &
-  # Push calls. Inside a called workflow `github.workflow` is the CALLER's
-  # name, so without it both runs share one group and cancel-in-progress kills
-  # the standalone run every time - observed as `Tests` cancelled with
-  # "higher priority waiting request for tests-refs/heads/dev-push exists" on
-  # every dev push. With it, the two runs are separate groups and neither can
-  # cancel a run of the other.
+  # Cancel checks for superseded PR heads. Keep that group distinct from the
+  # Build & Push caller, where github.workflow is the caller's name.
   group: tests-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
@@ -75,10 +69,11 @@ jobs:
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_audit_findings.py
       - name: check_architecture (app-module import DAG + app.py ratchet)
         run: PYTHONPATH=. .venv/bin/python scripts/check_architecture.py
-      # gates.sh has always run this, so the local bar could go red while CI
-      # stayed green on the exact same tree.
       - name: check_docs (docs must not contradict the code)
         run: PYTHONPATH=. .venv/bin/python scripts/check_docs.py
+
+      - name: Hosted gate verdict and generated patch recovery
+        run: .venv/bin/python tests/unit/test_hosted_gates.py
       # Unit 8.2. Icons drift silently: a stale 1024 declared as 512 installs
       # badly on Android and nobody notices until a home-screen icon looks wrong.
       # Reads real IHDR bytes + the template wiring, and self-tests its own
@@ -433,9 +428,10 @@ jobs:
 
       - name: Is anything but docs/VERSION changed?
         id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -eu
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
           if [ -z "$BASE" ] || ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
             echo "no usable base ($BASE): running everything"
             echo "heavy=true" >> "$GITHUB_OUTPUT"
@@ -443,13 +439,11 @@ jobs:
           fi
           # Only these paths are provably browser-free. Anything else - app/,
           # web/, tests/, .github/ - leaves heavy=true.
-          LIGHT=$(git diff --name-only "$BASE" HEAD \
-            | grep -vE '^(VERSION|CHANGELOG\.md)$' \
-            | grep -vE '^docs/' \
-            | grep -vE '\.md$' || true)
-          if [ -n "$LIGHT" ]; then
+          DIFF=$(git diff --name-only --no-renames "$BASE" HEAD)
+          HEAVY=$(printf '%s\n' "$DIFF" | grep -vE '^(VERSION|CHANGELOG\.md|README\.md|AGENTS\.md|DESIGN\.md)$|^docs/' || true)
+          if [ -z "$DIFF" ] || [ -n "$HEAVY" ]; then
             echo "heavy=true"
-            echo "$LIGHT"
+            echo "$HEAVY"
             echo "heavy=true" >> "$GITHUB_OUTPUT"
           else
             echo "docs/VERSION only: e2e legs are skipped"
@@ -462,9 +456,9 @@ jobs:
   # check's name.
   e2e-legs:
     needs: [changes]
-    # always(): a failed `changes` job must not skip the legs. Its empty output
-    # is not 'false', so everything runs.
-    if: always() && needs.changes.outputs.heavy != 'false'
+    # Run when diff detection fails. A superseded PR run must release the
+    # concurrency slot, including when a browser dependency install is stuck.
+    if: ${{ !cancelled() && needs.changes.outputs.heavy != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -575,12 +569,36 @@ jobs:
       # says what drifted" into "some DUT is red".
       - name: Golden drift (tests/golden/v3 --check)
         if: matrix.leg == 'vision'
+        id: golden
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         # --out is explicit so the NEXT step can judge the same pixels: one
         # browser pass, two gates. Without it the capture lands in a random
         # mkdtemp tree and the vision step would have to drive chromium again.
         run: bash scripts/capture_golden.sh --check --no-screens --out "$RUNNER_TEMP/golden-ci"
+
+      - name: Prepare golden data patch
+        if: failure() && steps.golden.outcome == 'failure'
+        id: golden-patch
+        run: |
+          CAPTURE="$RUNNER_TEMP/golden-ci"
+          # A browser or setup failure can leave an incomplete capture. The
+          # final metrics and route files are written after the browser pass.
+          if [ -s "$CAPTURE/metrics.json" ] && [ -s "$CAPTURE/routes.json" ]; then
+            rsync -a --checksum --delete --exclude='/README.md' --exclude='/screens/' "$CAPTURE/" tests/golden/v3/
+            PATCH="$RUNNER_TEMP/golden-data-patch.patch"
+            bash scripts/ci_generated_patch.sh tests/golden/v3 > "$PATCH"
+            if [ -s "$PATCH" ]; then echo "available=true" >> "$GITHUB_OUTPUT"; fi
+          fi
+
+      - name: Upload golden data patch
+        if: failure() && steps.golden-patch.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-data-patch
+          path: ${{ runner.temp }}/golden-data-patch.patch
+          if-no-files-found: error
+          retention-days: 7
 
       # W8.3: the screenshots finally get LOOKED AT. The drift gate has always
       # run with --no-screens (PNG bytes encode the capture host's font stack),
@@ -719,7 +737,7 @@ jobs:
       # check) and stress (slow link, flaky API, repeated reloads, offline
       # flapping, a 4x-throttled client under heap churn). Both need a seeded,
       # LOGGED-IN server, so they share one boot in scripts/a11y_stress.sh —
-      # the same script gates.sh runs locally.
+      # one fixture for both checks.
       #
       # PORT 18188 on purpose: run_push_duts.sh below owns 18185-18187.
       - name: Accessibility + stress (scripts/a11y_stress.sh)
@@ -738,9 +756,8 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: VENV="$PWD/.venv" bash tests/e2e/run_push_duts.sh
 
-      # dut_suite.sh (gates.sh's local DUT runner) deliberately has no step of
-      # its own here: every suite it lists already runs in this workflow via
-      # ci_e2e_http.sh, which is why dut_suite.sh exists for the LOCAL bar. This
+      # dut_suite.sh is a manual repro. Every suite it lists already runs in
+      # this workflow through ci_e2e_http.sh or a self-booting step. This
       # step asserts that coverage instead of trusting a comment — if a DUT is
       # added to dut_suite.sh and not to the list above, CI goes red here rather
       # than the new script being silently untested on the runner forever.
@@ -780,8 +797,8 @@ jobs:
   # Branch protection requires a check NAMED `e2e`. The work moved into four
   # matrix legs, so this job keeps the name and reports their combined result.
   e2e:
-    needs: [e2e-legs]
-    if: always()
+    needs: [changes, e2e-legs]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -790,12 +807,16 @@ jobs:
       - name: Every e2e leg passed
         env:
           RESULT: ${{ needs.e2e-legs.result }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
         run: |
           set -eu
-          case "$RESULT" in
-            success|skipped) echo "e2e legs: $RESULT" ;;
-            *) echo "::error::e2e legs: $RESULT"; exit 1 ;;
-          esac
+          if [ "$RESULT" = success ] || { [ "$RESULT" = skipped ] && [ "$CHANGES_RESULT" = success ] && [ "$HEAVY" = false ]; }; then
+            echo "e2e legs: $RESULT"
+          else
+            echo "::error::e2e legs: $RESULT (changes=$CHANGES_RESULT, heavy=$HEAVY)"
+            exit 1
+          fi
   # web/ — the Preact islands. Nothing else in this file touches TypeScript, so
   # before this job a type error or a broken island could merge with every
   # workflow green. Runs the same three gates the local build does, via one
@@ -831,7 +852,25 @@ jobs:
       # is what `pnpm build` produces from this source - until this step, a
       # source change with a stale dist passed every gate, because nothing on
       # the runner ever rebuilt it. Needs node+pnpm, so it belongs here and not
-      # in unit. The script rebuilds, then `git diff --exit-code` on the two
-      # committed build artifacts (dist/ and sw.js) is the verdict.
-      - name: Committed dist == a fresh `pnpm build` (scripts/build-web.sh --check)
-        run: bash scripts/build-web.sh --check
+      # in unit. Return the rebuild as a patch so agents can review and apply
+      # the generated files without installing Node or Vite on the lab.
+      - name: Committed dist matches a fresh build
+        id: dist
+        run: |
+          bash scripts/build-web.sh
+          PATCH="$RUNNER_TEMP/web-dist-patch.patch"
+          bash scripts/ci_generated_patch.sh app/static/dist app/static/sw.js > "$PATCH"
+          if [ -s "$PATCH" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "::error::The committed dist or service worker drifted. Review the web-dist-patch artifact."
+            exit 1
+          fi
+
+      - name: Upload web dist patch
+        if: failure() && steps.dist.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist-patch
+          path: ${{ runner.temp }}/web-dist-patch.patch
+          if-no-files-found: error
+          retention-days: 7

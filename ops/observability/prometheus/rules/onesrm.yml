@@ -1,215 +1,346 @@
-# OneSRM alert rules. Every threshold below is a STARTING POINT picked at
-# stack design time (2026-10-17) with no production scrape history — retune
-# from real data once the stack has run a few weeks (how to tune:
-# docs/runbook.md#tuning). Each rule's comment says what a firing means and
-# why the number is what it is.
+# OneSRM alert rules — the pageable set, one action per alert.
+#
+# Scope: every rule selects `env="prod"`. The scrape target carries that label
+# (prometheus.yml). Staging is NOT scraped today, and a target added later must
+# be labelled env="staging": these rules then ignore it, which is the point —
+# staging comes and goes with deploys and must never page the operator.
+#
+# What is deliberately NOT here (and why): docs/runbook.md#alert-coverage.
+# Backup freshness has no producer this Prometheus can reach, login/refresh
+# outcome ratios need weeks of traffic before a threshold means anything, and
+# SCOPE/Faculty/Helper partial outcomes are diagnostics, not pages.
 #
 # Counters reset on every deploy (the app is in-process), so every rate/
-# increase window must be long enough to survive one: prod redeploys run
-# ~1/min tick traffic and a deploy drops ~1-2 minutes of samples at worst.
+# increase window survives a restart, and every paging rule that reads a ratio
+# carries a minimum-traffic term or a repeat count. A single event is not a
+# page: that is what the dashboard is for.
 
 groups:
   - name: onesrm-availability
     rules:
-      - alert: OneSRMAppDown
-        # The scrape itself is the liveness probe: /internal/metrics answers
-        # with the same auth as everything else, so up==0 means the app is
-        # unreachable, crashed, or METRICS_SECRET rotated without updating
-        # the mounted token file. 5m tolerates a normal redeploy (pull +
-        # recreate is ~60-90s) without paging.
-        expr: up{job="onesrm"} == 0
+      - alert: OneSRMAppTargetMissing
+        # `up == 0` cannot see a target that vanished from the scrape pool:
+        # no series, no alert, a green Prometheus over a dead app. This rule is
+        # the missing case, kept apart from OneSRMAppDown (the failed case) so
+        # the operator's first action differs — one means fix the scrape
+        # config, the other means fix the container.
+        # Not for staging: an intentionally absent staging target produces no
+        # series and no alert, and a staging target that exists is labelled
+        # env="staging", which this selector never matches.
+        expr: absent(up{job="onesrm", env="prod"})
         for: 5m
         labels:
           severity: critical
+          service: onesrm
+        annotations:
+          summary: "OneSRM prod scrape target is gone from the scrape pool"
+          description: "No up{job=\"onesrm\",env=\"prod\"} series exists. The target was removed or renamed, or Prometheus is scraping a config without it — the app itself may be fine, this is blind monitoring. Check the target list on /targets and prometheus.yml static_configs."
+          runbook: "docs/runbook.md#onesrmapptargetmissing"
+
+      - alert: OneSRMAppDown
+        # The scrape is the liveness probe: /internal/metrics needs a working
+        # app and a valid token. 5m tolerates a normal redeploy (pull +
+        # recreate ~60-90s). A METRICS_SECRET rotation without updating the
+        # mounted token file looks identical to a crash — the description names
+        # both, because the fix is different.
+        expr: up{job="onesrm", env="prod"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          service: onesrm
         annotations:
           summary: "OneSRM /internal/metrics unreachable for 5m"
-          description: "up==0 for job onesrm. App down, container restarting, or the scrape token file no longer matches METRICS_SECRET. Check: docker ps + docker logs onesrm; then the secrets/metrics_token file."
+          description: "up==0 for the prod target. App down, container restarting, or the scrape token file no longer matches METRICS_SECRET. Check: docker ps + docker logs onesrm; then the obs/secrets/metrics_token file."
+          runbook: "docs/runbook.md#onesrmappdown"
 
       - alert: OneSRMPushTickStale
-        # Dead-man switch for the /internal/push/tick scheduler (closes the
-        # runbook's former 'dead-man gap'): the handler stamps this gauge on
-        # every successful tick, and the cron on oclab fires every minute, so
-        # >5m of silence means that cron entry died, was removed, or the host
-        # is gone. STARTING POINT 5m: the scheduler is per-minute, so 5m of
-        # server-observed silence is already abnormal. Retune if the tick
-        # cadence ever changes.
-        expr: time() - onesrm_push_tick_last_success_timestamp_seconds > 300
+        # Operational deadline: reminders are not going out. The handler stamps
+        # this gauge on every COMPLETED tick, so >5m of silence means the cron
+        # entry died, was removed, or the host is gone. The `> 0` term is the
+        # cold-start guard: the gauge renders 0 until the first tick, and
+        # time()-0 is a 56-year-old timestamp, not a deadline miss.
+        expr: |
+          (time() - onesrm_push_tick_last_success_timestamp_seconds{env="prod"}) > 300
+            and
+          onesrm_push_tick_last_success_timestamp_seconds{env="prod"} > 0
         for: 5m
         labels:
           severity: critical
+          service: onesrm
         annotations:
-          summary: "No push tick for >10m"
-          description: "onesrm_push_tick_last_success_timestamp_seconds is >300s stale (for 5m). The every-minute tick scheduler is dead or disabled. On oclab, check /etc/cron.d/onesrm-push-tick, the tail of /var/log/onesrm-push-tick.log, and that cron is active."
+          summary: "No completed push tick for >10m"
+          description: "No completed tick for 5m+5m. If last_invocation is also old, the caller never reached the app (check /etc/cron.d/onesrm-push-tick and cron). If last_invocation is fresh, the tick is being called and raising — read the app log."
+          runbook: "docs/runbook.md#onesrmpushtickstale"
+
+      - alert: OneSRMPushNeverTicked
+        # The cold-start guard on OneSRMPushTickStale means a zero gauge is
+        # quiet for 5m. That grace must end: 30m after a start with no
+        # successful tick means every tick failed or the secret is wrong, so
+        # this is the FIRST-SAMPLE case, kept separate from the stale deadline.
+        # A deploy resets the gauge, so the 30m window is the grace.
+        expr: onesrm_push_tick_last_success_timestamp_seconds{env="prod"} == 0
+        for: 30m
+        labels:
+          severity: warning
+          service: onesrm
+        annotations:
+          summary: "No push tick has ever succeeded since this start"
+          description: "last_success is still 0 after 30m: every tick since the process started failed or never arrived authenticated. Check PUSH_TICK_SECRET and the cron line, then the app log for raising ticks. The 5m stale alarm excludes 0 on purpose; this is the case that guard would otherwise hide."
+          runbook: "docs/runbook.md#onesrmpushneverticked"
+
+      - alert: OneSRMPushDeliveryNotReady
+        # A completed tick returns 200 in off/dry-run mode too, so a fresh
+        # last-success stamp says "the scheduler works", never "a reminder can
+        # be delivered". This rule watches the other half, and only fires when
+        # VAPID push is configured — an operator who never set push up is not
+        # paged for the feature they did not enable.
+        expr: |
+          onesrm_push_ready{env="prod"} == 0
+            and
+          onesrm_push_configured{env="prod"} == 1
+        for: 10m
+        labels:
+          severity: warning
+          service: onesrm
+        annotations:
+          summary: "Push is configured but cannot deliver"
+          description: "VAPID keys are present (push_configured 1) but push_ready is 0: mode is off or dry-run, or a key is incomplete. The tick still completes, which is why the dead-man cannot catch this. Check PUSH_MODE/PUSH_DRY_RUN and the VAPID vars in /docker/onesrm/.env."
+          runbook: "docs/runbook.md#onesrmpushdeliverynotready"
+
+      - alert: OneSRMPushModeMismatch
+        # Only exists when the operator declared intent via PUSH_EXPECTED_MODE
+        # (the series is absent otherwise), so it cannot invent an expectation.
+        expr: onesrm_push_mode_mismatch{env="prod"} == 1
+        for: 10m
+        labels:
+          severity: warning
+          service: onesrm
+        annotations:
+          summary: "Push mode differs from PUSH_EXPECTED_MODE"
+          description: "The configured push mode differs from what PUSH_EXPECTED_MODE says this deployment should do. Compare onesrm_push_mode{mode} with onesrm_push_expected_mode{mode} and fix .env, not the alert."
+          runbook: "docs/runbook.md#onesrmpushmodemismatch"
+
+  - name: onesrm-collector
+    rules:
+      - alert: OneSRMCollectorFailing
+        # The DB sampler feeds every storage gauge. A failing sample renders
+        # those gauges ABSENT (never 0), so without this rule the DB could be
+        # unreadable while every consumer reads "no data" and stays quiet.
+        expr: onesrm_collector_ok{env="prod"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          service: onesrm
+        annotations:
+          summary: "DB sampler has failed for 5m"
+          description: "onesrm_collector_ok is 0: the read-only sampler cannot read the DB, and every DB-derived gauge is absent. Check for a missing/locked /app/data/srm.db and the app log; /healthz alone will not reveal this."
+          runbook: "docs/runbook.md#onesrmcollectorfailing"
+      - alert: OneSRMCollectorNeverSampled
+        # The other cold-start case: the sampler never produced a single
+        # sample, so BOTH collector series are absent and ok/ok=1 rules have
+        # nothing to fire on. Two gates, both required: the exporter must be
+        # PRESENT (`onesrm_scrape_size_bytes` is registered unconditionally in
+        # the same build as the sampler, so an app image that predates the
+        # sampler exports nothing and must not page for a feature it does not
+        # have — measured on activation against v3.3.1), and the app must be up
+        # so an outage is not double-reported as a sampler fault.
+        # 15m = 45 missed 20s intervals.
+        expr: |
+          absent(onesrm_collector_ok{env="prod"})
+            and on ()
+          (count(onesrm_scrape_size_bytes{env="prod"}) > 0)
+            and on ()
+          (count(up{job="onesrm", env="prod"} == 1) > 0)
+        for: 15m
+        labels:
+          severity: warning
+          service: onesrm
+        annotations:
+          summary: "App is up but the DB sampler never produced a sample"
+          description: "No onesrm_collector_ok series while the app target is up: the sampler thread never ran a sample, so every DB gauge is missing rather than zero. Check the onesrm-db-collector thread and the app log. A fresh process is inside this rule's 15m grace."
+          runbook: "docs/runbook.md#onesrmcollectorneversampled"
+
+      - alert: OneSRMCollectorStalled
+        # A SAMPLER can stop while its last verdict stays ok=1: no new sample
+        # means no new failure either, so ok alone never catches it. Compare
+        # the last real success against the cadence (20s): >10m is 30 missed
+        # samples. Cold start is not this case — before the first success the
+        # series does not exist, so this rule has nothing to fire on.
+        expr: |
+          (time() - onesrm_collector_last_success_timestamp_seconds{env="prod"}) > 600
+            and
+          onesrm_collector_ok{env="prod"} == 1
+        for: 2m
+        labels:
+          severity: warning
+          service: onesrm
+        annotations:
+          summary: "DB sampler stalled with ok=1 (last success >10m old)"
+          description: "The sampler thread is not producing samples although its last sample succeeded, so every DB gauge is frozen at old values. A healthy zero is not this case. Restart the app and check the onesrm-db-collector thread."
+          runbook: "docs/runbook.md#onesrmcollectorstalled"
 
   - name: onesrm-sync-health
     rules:
       - alert: OneSRMSyncFailureRatioHigh
-        # A sync fails for bad creds (per-user), portal cooldown, or a
-        # markup change (global). A handful of bad-password users must NOT
-        # page, so the rule fires on the RATIO of failing syncs, and only
-        # when there is enough traffic for the ratio to mean anything
-        # (>=10 syncs/hour floor). STARTING POINT 0.2 over 1h: the failure
-        # taxonomy in app.py shows outages are all-or-nothing (portal down
-        # -> nearly every sync fails), so 20% sustained is already far past
-        # 'a few users fat-fingered their password'. Retune once real
-        # failure-class distributions exist; consider splitting by the
-        # error label if auth errors dominate.
+        # A failed sync is per-user (bad password) or global (portal down,
+        # markup change). The ratio, a >=10 syncs/hour floor and 30m sustained
+        # keep a handful of wrong passwords from paging. Numerator and
+        # denominator come from the same series, so the share is honest.
         expr: |
           (
-            sum(rate(onesrm_sync_total{result="error"}[1h]))
+            sum(rate(onesrm_sync_total{env="prod", result="error"}[1h]))
             /
-            clamp_min(sum(rate(onesrm_sync_total[1h])), 0.0005)
+            clamp_min(sum(rate(onesrm_sync_total{env="prod"}[1h])), 0.0005)
           ) > 0.2
           and
-          sum(increase(onesrm_sync_total[1h])) >= 10
+          sum(increase(onesrm_sync_total{env="prod"}[1h])) >= 10
         for: 30m
         labels:
           severity: warning
+          service: onesrm
         annotations:
           summary: ">20% of syncs failing for 30m"
-          description: "error ratio over 1h above 0.2 with >=10 syncs in the window. If the error label reads portal_cooldown/markup_changed it is a portal-side problem; bad_credentials concentrated on one class is a user problem. See the error= label breakdown in Grafana."
+          description: "Error ratio over 1h above 0.2 with >=10 completed syncs. If the error label reads portal_cooldown/markup_changed it is portal-side; bad_credentials concentrated on one class is a user problem. See the error= breakdown in Grafana."
+          runbook: "docs/runbook.md#onesrmsyncfailureratiohigh"
 
       - alert: OneSRMParseEmpty
-        # The parsers return empty only when the portal's markup changed
-        # under us (rows present but unparseable, or a page that used to
-        # have data). This is the canary that fires BEFORE users report
-        # 'my attendance is gone'. STARTING POINT >0 over 1h: parse-empty
-        # is abnormal in ANY volume — there is no benign steady state — so
-        # even one event in an hour deserves a look. The 1h window (not
-        # 5m) keeps a single odd user/session from paging instantly while
-        # still catching a real markup change within the hour.
-        expr: sum(increase(onesrm_parse_empty_total[1h])) > 0
+        # A markup change makes EVERY sync parse empty; one odd session does
+        # not. So this asks for >=3 events in an hour — the isolated parse
+        # error stays a dashboard signal instead of a page.
+        expr: sum(increase(onesrm_parse_empty_total{env="prod"}[1h])) >= 3
         for: 15m
         labels:
           severity: warning
+          service: onesrm
         annotations:
-          summary: "Portal pages parsed empty (markup drift?)"
-          description: "onesrm_parse_empty_total increased in the last hour. The portal likely changed format. Check the page= label to see which page, then compare a probe capture against app/portal/parsers/."
+          summary: "Portal pages repeatedly parsed empty (markup drift?)"
+          description: "3+ parse-empty events in the last hour. A real markup change repeats on every sync; a single event is noise. Check the page= label, then compare a probe capture against the parser for that page."
+          runbook: "docs/runbook.md#onesrmparseempty"
 
       - alert: OneSRMSyncP95TooSlow
-        # p95 of the sync duration histogram, from the bucket series (the
-        # app exposes classic buckets up to 150s). 90s = the app's own 90s
-        # duration bucket: a p95 past it means the slowest decile of syncs
-        # is brushing the pipeline deadline, and users are waiting a
-        # minute and a half for a dashboard refresh. STARTING POINT 90s
-        # for 1h: syncs run ~2s warm; sustained p95 >= 90s means portal
-        # slowness or queue pileup, not one bad scrape. Retune down (60s)
-        # once steady-state numbers exist.
-        expr: >
+        # Sparse latency is not a page: the p95 from a handful of observations
+        # is noise, so a minimum of 10 completed syncs in the 1h window gates
+        # the threshold. 90s is the app's own duration bucket — a p95 past it
+        # means the slowest decile is brushing the pipeline deadline.
+        expr: |
           histogram_quantile(0.95,
-            sum by (le) (rate(onesrm_sync_duration_seconds_bucket[1h]))
+            sum by (le) (rate(onesrm_sync_duration_seconds_bucket{env="prod"}[1h]))
           ) > 90
+          and
+          sum(increase(onesrm_sync_duration_seconds_count{env="prod"}[1h])) >= 10
         for: 1h
         labels:
           severity: warning
+          service: onesrm
         annotations:
-          summary: "Sync p95 above 90s for an hour"
-          description: "Slowest decile of syncs exceeds the 90s duration bucket for 1h. Portal slowness or scrape-lock queueing. Correlate with the syncs/min and lock-rejection panels."
+          summary: "Sync p95 above 90s for an hour (>=10 syncs)"
+          description: "Slowest decile of syncs exceeds the 90s bucket for 1h on at least 10 observations. Portal slowness or scrape-lock queueing. Correlate with the syncs/min and lock-rejection panels."
+          runbook: "docs/runbook.md#onesrmsyncp95tooslow"
 
       - alert: OneSRMScrapeLockRejectionsBurst
-        # Rejections happen when a sync arrives while another holds the
-        # scrape lock (or the queue wait times out). Occasional = normal
-        # concurrency. A BURST means students are repeatedly hitting 'Sync'
-        # during a long/ hung portal call. STARTING POINT >10 in 15m: one
-        # unlucky overlap produces 1-3 rejections; 10+ in 15m means the
-        # lock is held long enough that multiple users queue up. Retune
-        # once real rejection rates are visible.
-        expr: sum(increase(onesrm_scrape_lock_rejections_total[15m])) > 10
+        # A rejection means a user pressed Sync while another sync held the
+        # lock (or the queue wait timed out). Occasional overlap is normal;
+        # a burst means the lock is held long enough that users queue up.
+        expr: sum(increase(onesrm_scrape_lock_rejections_total{env="prod"}[15m])) > 10
         for: 5m
         labels:
           severity: warning
+          service: onesrm
         annotations:
           summary: "Scrape-lock rejections bursting"
-          description: ">10 sync rejections in 15m (for 5m). The portal call is holding the scrape lock too long or syncs are piling up. Check the p95 duration alert and docker logs onesrm."
+          description: ">10 sync rejections in 15m, sustained 5m. The portal call is holding the scrape lock too long. Check the sync p95 alert, then docker logs onesrm."
+          runbook: "docs/runbook.md#onesrmscrapelockrejectionsburst"
 
       - alert: OneSRMPortalCooldownActive
-        # The app arms a portal cooldown after 3 consecutive failures
-        # (5 min doubling, capped 30 min). A short cooldown is the system
-        # WORKING; a cooldown that never clears means every retry keeps
-        # failing — the portal is down or we are blocked. N=10 min here:
-        # the first cooldown step is 5m, so surviving past 10m means at
-        # least one retry also failed. STARTING POINT 10m — raise toward
-        # the 30m cap if single-step cooldowns prove noisy in practice.
-        expr: onesrm_portal_cooldown_seconds > 0
+        # The app arms a cooldown after 3 consecutive failures (5m doubling,
+        # capped 30m). A short cooldown is the system working; one that never
+        # clears means every retry keeps failing. 10m means at least one retry
+        # of the first 5m step also failed.
+        expr: onesrm_portal_cooldown_seconds{env="prod"} > 0
         for: 10m
         labels:
           severity: warning
+          service: onesrm
         annotations:
           summary: "Portal cooldown active >10m (retries still failing)"
-          description: "onesrm_portal_cooldown_seconds has stayed above 0 for 10m: the app is refusing syncs because consecutive portal attempts keep failing. Check onesrm.portal log lines and whether the portal is up at all."
+          description: "The app refuses syncs because consecutive portal attempts keep failing. Check onesrm.portal log lines and whether the portal is up at all."
+          runbook: "docs/runbook.md#onesrmportalcooldownactive"
 
   - name: onesrm-http
     rules:
       - alert: OneSRMHttp5xxRatioHigh
-        # Server errors as a share of all requests. 5xx is never a user typo —
-        # it means a handler raised. A rate alone is misleading (traffic
-        # varies wildly), so this is a RATIO with a small floor: below 20
-        # requests over the window the ratio is noise and must not page.
-        # STARTING POINT 5% over 15m: a healthy build sits at zero, and one
-        # broken route taking every request lands far above this.
+        # Probes are excluded from BOTH terms: /healthz and /internal/* are
+        # most of the request count on a quiet day, so including them lets a
+        # monitoring blip be the ratio, and lets probe volume hide a broken
+        # user route. Same selector on both sides keeps the share honest.
         expr: |
           (
-            sum(rate(onesrm_http_requests_total{status_class="5xx"}[15m]))
+            sum(rate(onesrm_http_requests_total{env="prod", status_class="5xx", route!~"/healthz|/internal/.*"}[15m]))
             /
-            clamp_min(sum(rate(onesrm_http_requests_total[15m])), 0.0005)
+            clamp_min(sum(rate(onesrm_http_requests_total{env="prod", route!~"/healthz|/internal/.*"}[15m])), 0.0005)
           ) > 0.05
           and
-          sum(increase(onesrm_http_requests_total[15m])) >= 20
+          sum(increase(onesrm_http_requests_total{env="prod", route!~"/healthz|/internal/.*"}[15m])) >= 20
         for: 15m
         labels:
           severity: warning
+          service: onesrm
         annotations:
-          summary: ">5% of HTTP requests return 5xx for 15m"
-          description: "A handler is raising, not a user typing badly. Check the Errors-by-route panel for which route, then docker logs onesrm for the traceback. NtfyHandler already pages on the first 5xx, so this catches a low-grade but persistent rate."
+          summary: ">5% of user-facing HTTP requests return 5xx for 15m"
+          description: "A handler is raising on a user route (probes excluded, >=20 requests). Check the Errors-by-route panel, then docker logs onesrm for the traceback. NtfyHandler already pages on the first 5xx, so this catches a low-grade but persistent rate."
+          runbook: "docs/runbook.md#onesrmhttp5xxratiohigh"
 
       - alert: OneSRMRouteLatencyDegraded
-        # Per-route p95 against a flat ceiling. Deliberately NOT compared
-        # across routes: /api/refresh legitimately runs seconds while /login
-        # runs in tens of ms, so one global threshold would either page on
-        # healthy syncs or never catch a slow static page. 5s is far above
-        # every non-sync route's normal p95 and far below a sync's.
-        # STARTING POINT 5s for 30m: sustained, not one slow scrape.
+        # Per-route p95, not one global ceiling: /api/refresh legitimately runs
+        # seconds. Probes and the sync path are excluded, and 20 observations
+        # in the window gate the alert — a p95 from three requests is noise.
         expr: |
           histogram_quantile(0.95,
-            sum by (le, route) (rate(onesrm_http_request_duration_seconds_bucket{route!="/api/refresh"}[30m]))
+            sum by (le, route) (rate(onesrm_http_request_duration_seconds_bucket{env="prod", route!~"/api/refresh|/healthz|/internal/.*"}[30m]))
           ) > 5
+          and on (route)
+          sum by (route) (increase(onesrm_http_request_duration_seconds_count{env="prod", route!~"/api/refresh|/healthz|/internal/.*"}[30m])) >= 20
         for: 30m
         labels:
           severity: warning
+          service: onesrm
         annotations:
           summary: "A non-sync route has p95 above 5s for 30m"
-          description: "Route {{ $labels.route }} p95 exceeded 5s for 30m. Only /api/refresh and the login sync path are expected to run seconds; anything else means a slow query, lock contention or an upstream timeout on that page."
+          description: "Route {{ $labels.route }} p95 exceeded 5s for 30m on >=20 requests. A slow query, lock contention or an upstream timeout on that page. Sync and probe routes are excluded on purpose."
+          runbook: "docs/runbook.md#onesrmroutelatencydegraded"
 
   - name: onesrm-storage
     rules:
       - alert: OneSRMWalGrowing
         # A WAL that only grows means checkpoints are not completing — the
-        # classic way a WAL-mode SQLite app eats its disk and slows every
-        # read at once. Healthy WALs cycle near zero between checkpoints.
-        # STARTING POINT 256MiB for 1h: far above any normal checkpoint
-        # residue, far below filling the data volume.
-        expr: onesrm_db_wal_bytes > 268435456
+        # classic way SQLite eats its disk and slows every read at once. 256MiB
+        # held for an hour is far above checkpoint residue.
+        expr: onesrm_db_wal_bytes{env="prod"} > 268435456
         for: 1h
         labels:
           severity: warning
+          service: onesrm
         annotations:
           summary: "SQLite WAL above 256MiB for 1h"
-          description: "onesrm_db_wal_bytes stayed above 256MiB for 1h: checkpoints are not completing, usually because a long-lived reader holds the snapshot. Reads will slow and the disk fills. Check for a stuck sync holding a connection."
+          description: "Checkpoints are not completing, usually because a long-lived reader holds the snapshot. Check for a stuck sync holding a connection; the disk fills next."
+          runbook: "docs/runbook.md#onesrmwalgrowing"
 
       - alert: OneSRMRetentionNotPruning
         # push_sent_log (30d) and usage_events (365d) are pruned inside the
-        # every-minute tick. These tables are APPEND-ONLY between prunes, so a
-        # count that stops falling for a day means the prune path is broken —
-        # which otherwise only shows up when the disk fills.
-        # STARTING POINT: >500k rows for 2h (both tables are far below this
-        # in normal operation; retune from real counts once known).
-        expr: onesrm_rows_push_sent_log > 500000 or onesrm_rows_usage_events > 500000
+        # every-minute tick; a count that stops falling for two hours means the
+        # prune path is broken, which otherwise only shows up when the disk fills.
+        expr: |
+          onesrm_rows_push_sent_log{env="prod"} > 500000
+            or
+          onesrm_rows_usage_events{env="prod"} > 500000
         for: 2h
         labels:
           severity: warning
+          service: onesrm
         annotations:
           summary: "A retention-managed table is not being pruned"
-          description: "push_sent_log or usage_events exceeded 500k rows for 2h. Both are pruned inside the every-minute push tick, so this means the tick is failing its retention step or the prune itself throws. Check the push tick log and the table's prune helper."
+          description: "push_sent_log or usage_events exceeded 500k rows for 2h. Both are pruned inside the every-minute push tick, so the tick is failing its retention step or the prune throws. Check the tick log and the prune helper."
+          runbook: "docs/runbook.md#onesrmretentionnotpruning"
 
   # ── Watchdog ─────────────────────────────────────────────────────────
   # One rule, always true, no `for:`, deliberately isolated in its own group:
@@ -217,7 +348,8 @@ groups:
   # receiver that notices ABSENCE. If Prometheus, Alertmanager or the whole
   # host dies, the messages stop - and that missing ping is the page. It is
   # routed by alertname only (alertmanager.yml `routes`), so no app alert ever
-  # reaches the missed-ping receiver. Keep it minimal; O5 reworks the rest.
+  # reaches the missed-ping receiver. Observer-host loss belongs here and
+  # nowhere else: no app rule can fire when the observer is gone.
   - name: onesrm-heartbeat
     rules:
       - alert: Watchdog
@@ -234,4 +366,3 @@ groups:
         annotations:
           summary: "OneSRM monitoring heartbeat"
           description: "Always firing, on purpose. Silence at the heartbeat receiver means Prometheus, Alertmanager or the host is gone; that missing ping is the page. See docs/runbook.md."
-
