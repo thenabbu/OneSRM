@@ -6,10 +6,15 @@ adapters are monkeypatched, so this only proves the service's own logic.
 Runner: standalone, exit non-zero on failure.
 """
 import atexit
+import io
+import logging
 import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
+import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
@@ -19,6 +24,7 @@ atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 
 from unittest import mock  # noqa: E402
 
+from app import metrics  # noqa: E402
 from app.helper import service as S  # noqa: E402
 
 FAILS = []
@@ -414,17 +420,208 @@ def t_bundle_resolves_and_dedupes():
 
 def t_zip_iter_streams_a_valid_archive():
     """The sink + generator must produce a zip a real reader can open."""
-    import io
-    import zipfile
-
+    job = S.ZipJob()
     with mock.patch.object(S.http, "fetch",
                            lambda url, **k: {"http://x/a.pdf": b"%PDF-1.4 A"}.get(url)):
         data = b"".join(S.zip_iter([("a.pdf", "http://x/a.pdf"),
-                                    ("missing.pdf", "http://x/none.pdf")]))
+                                    ("missing.pdf", "http://x/none.pdf")], job))
+        assert job.done.wait(5), "pump did not exit"
     zf = zipfile.ZipFile(io.BytesIO(data))
     assert zf.namelist() == ["a.pdf"], zf.namelist()
     assert zf.read("a.pdf") == b"%PDF-1.4 A"
     assert zf.testzip() is None
+
+
+def zip_counts():
+    """Every (outcome, source) series this suite has emitted — exact counts."""
+    seen = {}
+    for outcome in ("full", "partial", "empty", "failed", "cancelled"):
+        for source in ("all", "dspace", "thehelpers"):
+            n = metrics.get("onesrm_helper_zip_total", outcome=outcome,
+                            source=source)
+            if n:
+                seen[(outcome, source)] = n
+    return seen
+
+
+def t_zip_classifies_full_partial_failed_empty():
+    """One class per archive, from planned members vs actual writes, and the
+    archive a real reader opens agrees with the class."""
+    metrics.reset()
+    good = {"http://x/a.pdf": b"%PDF-1.4 A", "http://x/b.pdf": b"%PDF-1.4 B"}
+
+    def run(entries, source=None):
+        job = S.ZipJob(source)
+        with mock.patch.object(S.http, "fetch", lambda url, **k: good.get(url)):
+            data = b"".join(S.zip_iter(entries, job))
+            assert job.done.wait(5), "pump did not exit"
+        return job, data
+
+    job, data = run([("a.pdf", "http://x/a.pdf"), ("b.pdf", "http://x/b.pdf")], "dspace")
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    assert zf.namelist() == ["a.pdf", "b.pdf"], zf.namelist()
+    assert zf.read("b.pdf") == b"%PDF-1.4 B" and zf.testzip() is None
+    assert (job.outcome(), job.planned, job.wrote, job.skipped) == ("full", 2, 2, 0), \
+        (job.outcome(), job.planned, job.wrote, job.skipped)
+
+    # partial: still a usable archive (200 + openable zip), one member missing
+    job, data = run([("a.pdf", "http://x/a.pdf"), ("gone.pdf", "http://x/gone.pdf")])
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == ["a.pdf"]
+    assert (job.outcome(), job.planned, job.wrote, job.skipped) == ("partial", 2, 1, 1), \
+        (job.outcome(), job.planned, job.wrote, job.skipped)
+
+    # failed: nothing written. The status went out before the first member
+    # failed, so the CLASS carries the truth, not the HTTP code.
+    job, data = run([("a.pdf", "http://x/no1.pdf"), ("b.pdf", "http://x/no2.pdf")])
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == []
+    assert (job.outcome(), job.wrote, job.skipped) == ("failed", 0, 2), \
+        (job.outcome(), job.wrote, job.skipped)
+
+    # empty: nothing was ever planned (the route 404s before this point)
+    job, _data = run([])
+    assert (job.outcome(), job.planned) == ("empty", 0), (job.outcome(), job.planned)
+
+    # 4 archives -> 4 signals, one bucket each, none double-counted
+    assert zip_counts() == {("full", "dspace"): 1, ("partial", "all"): 1,
+                            ("failed", "all"): 1, ("empty", "all"): 1}, zip_counts()
+
+
+def t_zip_cancel_before_first_byte():
+    """A response closed before the client reads anything must stop the archive
+    instead of downloading the whole card into a queue nobody drains."""
+    metrics.reset()
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow(url, **k):
+        calls.append(url)
+        started.set()
+        release.wait(5)              # a worker blocked upstream, as DSpace does
+        return b"%PDF-1.4 " + b"x" * 4096
+
+    entries = [(f"f{i}.pdf", f"http://x/{i}.pdf") for i in range(40)]
+    job = S.ZipJob("thehelpers")
+    with mock.patch.object(S.http, "fetch", slow):
+        it = S.zip_iter(entries, job)          # never iterated: client is gone
+        assert started.wait(2), "no download ever started"
+        job.cancel()                           # what call_on_close() calls
+        release.set()
+        assert job.done.wait(5), "pump did not exit after the cancel"
+    assert len(calls) <= S.ZIP_WORKERS, f"work launched after the cancel: {len(calls)}"
+    assert job.wrote == 0 and job.outcome() == "cancelled", (job.wrote, job.outcome())
+    assert zip_counts() == {("cancelled", "thehelpers"): 1}, zip_counts()
+    del it
+
+
+def t_zip_cancel_mid_stream():
+    """After a few bytes the archive is a PREFIX, not a buffer: the pump stops
+    at the close and the bytes already sent were never held in one piece."""
+    metrics.reset()
+    calls = []
+
+    def body(url, **k):
+        calls.append(url)
+        return b"%PDF-1.4 " + b"y" * 16384
+
+    entries = [(f"f{i}.pdf", f"http://x/{i}.pdf") for i in range(40)]
+    job = S.ZipJob()
+    with mock.patch.object(S.http, "fetch", body):
+        it = S.zip_iter(entries, job)
+        head = next(it)
+        assert head[:2] == b"PK", head[:2]
+        it.close()                              # the client hung up
+        assert job.done.wait(5), "pump did not exit after the close"
+    try:
+        zipfile.ZipFile(io.BytesIO(head))
+        raise AssertionError("one chunk opened as a zip — the archive was buffered")
+    except zipfile.BadZipFile:
+        pass
+    assert job.wrote < 40 and job.outcome() == "cancelled", (job.wrote, job.outcome())
+    assert len(calls) < 40, f"kept downloading after the close: {len(calls)}"
+    assert zip_counts() == {("cancelled", "all"): 1}, zip_counts()
+
+
+def t_zip_cancel_with_full_queue():
+    """THE regression: a full queue used to park the producer in Queue.put
+    forever once the reader stopped — one leaked thread per abandoned zip."""
+    metrics.reset()
+
+    def body(url, **k):
+        return b"%PDF-1.4 " + b"z" * (64 * 1024)
+
+    entries = [(f"f{i}.pdf", f"http://x/{i}.pdf") for i in range(40)]
+    job = S.ZipJob()
+    with mock.patch.object(S.http, "fetch", body):
+        it = S.zip_iter(entries, job)          # reader never drains
+        deadline = time.time() + 10
+        while not job.q.full() and time.time() < deadline:
+            time.sleep(0.01)
+        assert job.q.full(), "the queue never filled — the bound is not 32"
+        assert not job.done.is_set(), "the producer should be blocked, not finished"
+        job.cancel()
+        assert job.done.wait(5), "producer wedged on a full queue after the cancel"
+    assert job.q.qsize() <= S.ZIP_QUEUE, job.q.qsize()
+    assert job.outcome() == "cancelled", job.outcome()
+    assert zip_counts() == {("cancelled", "all"): 1}, zip_counts()
+    del it
+
+
+def t_zip_member_errors_are_counted_not_named():
+    """A timeout and a raised worker error are skipped members; neither the URL
+    nor the exception message reaches the log (both embed the file path)."""
+    metrics.reset()
+
+    def boom(url, **k):
+        if "slow" in url:
+            raise TimeoutError(f"timed out reading {url}")
+        raise S.http.HelperError(f"GET {url} failed: 500 Server Error")
+
+    records = []
+
+    class Cap(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage() + str(getattr(record, "kv", "")))
+
+    h = Cap()
+    S.log.addHandler(h)
+    old = S.log.level
+    S.log.setLevel(logging.DEBUG)
+    try:
+        job = S.ZipJob("dspace")
+        with mock.patch.object(S.http, "fetch", boom):
+            data = b"".join(S.zip_iter([("slow.pdf", "http://x/slow.pdf"),
+                                        ("err.pdf", "http://x/err.pdf")], job))
+            assert job.done.wait(5), "pump did not exit"
+    finally:
+        S.log.removeHandler(h)
+        S.log.setLevel(old)
+    assert (job.outcome(), job.planned, job.wrote, job.skipped) == ("failed", 2, 0, 2), \
+        (job.outcome(), job.planned, job.wrote, job.skipped)
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == []
+    text = " ".join(records)
+    assert "http://x/" not in text, text
+    assert "timed out" not in text and "500" not in text, text
+    assert "TimeoutError" in text, f"the failure class must still be logged: {text}"
+
+
+def t_zip_one_terminal_signal_per_archive():
+    """N abandoned archives, N cancel signals — never N+1 and never zero."""
+    metrics.reset()
+
+    def body(url, **k):
+        return b"%PDF-1.4 " + b"q" * 4096
+
+    for _ in range(3):
+        job = S.ZipJob()
+        with mock.patch.object(S.http, "fetch", body):
+            it = S.zip_iter([(f"f{i}.pdf", f"http://x/{i}.pdf")
+                             for i in range(40)], job)
+            assert next(it)[:2] == b"PK"
+            it.close()                          # repeated early disconnect
+            assert job.done.wait(5), "pump did not exit after an early disconnect"
+        assert job.outcome() == "cancelled", job.outcome()
+        job.finish()                            # a late second call must not count
+    assert zip_counts() == {("cancelled", "all"): 3}, zip_counts()
 
 
 def t_prewarm_uses_group_semester():
@@ -476,6 +673,16 @@ for name, fn in [
     ("a pre-v2 payload is ignored, never served", t_legacy_payload_is_ignored),
     ("bundle() resolves links and de-dupes names", t_bundle_resolves_and_dedupes),
     ("zip_iter() streams a valid archive", t_zip_iter_streams_a_valid_archive),
+    ("zip outcome: full / partial / failed / empty, one signal each",
+     t_zip_classifies_full_partial_failed_empty),
+    ("zip cancel before the first byte stops the archive", t_zip_cancel_before_first_byte),
+    ("zip cancel mid-stream leaves a prefix, not a buffer", t_zip_cancel_mid_stream),
+    ("zip cancel releases a producer wedged on a full queue",
+     t_zip_cancel_with_full_queue),
+    ("zip member timeout/error is counted, never named in the log",
+     t_zip_member_errors_are_counted_not_named),
+    ("repeated early disconnect -> one terminal signal per archive",
+     t_zip_one_terminal_signal_per_archive),
     ]:
     check(name, fn)
 
