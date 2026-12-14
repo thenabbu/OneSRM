@@ -180,16 +180,21 @@ def t_zip_route_headers_and_disconnect():
     made = []
 
     class RecordingJob(S.ZipJob):
-        def __init__(self, source=None):
-            super().__init__(source)
+        def __init__(self, source=None, stale=False):
+            super().__init__(source, stale=stale)
             made.append(self)
 
     entries = [("a.pdf", "http://x/a.pdf")]
     subject = {"code": "21CSC201J", "name": "", "semester": 3}
+
+    def fake_bundle(subject=None, source=None, group_key=None, stale=None):
+        if stale is not None:
+            stale.append("dspace")      # prove the view forwards this to ZipJob
+        return list(entries)
     with A.app.test_request_context("/helper/zip?subject=21CSC201J&src=dspace"):
         with mock.patch.object(H, "get_current_user", lambda: {"netid": "zz9999"}), \
              mock.patch.object(H, "_resolve", lambda args: dict(subject)), \
-             mock.patch.object(S, "bundle", lambda *a, **k: list(entries)), \
+             mock.patch.object(S, "bundle", fake_bundle), \
              mock.patch.object(S, "ZipJob", RecordingJob), \
              mock.patch.object(S.http, "fetch", lambda url, **k: b"%PDF-1.4 A"):
             # 1. the client disconnects before the first byte
@@ -213,6 +218,7 @@ def t_zip_route_headers_and_disconnect():
             job = made[-1]
             assert job.done.wait(5), "the producer did not exit after a full read"
             assert job.outcome() == "full", job.outcome()
+            assert job.stale is True, "a stale payload must reach the job"
     zf = zipfile.ZipFile(io.BytesIO(body))
     assert zf.namelist() == ["a.pdf"], zf.namelist()
     assert zf.read("a.pdf") == b"%PDF-1.4 A" and zf.testzip() is None
@@ -223,7 +229,7 @@ def t_zip_route_headers_and_disconnect():
                                     method="HEAD"):
         with mock.patch.object(H, "get_current_user", lambda: {"netid": "zz9999"}), \
              mock.patch.object(H, "_resolve", lambda args: dict(subject)), \
-             mock.patch.object(S, "bundle", lambda *a, **k: list(entries)), \
+             mock.patch.object(S, "bundle", fake_bundle), \
              mock.patch.object(S.http, "fetch", lambda url, **k: calls.append(url)):
             head = H.download_helper_zip()
             assert head.headers["Content-Disposition"] == \
