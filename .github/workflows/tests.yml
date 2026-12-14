@@ -585,7 +585,7 @@ jobs:
           # A browser or setup failure can leave an incomplete capture. The
           # final metrics and route files are written after the browser pass.
           if [ -s "$CAPTURE/metrics.json" ] && [ -s "$CAPTURE/routes.json" ]; then
-            rsync -a --delete --exclude='/README.md' --exclude='/screens/' "$CAPTURE/" tests/golden/v3/
+            rsync -a --checksum --delete --exclude='/README.md' --exclude='/screens/' "$CAPTURE/" tests/golden/v3/
             PATCH="$RUNNER_TEMP/golden-data-patch.patch"
             bash scripts/ci_generated_patch.sh tests/golden/v3 > "$PATCH"
             if [ -s "$PATCH" ]; then echo "available=true" >> "$GITHUB_OUTPUT"; fi
