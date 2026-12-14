@@ -207,9 +207,12 @@ can declare intent, so the app never guesses.
 POST. Only a `receipt` row proves a device showed it, and only test pushes ask
 for one. Never read the first as delivery.
 
-The existing dead-man rule still watches the last-success gauge with the same
-300 s / 5 m threshold; this change adds series for operators and leaves alert
-threshold redesign to its own PR.
+The dead-man rule watches the last-success gauge with the same 300 s / 5 m
+threshold. The threshold redesign that followed it is in
+`ops/observability/prometheus/rules/onesrm.yml`: the cold-start `0` is excluded,
+`OneSRMPushDeliveryNotReady` covers "tick completes, delivery impossible", and
+`OneSRMPushModeMismatch` covers an operator-declared mode drift. All three are
+documented in `docs/runbook.md#operational-alerts`.
 
 ## Rollout (in order)
 
