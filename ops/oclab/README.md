@@ -89,6 +89,18 @@ A healthy line looks like this:
 count of 0 means that no device has reminders switched on, which is data
 rather than a fault.
 
+## onesrm-public-probe (runs OFF oclab)
+
+The public service probe. Despite living in this directory, it is the one file
+here that must **not** be installed on oclab: it watches `srm.200871.xyz` from
+outside, so a dead OneSRM host cannot silence it. It runs on the lab host today
+(the active Hermes host, not the retired lab).
+
+`docs/runbook.md#independent-checks-off-box-probe-and-watchdog` is the only copy
+of the commands: the systemd timer install, the `/etc/cron.d` fallback you run
+instead of it (never both), the operator topic file, and the three-line check
+that the probe is healthy before you trust it. It also covers the state file,
+the exit codes and the heartbeat timing.
 ## onesrm-db-backup (age-encrypted off-host DB copy, v3)
 
 Runs on the **lab host** — the box that owns `/opt/data/backups/srm` — not on

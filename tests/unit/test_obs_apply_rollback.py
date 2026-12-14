@@ -164,6 +164,12 @@ def main():
         return 1
     if container == "onesrm-grafana" and sub == "test":
         return 0  # the old verifier's `test -f` check: files exist in the fixture
+    if container == "onesrm-alertmanager" and sub == "/bin/sh":
+        # verify_loaded reads a url_file secret as the container's own user
+        path = tail[-1].split()[-1]
+        if path.startswith("/etc/alertmanager/secrets/"):
+            return 0 if (OBS / "secrets" / path.rsplit("/", 1)[1]).is_file() else 1
+        return 1
     if container == "onesrm-grafana" and sub == "cat" and tail[-1] == "/run/secrets/grafana_admin":
         print("synthetic-pw", end="")
         return 0
@@ -327,7 +333,13 @@ def assert_survival(case):
         assert " volume " not in f" {line} ", f"volume command issued: {line}"
         assert "onesrm-dev" not in line, f"staging touched: {line}"
         assert " onesrm " not in f" {line} ", f"app service touched: {line}"
-        assert "secret" not in line or "/run/secrets/grafana_admin" in line, \
+        # The one read allowed is the permission probe: a read-only bind and
+        # `test -r`, no bytes. Copying, printing or chowning a secret stays a
+        # failure.
+        probe_ok = "test -r /etc/alertmanager/secrets/" in line and (
+            ":/etc/alertmanager/secrets:ro" in line
+            or line.startswith("exec onesrm-alertmanager /bin/sh -c "))
+        assert "secret" not in line or "/run/secrets/grafana_admin" in line or probe_ok, \
             f"a secret path was handled: {line}"
     case.secrets_intact()
 

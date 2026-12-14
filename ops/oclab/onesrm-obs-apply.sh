@@ -52,6 +52,47 @@ refuse() { echo "obs-apply: $*" >&2; exit 2; }  # usage errors, same code as one
 # APPENDS sequence fields, and a duplicated item fails validation at `up` time.
 compose_ok() { docker compose -f "$COMPOSE" -f "$OVERLAY" config -q >/dev/null; }
 
+# The two heartbeat modes, and the only place a bad secret can surface before it
+# costs a page. Alertmanager v0.34.1 does NOT resolve url_file at load: it boots
+# with the file missing, empty or holding `not-a-url` (checked against the
+# pinned image), and the mistake then shows up only as one failed delivery per
+# beat in the container log. Read-only: safe on a fresh bring-up and before
+# every apply.
+check_secret() {  # $1 = file name; 0 = present and usable, 1 = absent
+  local f="$OBS/secrets/$1"
+  [ -e "$f" ] || return 1
+  [ -f "$f" ] || die "secrets/$1 is not a regular file (docker creates a directory when a bind source is missing) — remove it and write the URL"
+  [ -s "$f" ] || die "secrets/$1 is empty, so that delivery goes nowhere"
+  grep -Eq '^https?://[^[:space:]]+$' "$f" \
+    || die "secrets/$1 is not one http(s) URL (one line, no quotes, no whitespace)"
+  docker run --rm --user 65534:65534 -v "$OBS/secrets:/etc/alertmanager/secrets:ro" \
+    --entrypoint /bin/sh "$AM_IMG" -c "test -r /etc/alertmanager/secrets/$1" \
+    || die "secrets/$1 is not readable by uid 65534 (the user Alertmanager runs as); chown it, runbook step 4"
+  return 0
+}
+
+check_heartbeat() {
+  # App alerts first: when this one is broken, EVERY page is silent.
+  check_secret ntfy_url || die "secrets/ntfy_url is missing; app alert delivery would fail silently"
+  if check_secret watchdog_url; then
+    echo "obs-apply: heartbeat: ENABLED (watchdog_url present, readable by uid 65534)"
+  else
+    echo "obs-apply: heartbeat: DISABLED (no secrets/watchdog_url)"
+    echo "obs-apply:   Watchdog dead-man coverage is OFF; app alerts are unaffected."
+    echo "obs-apply:   Enable with the missed-ping URL in $OBS/secrets/watchdog_url (600, uid 65534)."
+  fi
+}
+
+if [ "${1:-}" = "--check" ]; then
+  [ -f "$COMPOSE" ] || die "missing $COMPOSE"
+  [ -f "$OVERLAY" ] || die "missing $OVERLAY (install it from ops/oclab/obs/)"
+  [ -d "$OBS" ] || die "missing $OBS"
+  compose_ok || die "the overlay does not merge with $COMPOSE"
+  check_heartbeat
+  echo "obs-apply: check ok"
+  exit 0
+fi
+
 SHA=${1:-}
 [ -n "$SHA" ] || refuse "usage: onesrm-obs-apply.sh <commit-sha>"
 [[ "$SHA" =~ ^[0-9a-f]{7,40}$ ]] || refuse "refused: '$SHA' is not a hex sha"
@@ -170,6 +211,8 @@ python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$BUNDLE/grafana/dash
 
 echo "obs-apply: pre-flight: $OVERLAY must render against $COMPOSE"
 compose_ok || die "refused: the overlay does not merge with $COMPOSE (compose error above); nothing was changed"
+echo "obs-apply: pre-flight: the secrets alertmanager will read"
+check_heartbeat
 
 # 3. Keep a VERIFIED copy of the live config before replacing anything.
 BACKUP="$OBS.bak-$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -313,6 +356,14 @@ verify_loaded() {  # $1 = bundle dir whose bytes must now be the live ones
   for d in "${SERVICES[@]}"; do
     [ "$(tree_sha "$OBS/$d")" = "$(tree_sha "$dir/$d")" ] \
       || { echo "  installed $OBS/$d differs from $dir/$d" >&2; return 1; }
+  done
+
+  # f) the secrets the alertmanager reads as its OWN user (uid 65534), not root
+  local f
+  for f in ntfy_url watchdog_url; do
+    [ -e "$OBS/secrets/$f" ] || continue
+    docker exec onesrm-alertmanager /bin/sh -c "test -r /etc/alertmanager/secrets/$f" \
+      || { echo "  the running alertmanager cannot read secrets/$f" >&2; return 1; }
   done
 }
 
