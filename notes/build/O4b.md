@@ -80,7 +80,7 @@ Four attempts, four terminal observations, one each. `onesrm_login_duration_seco
 5. `scripts/build_dashboard.py` + the committed dashboard JSON — three panels repointed.
    This is O5's file, but `test_observability_assets` fails any dashboard series that is
    absent from `app/`, so leaving them would have been a red gate, not a handoff.
-6. `tests/unit/test_login_outcomes.py` (new, 12 checks) + fees parse outcomes pinned in
+6. `tests/unit/test_login_outcomes.py` (new, 13 checks) + fees parse outcomes pinned in
    `test_metrics.py::t_parse_empty` + a CI step.
 
 ## Composition with PR #410 (O4a) — resolved at merge
@@ -130,6 +130,35 @@ pair. No force-push, so the merge commit is ordinary history on the topic branch
 - Final head aa9cfb2e carries only notes + the dashboard repoint over 70847d51 (no `app/`
   file), and `gates.sh --fast`, `test_observability_assets`, `test_login_outcomes`,
   `test_metrics` and `test_exporter_contract` are green at it.
+
+## Verification at the composition head 28e8cf5a
+
+- The duplicate counter is gone: `onesrm_refresh_total` appears nowhere in `app/`, `tests/` or
+  `ops/`; `promtool` and `build_dashboard.py --check` are green, so no rule or panel names it.
+- `tests/unit/test_login_outcomes.py` 13/13 (new check: a joiner inherits the runner's single
+  outcome, records one lock wait, and never fetches the portal).
+- Failing-before, same file: 1/13 against base `5572e194` — `one ok expected, got 0`, `the
+  attempt must still be observed once`, `AttributeError: module 'app.http_scraper' has no
+  attribute '_record_parse'`. The lone pass is the "no credential in logs" negative check.
+- `tests/unit/test_feature_freshness.py` 19/19 and `tests/unit/test_metrics.py` 12/12 on the
+  merged tree, after repointing #410's two refresh-outcome tests at `onesrm_operation_total`.
+- `gates.sh --fast` → GATES GREEN.
+- `SKIP_E2E=1 bash scripts/gates.sh` → GATES GREEN (PARTIAL), exit 3, 90 steps PASS and 0 FAIL:
+  every lint, every static gate and all 78 unit suites.
+- Pending: the browser legs. `capture_golden.sh --check --no-screens` failed with
+  `sqlite3.OperationalError: unable to open database file`, which is the shared-lab collision
+  below and not a diff. Re-run it on an idle box.
+
+## The shared `/tmp` paths in this repo's tooling
+
+`scripts/capture_golden.py` pins `DATA_DIR = "/tmp/osrm-premig"` and `seed()` opens with
+`shutil.rmtree(data_dir)`, so two capture runs at once delete each other's database:
+`unable to open database file`, every page 500s, and the capture reports a bare
+`TimeoutError: Page.wait_for_function: Timeout 15000ms exceeded`. That looks like a layout
+regression and is not one — with a fresh `DATA_DIR` the same tree answers `/healthz` 200 and
+`/academics` 302. The same collision destroyed a full-gate log written to `/tmp/gates-full.log`
+mid-run, which surfaced as a pass count going *backwards*. Both need a per-run path before they
+can be trusted under concurrent agents.
 
 ## Not proved
 
