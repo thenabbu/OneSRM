@@ -38,16 +38,16 @@ with tempfile.TemporaryDirectory() as path:
 """
 
 AUTH_SMOKE = """
-import json, tempfile, os
+import json, tempfile, os, time
 with tempfile.TemporaryDirectory() as path:
     os.environ['DATA_DIR'] = path
-    os.environ['OCR_PREWARM'] = '0'
+    os.environ.update(OCR_PREWARM='0', NTFY_ALERT_URL='', SRM_EGRESS_URL='', PUSH_ENABLED='0')
     from app.app import app, db, make_session_token
     with app.app_context():
         connection = db()
         connection.execute(
-            'INSERT INTO users (netid, password, personal_details_json, last_fetch) VALUES (?, ?, ?, 1)',
-            ('zz9999', 'unused-by-smoke', json.dumps({'Student Name': 'Synthetic Smoke Student'})),
+            'INSERT INTO users (netid, password, personal_details_json, last_fetch) VALUES (?, ?, ?, ?)',
+            ('zz9999', 'unused-by-smoke', json.dumps({'Student Name': 'Synthetic Smoke Student'}), int(time.time())),
         )
         connection.commit()
         cookie = make_session_token('zz9999')
