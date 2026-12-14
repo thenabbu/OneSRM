@@ -138,6 +138,8 @@ jobs:
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_telemetry_trap.py
       - name: test_login_hardening (WAF/secureToken/captcha-403/per-IP budget)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_login_hardening.py
+      - name: test_login_outcomes (one terminal login/refresh observation)
+        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_login_outcomes.py
       - name: test_state_classes (rate/progress/portal-health locks + pruning)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_state_classes.py
       - name: test_fault_handling (corrupt-row degradation)

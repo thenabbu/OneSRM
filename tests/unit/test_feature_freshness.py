@@ -427,8 +427,8 @@ def t_refresh_failure_is_one_failed_outcome():
     r = _refresh("fb0018", lambda n, p, **k: {"ok": False, "error": "timeout",
                                              "kind": "portal_timeout"})
     assert r.status_code >= 500, r.status_code
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="failed") == 1
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 0
+    assert M.get("onesrm_operation_total", operation="refresh", outcome="failed") == 1
+    assert M.get("onesrm_operation_total", operation="refresh", outcome="fresh") == 0
 
 
 def t_kept_marks_journey_is_partial():
@@ -437,15 +437,15 @@ def t_kept_marks_journey_is_partial():
     _user("fb0019", marks='[{"code": "K"}]')
     r = _refresh("fb0019", lambda n, p, **k: _ok_sync(courses=("X",)))
     assert r.status_code == 200, r.status_code
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="partial") == 1
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 0
+    assert M.get("onesrm_operation_total", operation="refresh", outcome="partial") == 1
+    assert M.get("onesrm_operation_total", operation="refresh", outcome="fresh") == 0
     M.reset()
     # a complete answer is ONE fresh
     _user("fb0020", marks='[{"code": "K"}]')
     r = _refresh("fb0020", lambda n, p, **k: _ok_sync(courses=("Y",), marks=[{"code": "K"}]))
     assert r.status_code == 200, r.status_code
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="fresh") == 1
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="partial") == 0
+    assert M.get("onesrm_operation_total", operation="refresh", outcome="fresh") == 1
+    assert M.get("onesrm_operation_total", operation="refresh", outcome="partial") == 0
 
 
 # ── 14. closed vocabulary ───────────────────────────────────────────────
@@ -458,9 +458,6 @@ def t_vocabulary_is_closed():
     body = M.render()
     assert 'freshness="not-a-freshness"' not in body
     assert 'result="ok"' not in body
-    FF.refresh("portal", "not-an-outcome")        # dropped, not a new series
-    assert M.get("onesrm_refresh_total", feature_group="portal", outcome="cached") == 0
-    assert "onesrm_refresh_total" in M.render() or True   # family declared
 
 
 # ── 15. TTLs stay tied to the SCOPE ops they mirror ─────────────────────
