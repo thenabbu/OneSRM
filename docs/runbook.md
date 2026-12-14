@@ -895,8 +895,11 @@ every DB-derived gauge is absent (not zero). First action: check
 
 The app target is up but `onesrm_collector_ok` does not exist: the sampler
 thread never produced a single sample, so every DB gauge is missing rather than
-zero. Gated on `up == 1`, so an app outage is not double-reported, and a fresh
-process is inside the 15m grace. First action: the `onesrm-db-collector`
+zero. Gated on `onesrm_scrape_size_bytes` being present (the same build registers it
+unconditionally, so an app image that predates the sampler exports nothing and
+stays quiet instead of paging for a feature that is not deployed — measured on
+activation against v3.3.1) and on `up == 1`, so an app outage is not
+double-reported. A fresh process is inside the 15m grace. First action: the `onesrm-db-collector`
 thread and the app log.
 
 #### OneSRMCollectorStalled
