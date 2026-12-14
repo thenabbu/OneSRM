@@ -361,7 +361,45 @@ def _merge_fetch_result(existing, res, netid=None):
         # silent — the subjects wipe (R1) shipped with no trace in the logs
         log_with_kv(log_auth, logging.INFO, "preserve kept stored data",
                     netid=netid, columns=",".join(preserved))
-    return personal_json, marks_json, subjects_json, exams_json, faculty_json, fb_open, exam_events, attendance_json, portal_fees_json
+    return (personal_json, marks_json, subjects_json, exams_json, faculty_json,
+            fb_open, exam_events, attendance_json, portal_fees_json, preserved)
+
+
+def _advanced(res):
+    """Columns this sync writes from THIS fetch's portal data.
+
+    The same tests _merge_fetch_result uses to prefer fresh over stored. Not
+    `column not in preserved`: attendance_json is also "preserved" when only
+    the period anchor or the absence history was kept while the course rows
+    came from this fetch — and the course rows are what the panel serves.
+    """
+    out = []
+    if (res.get("data") or {}).get("courses"):
+        out.append("attendance_json")
+    if res.get("marks"):
+        out.append("marks_json")
+    if "portal_fees" in res:          # present-but-empty is a real answer
+        out.append("portal_fees_json")
+    return out
+
+
+def _advance_clocks(existing, res):
+    """Per-feature materialization clock after this sync (users.feature_clocks_json).
+
+    Only a column that received fresh data gets this sync's stamp: a sync that
+    KEPT stored marks advances `last_fetch` but must not claim the marks were
+    refreshed, which is what the served-freshness metric used to report.
+    """
+    raw = existing["feature_clocks_json"] if existing else None
+    try:
+        clocks = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        clocks = {}
+    if not isinstance(clocks, dict):
+        clocks = {}
+    for col in _advanced(res):
+        clocks[col] = res["fetched"]
+    return clocks
 
 
 def persist_sync(netid, res, password=None):
@@ -376,10 +414,12 @@ def persist_sync(netid, res, password=None):
     t_persist = time.monotonic()
     existing = user_sync_state(netid)
     (personal_json, marks_json, subjects_json, exams_json, faculty_json,
-     fb_open, exam_events, attendance_json, portal_fees_json) = _merge_fetch_result(existing, res, netid=netid)
+     fb_open, exam_events, attendance_json, portal_fees_json,
+     preserved) = _merge_fetch_result(existing, res, netid=netid)
     write_user_sync(netid, encrypt_pw(password) if password is not None else None,
                     attendance_json, res["fetched"], personal_json, marks_json,
-                    subjects_json, exams_json, faculty_json, fb_open, portal_fees_json)
+                    subjects_json, exams_json, faculty_json, fb_open, portal_fees_json,
+                    clocks_json=json.dumps(_advance_clocks(existing, res)))
     # one-shot exam pushes (official release / room allotment): post-commit,
     # background thread — detection already read pre-write rows, and the
     # single gunicorn worker must not wait on a push round-trip
@@ -394,6 +434,9 @@ def persist_sync(netid, res, password=None):
     # this one is disk-bound, and mixing them hides which is actually slow.
     metrics.observe("onesrm_sync_phase_duration_seconds",
                     time.monotonic() - t_persist, phase="persist")
+    # columns kept from storage because the fresh payload was empty/absent:
+    # the refresh route labels its journey partial vs fresh from this.
+    return preserved
 
 
 # Kinds that mean the attempt never left our own code (sync busy, cooldown,
@@ -663,6 +706,21 @@ def _refresh_core(netid, password, source="request"):
         except Exception:
             pass
 
+    def _outcome(outcome):
+        """One terminal observation per accepted refresh attempt.
+
+        `partial` is reserved for a run that committed something while
+        preserving something: it is ONE observation for the journey, never one
+        per feature (attendance updated + marks preserved is a single partial).
+        Cache hits, refusals and failures are the other ends - every accepted
+        attempt produces exactly one of these and no other series does.
+        """
+        try:
+            from . import feature_freshness as ff
+            ff.refresh("portal", outcome)
+        except Exception:
+            pass
+
     # single flight: join the sync already running for this account, or
     # become its runner (only the runner ever reaches fetch_attendance, so
     # joiners cost nothing against the per-netid limit)
@@ -702,6 +760,7 @@ def _refresh_core(netid, password, source="request"):
         if cached is not None:
             flight["res"] = cached
             _wait("cache")
+            _outcome("cached")
             return cached
         res = fetch_attendance(netid, password, authorized=True)  # owner session: draws the reserved auth floor
         if not res["ok"]:
@@ -712,23 +771,34 @@ def _refresh_core(netid, password, source="request"):
                         error=res["error"][:80])
             _track("sync_fail", detail=res["error"][:60], user=netid)
             _wait("synced_failed")
+            _outcome("failed")
             # audit F4: match /api/login's status-code discipline
             flight["res"] = res   # typed result — joiners rebuild {ok, error} + typed status
             return {"ok": False, "error": res["error"]}, sync_status(res)
         # same single persistence path as login — no password arg: refresh
         # never rotates the stored credential
+        kept = []
         if res.get("portal_disabled"):
             # SCOPE-only: nothing to persist from the portal, and this is an
             # UPDATE-only path on a row that login already created. Skip it
             # and let the SCOPE trigger below do the real work.
             _track("sync_ok", user=netid)
         else:
-            persist_sync(netid, res)
+            kept = persist_sync(netid, res) or []
         # same rule as login: the SCOPE fetch runs in the background, never
         # inside the refresh response
         _scope_sync_trigger(netid, password)
         flight["res"] = {"ok": True}
         _wait("synced")
+        # A sync that kept stored data for a feature it tried to fetch is
+        # partial for this journey even though the HTTP answer is 200 (plan 4.3
+        # item 2). Attendance and marks are what every refresh attempts; the
+        # cold pages (subjects/exams/faculty/fees) belong to login, and a hot
+        # refresh always "keeps" them, so counting them would call every sync
+        # partial.
+        # shortcut: a cold-sync journey that kept a cold page is labelled
+        # `fresh`; upgrade if refresh ever fetches those pages.
+        _outcome("partial" if {"attendance_json", "marks_json"} & set(kept) else "fresh")
         return {"ok": True}
     finally:
         # publish the result before the flight leaves the map: a joiner
@@ -746,13 +816,25 @@ def api_refresh():
     row = user_password(netid)
     if not row:
         log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="no_stored_creds")
+        _record_refused()
         return {"ok": False, "error": "no stored creds"}, 401
     password = decrypt_pw(row["password"])  # audit: was plaintext, now Fernet
     if not password:
         log_with_kv(log_auth, logging.WARNING, "refresh blocked", netid=netid, reason="unreadable_creds")
+        _record_refused()
         return {"ok": False, "error": "stored credentials unreadable — log in again"}, 401
     return _refresh_core(netid, password)
 
+
+
+def _record_refused():
+    """A refresh the app refused before any portal work (no creds). Counted so
+    `refused` is a real outcome and not a hole in the terminal-outcome family."""
+    try:
+        from . import feature_freshness as ff
+        ff.refresh("portal", "refused")
+    except Exception:
+        pass
 
 
 def api_scope_status():

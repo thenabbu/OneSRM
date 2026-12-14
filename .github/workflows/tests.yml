@@ -158,6 +158,8 @@ jobs:
       # throwaway root with stub docker/curl (no daemon, no network).
       - name: test_obs_apply_rollback (config-only apply fails safe)
         run: .venv/bin/python tests/unit/test_obs_apply_rollback.py
+      - name: test_feature_freshness (served source/freshness, terminal outcomes)
+        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_feature_freshness.py
       - name: test_activity_by_hour (people per hour-of-day, not series)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_activity_by_hour.py
       - name: test_sync_cache (refresh cache window + per-netid single flight)
