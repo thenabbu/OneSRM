@@ -41,7 +41,7 @@
       "status": 200
     },
     "/internal/metrics": {
-      "bytes": 21888,
+      "bytes": 22509,
       "content_type": "text/plain; version=0.0.4",
       "status": 200
     },
@@ -315,7 +315,7 @@
     }
   },
   "totals": {
-    "api_bytes": 605043,
+    "api_bytes": 605664,
     "dom_nodes_all_panels": 2081,
     "dom_nodes_page": 377,
     "html_bytes": 75424,
