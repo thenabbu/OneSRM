@@ -22,11 +22,11 @@ note caught every one.
 | Thing | Where | Verified by |
 |---|---|---|
 | Repo | `github.com/thenabbu/OneSRM` — `dev` integrates, `main` is production | `git log origin/main`, `git log origin/dev` |
-| Compose project | `/docker/onesrm/` on **oclab** — `docker-compose.yml` + project env file `.env` (the ONLY env file compose interpolates for this project). Five services: `onesrm`, `onesrm-dev`, `onesrm-prometheus`, `onesrm-alertmanager`, `onesrm-grafana` (`node` is an external network shared with Caddy, not a service) | `ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml ps'` |
+| Production project | `/docker/onesrm/` on oclab; project `opensrm` and external `node` network | `ssh oracle /usr/local/bin/onesrm-delivery local production status` |
 | Container | `onesrm`, **no published port**; Caddy at `/docker/caddy` reaches `onesrm:8080` over the external `node` network. Ingress is Cloudflare → Caddy, gated by a Cloudflare-IP allowlist and `X-Edge-Secret` | `ssh oracle 'docker port onesrm'` (prints nothing) |
-| Staging container | `onesrm-dev`, same compose project and `.env`, `expose: 8080`, own volume `opensrm_onesrm-dev-data` (Docker prefixes the volume with the compose project name, which is `opensrm`), serves `srm-dev.200871.xyz` | `ssh oracle 'docker compose -f /docker/onesrm/docker-compose.yml ps onesrm-dev'` |
+| Staging | `onesrm-dev` in project `onesrm-staging`; uses external `opensrm_onesrm-dev-data` | `ssh oracle /usr/local/bin/onesrm-delivery local development status` |
 | Data | named volume `opensrm_onesrm-data` → `/app/data` (`srm.db`, `fernet.key`, `onesrm.log`) | `ssh oracle 'docker inspect onesrm --format "{{range .Mounts}}{{.Name}} {{end}}"'` |
-| Deploy snapshots | `/docker/onesrm/snapshots/srm.predeploy-YYYYMMDD-HHMMSS.db`, one per gated deploy | `ssh oracle 'ls -1t /docker/onesrm/snapshots \| head -3'` |
+| Deploy snapshots | `snapshots/` in each delivery state directory | `ssh oracle /usr/local/bin/onesrm-delivery local production status` |
 | Push tick | oclab cron `/etc/cron.d/onesrm-push-tick` → `/usr/local/bin/onesrm-push-tick.sh` → `POST /internal/push/tick`; success log `/var/log/onesrm-push-tick.log` | see [Push tick](#push-tick-scheduler-alerting-dead-man) |
 | Observability stack (optional) | repo `ops/observability/` → config under `/docker/onesrm/obs/`, services in the main compose project; Prometheus and Alertmanager publish **no host port**, Grafana binds `127.0.0.1:3100` (password-gated) | see [Observability stack](#observability-stack-optional) |
 | Edge | Cloudflare (proxied, Full) → Caddy → `onesrm:8080`. **No tunnel** — the box has its own public IP, which is why Caddy carries the Cloudflare-only guard | `curl -sSI https://srm.200871.xyz/healthz \| grep -iE 'cf-ray\|strict-transport'` |
@@ -36,9 +36,9 @@ Note the two env files: the host also keeps a master secret registry at
 that exists only there arrives empty. Every knob below goes into
 `/docker/onesrm/.env`.
 
-`ONESRM_TAG` in that file pins production and must never be written by a
-staging path. A staging deploy names `onesrm-dev` and passes `--no-deps`, or
-compose reconciles the whole project and recreates prod from `ONESRM_TAG`.
+The deployer applies the environment's `active.compose.json` overlay.
+Use the deployer for application image changes. For observability operations
+explicitly name the observability services.
 
 ## Configuration reference
 
@@ -79,219 +79,72 @@ Defaults are chosen for the live instance; every one is overridable.
 | `CHROMIUM_PATH` | auto | Chromium path for the archived Playwright fallback only |
 | `TZ` | `Asia/Kolkata` | Timezone |
 
-## Build
+## Delivery and rollback
 
-CI builds every green `main` push: the `tests` job (unit/docker/e2e) gates the
-publish path (`.github/workflows/build.yml`, `build` needs `[meta, meta-dev]`),
-which
-pushes `ghcr.io/thenabbu/onesrm` as `:latest` + `:<VERSION>` (from the
-`VERSION` file) — and only on the push that moved `VERSION`, so a version tag
-names one immutable artifact — with OCI `version`/`revision` labels
-(verified: `git show origin/main:.github/workflows/build.yml`; live labels on
-the running container: `docker inspect onesrm --format
-'{{json .Config.Labels}}'` → `org.opencontainers.image.version: 1.23.0`).
-A red suite therefore blocks the image; there is no build step in the image
-itself — the CSS is pre-compiled on the dev side and committed
-(`app/static/dist/assets/app-*.css`, CI re-builds it and fails if stale), so the runtime
-image carries no node/npm and no bundler.
+Delivery on `dev` builds and verifies a staging candidate. A versioned push
+to `main` builds an OCI index from native platform images that passed testing
+and scanning. The workflow stages that index and deploys it to production.
+After host verification it publishes the GitHub Release with `release.json`
+and the human-readable GHCR aliases.
 
-There is **one** deploy path. `cd-production.yml` deploys the oclab VPS, which serves
-production at `srm.200871.xyz`, after a green **Build & Push** on `main`. Nothing
-in this repository deploys the lab. See [Deploy
-(automatic)](#deploy-automatic) and [Roll back to the lab](#roll-back-to-the-lab).
-
-## The deploy script
-
-`scripts/deploy_gated.sh <tag-or-digest>` does the mechanical part of a deploy,
-on the host that runs it. The automatic workflow runs it on the VPS. You can run
-it on the lab by hand.
-
-What it does, in order: snapshot the DB (verified — a snapshot with no users or
-a failed integrity check aborts the deploy), pull the target **before** stopping
-anything, pin `ONESRM_TAG` in the project `.env`, `compose up -d`, then verify
-container health + public `/healthz` + an in-container render. Any red step
-re-pins the previous tag and recreates, then re-verifies the rollback.
-
-`DEPLOY_DRY_RUN=1` rehearses the plan and changes nothing — always run that
-first. Run it **on the lab**: the box is NAT'd, so a runner cannot dial in.
-
-Two host facts this script encodes, both learned the hard way:
-- the container rootfs is `read_only` and `/app/data` is not writable, so the
-  snapshot goes to the `/tmp` tmpfs and is streamed out with `docker exec cat`
-  (`docker cp` cannot see files on that tmpfs);
-- the image reverts on rollback but the **schema does not** — which is exactly
-  why the snapshot comes first.
-
-## Deploy (automatic)
-
-The deployment lives on the Oracle VPS and serves production at
-`srm.200871.xyz`. It deploys itself, and it is the only deployment the repository
-runs.
-
-How it runs:
-
-1. A push to `main` starts **Build & Push**.
-2. If the run is green, **Deploy production (automatic)** starts. It uses the same
-   commit that was built, not `main` as it is now.
-3. The job asks the box what it runs. If the box already runs that version, the
-   job stops. This makes a re-run safe.
-4. Otherwise the job calls `deploy <version>` on the box over SSH.
-5. The box fetches `scripts/deploy_gated.sh` **from the release tag**, then runs
-   it: snapshot, pull, pin, `compose up -d`, verify, auto-rollback.
-6. The runner then confirms two more things. The live edge is checked **on the
-   box** with the wrapper's `verify` verb: `/healthz` is 200, `/login` is 200,
-   and HSTS is present (proof the app still trusts the edge secret).
-   Cloudflare challenges GitHub's runner egress, so a runner-side `curl` gets
-   403 even when the site is healthy. That is why the edge check runs on the box.
-
-Both deploy workflows share one concurrency group (`deploy`), because production
-and staging are two services in one compose project on one host. They queue
-instead of overlapping, and neither cancels the other while it runs.
-
-The last step checks the identity of what runs, and what it can check depends on
-whether this run deployed:
-
-- **After a deploy**, the image must be the tag we asked for, and its
-  `org.opencontainers.image.revision` label must equal the commit this run
-  checked out. That commit is what published the tag, so a mismatch is a real
-  fault and fails the run.
-- **After a skip**, the image must still be the tag we asked for. The revision
-  is printed and not compared. A tag is published once, from the commit that
-  moved `VERSION`, so a later commit cannot change that image. Comparing the two
-  failed every correct skip (run 44186834763: tag 2.12.1 built from `274efc6`,
-  run at `f0dbac4`).
-
-A failed deploy does not leave a broken site. `deploy_gated.sh` re-pins the
-previous tag and verifies it before it exits non-zero.
-
-### One-time setup
-
-On the box, as `ubuntu`:
+### Verify a release
 
 ```bash
-scp ops/oclab/onesrm-deploy.sh oracle:/tmp/onesrm-deploy
-ssh oracle 'sudo install -m 755 /tmp/onesrm-deploy /usr/local/bin/onesrm-deploy'
-ssh-keygen -t ed25519 -N '' -f /tmp/gha
-printf 'restrict,command="/usr/local/bin/onesrm-deploy" %s\n' "$(cat /tmp/gha.pub)" \
-  >> ~/.ssh/authorized_keys
+gh run list --workflow build.yml --branch main --repo thenabbu/OneSRM
+bash scripts/post_deploy.sh vX.Y.Z
 ```
 
-`/usr/local/bin/onesrm-deploy` is the only program that key may run. It accepts
-five verbs: `status` (deployed tag and image commit), `verify` (production edge),
-`tenants` (served hostnames), `deploy <x.y.z>` and `deploy-dev <sha>`. Any other
-request is refused before it reaches a shell. This matters because the box's
-`docker` group is effectively root. The script is versioned at
-`ops/oclab/onesrm-deploy.sh`; edit there and reinstall, never on the box.
+If publication is still pending, download `release-record` from the Delivery
+run. Compare it with `ssh oracle /usr/local/bin/onesrm-delivery local production status`.
+Documentation-only commits can move `main` while production correctly stays
+at the last release.
 
-In the repository:
+### Provision delivery
+
+1. Install `ops/oclab/onesrm-delivery.py` as root-owned mode 0755 at
+   `/usr/local/bin/onesrm-delivery`. Write a root-owned JSON config for each
+   environment under `/etc/onesrm-delivery/`. It requires `state_dir`,
+   `compose`, `env_file`, `project`, `service`, `container`, `architecture`,
+   and `url`. The production project remains `opensrm`. The deployer layers
+   `active.compose.json` above the base Compose file.
+2. Give staging its own `onesrm-staging` Compose project and configuration.
+   Mount the existing staging data volume as external and attach to the
+   existing external `node` network. Keep the Caddy service address
+   `onesrm-dev`. Stop the legacy staging container before starting the new
+   project so only one container answers on the network alias.
+3. Put `ONESRM_DEPLOY_HOST`, `ONESRM_DEPLOY_KEY`, and
+   `ONESRM_DEPLOY_HOST_KEY` in each GitHub environment. Use a separate key
+   with a forced command for each environment, for example
+   `restrict,command="/usr/local/bin/onesrm-delivery ssh production"`
+   in `authorized_keys`. Pin the trusted host key under the `onesrm-vps`
+   alias. Restrict production to `main` and development to `main` and `dev`.
+4. Set `ONESRM_BOOTSTRAP_IMAGE` to the verified pre-cutover production index
+   in `ghcr.io/thenabbu/onesrm@sha256:…` form. Later builds obtain the upgrade
+   baseline from the latest release record. Retire the legacy shared key
+   after verifying the new deployment path.
+
+### Recover a deploy
+
+Rerun failed jobs on the original Delivery run to reuse the verified
+candidate digest. An interrupted deployment leaves a transaction record that
+the next deployment or rollback reconciles under a host lock. An operator
+can select the previously verified image:
 
 ```bash
-gh secret   set DEPLOY_SSH_KEY --repo thenabbu/OneSRM < /tmp/gha
-gh variable set DEPLOY_HOST    --repo thenabbu/OneSRM --body <address>
+ssh oracle /usr/local/bin/onesrm-delivery local production rollback
 ```
 
-`DEPLOY_HOST` is a variable, not text in the workflow, because this repository is
-public and the origin address is the one thing the Cloudflare-only ingress
-keeps private.
-
-### Manual deploy of the VPS
-
-Same path, without waiting for a push:
-
-```bash
-gh workflow run cd-production.yml -f version=2.13.0
-```
-
-## Roll back to the lab
-
-The lab no longer serves production. Its container is stopped with
-`restart=no`, and its volume is kept for rollback. Move the hostname back first.
-There is no workflow for it and no
-`LAB_DEPLOY_SSH` secret. The `production` environment belongs to the oclab deploy.
-Do this only when the lab itself needs a different
-version.
-
-The lab is behind NAT, so nothing dials in. Run the script on the host, from a
-checkout on the unit you want:
-
-```bash
-ssh lab
-cd /opt/data/opensrm-repo && git fetch origin --prune && git switch --detach <tag>
-DEPLOY_DRY_RUN=1 bash scripts/deploy_gated.sh <tag>   # rehearse: changes nothing
-bash scripts/deploy_gated.sh <tag>                    # snapshot, pull, pin, verify
-```
-
-Then check the lab's own edge by hand: `GET https://srm.200871.xyz/healthz` must
-be 200, and `GET /login` must be 200 with HSTS. `scripts/post_deploy.sh` is the
-lab-only helper for the rest of it: it purges the statics that changed from the
-Cloudflare zone and makes sure the served bytes match `origin/main`. It knows
-the lab's paths and zone, so it does not run anywhere else.
-
-## Deploy (by hand, for reference)
-
-**Sequence: sync the compose file FIRST, then pull.** `docker compose pull`
-never touches the compose file, so every compose-level feature the repo
-documents (tag pinning, `FERNET_KEYS`, `SYNC_MIN_INTERVAL_S`,
-`SQLITE_JOURNAL_MODE`, the `/healthz` healthcheck, container hardening) is a
-no-op until the live file matches the repo copy. On 2026-10-16 the then-live
-file predated v1.24.0 (hardcoded `:latest`, no `${ONESRM_TAG}` — so the
-documented rollback below did not work until this sync).
-
-```bash
-# 0. Snapshot first whenever the release carries migrations (see Restore for
-#    the drill). Recipe pinned in SECURITY.md "Key rotation" step 1 — an
-#    online .backup through the container (no root needed):
-ssh oracle 'docker exec onesrm python -c "import sqlite3; s=sqlite3.connect(\"/app/data/srm.db\"); d=sqlite3.connect(\"/app/data/srm.predeploy.snapshot.db\"); s.backup(d); d.close(); s.close(); print(\"snapshot ok\")"'
-
-# 1. Sync the compose file from a repo checkout (backup the old one first —
-#    the .bak-<stamp> pattern already used on the box):
-ssh oracle 'cp /docker/onesrm/docker-compose.yml /docker/onesrm/docker-compose.yml.bak-$(date +%Y%m%d-%H%M%S)'
-scp docker-compose.yml oracle:/docker/onesrm/docker-compose.yml
-
-# 2. Make sure the knobs you expect are in the PROJECT env file:
-ssh oracle 'grep -c "^PUSH_ENABLED=" /docker/onesrm/.env'   # etc.
-
-# 3. Pull + recreate + smoke:
-ssh oracle 'cd /docker/onesrm && docker compose pull && docker compose up -d'
-bash scripts/post_deploy.sh   # from the checkout: prod-image SHA == main,
-                              # edge purge + byte-identity, authenticated render
-```
-
-Post-deploy sanity (from AGENTS.md "Prod deploy + smoke"):
-`GET https://srm.200871.xyz/login` → 200 with HSTS on the `cf-ray` path;
-`GET /healthz` → 200 `{"status":"ok"}` (the endpoint the compose healthcheck
-polls; its request lines are DEBUG at INFO level, so their absence from
-`docker logs` means the log level, not a dead probe — check
-`docker inspect onesrm --format '{{.State.Health.Status}}'`).
-
-## Rollback
-
-CI publishes `:<VERSION>` next to `:latest`, so any released version can be
-pinned (verified: `git show origin/main:.github/workflows/build.yml` tag
-rules; images that exist for the lab: `:1.23.0` = what ran before this
-release, `:1.24.0`, `:1.25.0`). There is no `:<sha>` tag — the exact commit is
-in the OCI `revision` label (`docker image inspect <img> --format
-'{{index .Config.Labels "org.opencontainers.image.revision"}}'`).
-
-```bash
-ssh oracle 'echo "ONESRM_TAG=1.24.0" >> /docker/onesrm/.env'   # PROJECT env file
-ssh oracle 'cd /docker/onesrm && docker compose pull && docker compose up -d onesrm'
-# to ride :latest again: delete the ONESRM_TAG line, pull, up -d.
-```
-
-Prerequisite: the live compose file must carry the
-`image: ghcr.io/thenabbu/onesrm:${ONESRM_TAG:-latest}` line (repo copy does;
-the lab copy did not before the first sync — see Deploy step 1). A DB rollback
-is separate: if the bad release migrated the schema, pinning the old image
-does not un-migrate — restore the pre-deploy snapshot instead (below), and
-accept that booting the older image against a newer-schema DB is the failure
-mode you are avoiding by restoring.
+The deployer verifies the previous image after restoring it. An image
+rollback leaves SQLite data and schema in place. If the restored image
+cannot serve the migrated DB, use the [database restore
+procedure](#restore-from-a-snapshot). The transaction record identifies the
+backup. Keep both the failed deployment's database and the snapshot before
+restoring. Restoring an earlier snapshot can discard later writes.
 
 ## Restore from a snapshot
 
-Snapshots are written by `scripts/deploy_gated.sh` before every gated deploy:
-`srm.predeploy-YYYYMMDD-HHMMSS.db` in `/docker/onesrm/snapshots/` (plain, not
-gzipped; the script refuses to deploy if the snapshot has no users). Those are
+The host deployer writes an integrity-checked SQLite snapshot under the
+environment state directory before each switch. These are
 rollback points **on** the box — they die with the box, so they are not backups.
 
 The off-host copy is a separate, encrypted job (below). Its 04:15 slot already

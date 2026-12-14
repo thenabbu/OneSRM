@@ -22,9 +22,6 @@ PORT=${PORT:-18080}
 NAME="onesrm-ci-$$"
 NETID=zz9999
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
-trap cleanup EXIT
-
 # Booted by DOCKER COMPOSE against the real docker-compose.yml, not by a
 # hand-rolled `docker run`. Prod's guarantees come from that file - read_only,
 # the 128MB /tmp tmpfs, cap_drop ALL, the resource limits AND the healthcheck -
@@ -36,7 +33,6 @@ trap cleanup EXIT
 # The override only renames the container and remaps the port so CI cannot
 # collide with prod; everything that matters still comes from the real file.
 OVERRIDE=$(mktemp --suffix=.-compose.yml)
-trap 'rm -f "$OVERRIDE"; docker compose -p "osrm-ci-door" -f docker-compose.yml -f "$OVERRIDE" down -v >/dev/null 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 cat > "$OVERRIDE" <<YAML
 services:
   onesrm:
@@ -48,6 +44,13 @@ services:
 YAML
 
 COMPOSE=(docker compose -p "osrm-ci-$$" -f docker-compose.yml -f "$OVERRIDE")
+
+body=$(mktemp)
+cleanup() {
+  "${COMPOSE[@]}" down -v >/dev/null 2>&1 || true
+  rm -f "$OVERRIDE" "$body"
+}
+trap cleanup EXIT
 
 # 1. boot on an EMPTY volume: a fresh DB must migrate at import, under prod's
 #    own hardening, and reach a healthy healthcheck.
@@ -104,7 +107,6 @@ fi
 echo "ok  seeded user $NETID + session minted"
 
 # 4. authenticated render: 200 AND the seeded literal is actually on the page
-body=$(mktemp)
 code=$(curl -s -o "$body" -w "%{http_code}" -H "Cookie: srm_session=$TOK" \
   "http://127.0.0.1:$PORT/")
 if [ "$code" != 200 ]; then
