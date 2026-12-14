@@ -325,6 +325,41 @@ def _head_of(text):
     return _cap(re.sub(r"\s+", " ", head))
 
 
+# Ops this tab renders from. An op with no stored data contributed nothing, so
+# it cannot limit the answer; a stale one that DID contribute limits it, which
+# is why the aggregate is op_ts (the OLDEST) and never the newest.
+_FEE_OPS = ("getFeeDetails", "getFinanceDetails", "getStudentExamFeesDetails")
+
+
+def fees_freshness(scope_json, portal_fees, fees, portal_ts=0, now=None):
+    """What the fees tab served: `missing` when the panel is gated off, else
+    fresh/stale/unknown from the OLDEST contributing source's clock, with
+    `valid_empty` while a recognized zero-dues answer (the parser's [] or an
+    envelope saying no details) is still young.
+
+    A recognized zero-dues page is a real answer, not an absent one: it must
+    never fall into `missing`. It is not timeless either - once it ages past
+    the TTL it is `stale`, so an old empty page cannot pass for current.
+    """
+    from ..feature_freshness import FEES_TTL_S, label, op_ts
+    if fees is None:
+        return "missing"
+    blob = scope_json if isinstance(scope_json, dict) else {}
+    served = [op for op in _FEE_OPS
+              if isinstance(blob.get(op), dict) and blob[op].get("data")]
+    # Every source that put a row on this tab dates the answer; a 0 among them
+    # means one of them cannot be dated (an older row), so the whole answer is
+    # `unknown` rather than green.
+    contributing = ([op_ts(blob, served)] if served else []) + ([portal_ts] if portal_ts else [])
+    ts = min(contributing) if contributing and all(contributing) else 0
+    empty_ok = (portal_fees == [] or portal_fees is None
+                or (isinstance(portal_fees, dict)
+                    and str(portal_fees.get("Message", "")).lower().startswith("no details")))
+    valid_empty = bool(empty_ok) and not fees.get("dues") and not fees.get("years") \
+        and not fees.get("ledger")
+    return label(ts, FEES_TTL_S, now, valid_empty=valid_empty)
+
+
 def _fees_view(scope_json, features, today=None, portal_fees=None):
     """Fees tab view model, or None when the 'fees' feature is off or no fee /
     finance rows are stored (=> no navbar item, no panel — same self-hide

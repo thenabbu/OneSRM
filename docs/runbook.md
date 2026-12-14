@@ -291,10 +291,112 @@ mode you are avoiding by restoring.
 
 Snapshots are written by `scripts/deploy_gated.sh` before every gated deploy:
 `srm.predeploy-YYYYMMDD-HHMMSS.db` in `/docker/onesrm/snapshots/` (plain, not
-gzipped; the script refuses to deploy if the snapshot has no users). There is
-no nightly backup job on oclab: the old `sqlite3 .backup` job under
-`homelab-backup.timer` (7 kept in `/data/ssd120/backups/onesrm/`) died with the
-lab on 2026-11-19.
+gzipped; the script refuses to deploy if the snapshot has no users). Those are
+rollback points **on** the box — they die with the box, so they are not backups.
+
+The off-host copy is a separate, encrypted job (below). Its 04:15 slot already
+exists: Hermes cron job `13d03e073334` (`onesrm-db-backup`, `15 4 * * *`,
+Asia/Kolkata) runs the pre-v2 `/opt/data/scripts/onesrm-db-backup.sh`, which
+publishes plaintext `srm-<TS>.db` files under `/opt/data/backups/srm`. Read that
+job with `hermes cron list` (or `$HERMES_HOME/cron/jobs.json`). Jobs run inside
+the Hermes container, where `/opt/data` is the host's `/home/nabbu/.hermes`. The
+cutover replaces that one job's script. It must not add a second 04:15 writer.
+The operator steps are in `ops/oclab/README.md`. No systemd timer runs the
+backup, and `systemctl list-timers --all` is the check.
+`homelab-backup.timer` is still enabled (daily 03:00,
+`/usr/local/bin/homelab-backup.sh`), but that script backs up Immich, Paperless
+and Docker configs only. It contains no `onesrm` reference, and
+`/data/ssd120/backups/onesrm/` does not exist (only `.../opensrm/`, holding old
+application logs and a Fernet key).
+
+### Daily off-host encrypted backup
+
+`ops/oclab/onesrm-db-backup.sh` (v3) runs on the **lab host** (the box that owns
+`/opt/data/backups/srm`), not on oclab. It snapshots `/app/data/srm.db` inside
+the `onesrm` container through the SQLite online-backup API into
+`/tmp/onesrm-snapshot.db` inside that container, then the **app host encrypts
+it** in the same ssh command that reads it:
+
+```bash
+ssh oracle "docker exec onesrm cat /tmp/onesrm-snapshot.db | age -r <recipient>"
+```
+
+Only ciphertext crosses ssh and only ciphertext is written on the lab. The
+plaintext snapshot exists only in the container's `/tmp` for the duration of a
+run, and the exit trap deletes it on success and failure. The age identity
+never exists on the app host; only the public recipient is passed there.
+
+- Schedule: unchanged. 04:15 IST is the existing slot — Hermes cron job
+  `13d03e073334` (`15 4 * * *`, Asia/Kolkata), which still runs the pre-v2
+  script and publishes plaintext `.db` files. The cutover repoints that one job
+  at v3 after `age` and the recovery identity exist; it does not add a slot.
+  Never run two writers at 04:15: they share `status.json`, retention and the
+  artifact set. A second 16:15 run is a post-cutover option (RPO 24 h → 12 h)
+  and needs `flock -n`.
+- Recovery identity: `/opt/data/recovery/onesrm/backup.agekey`, directory 700,
+  file 600. Generate with `age-keygen -o <file>` once; the public recipient is
+  `age-keygen -y <file>`. **A second copy lives outside this host** (password
+  manager or offline vault); an identity that exists only on the lab is not a
+  recovery plan. The public recipient is an `age1…` key derived with
+  `age-keygen -y`; it is the only key material the app host ever sees. The
+  script refuses an identity inside `BACKUP_DEST`, a group/other-accessible
+  directory, a file not mode 600/400, a snapshot that fails `pragma
+  integrity_check`, and a snapshot with 0 users.
+- Rotation: the manifest records the recipient (`recipient`, `recipient_id`).
+  A recipient that differs from the newest `.db.age` manifest stops the run —
+  the new identity cannot decrypt the old artifacts. Re-verify the new identity
+  against the off-host copy, keep the old identity for the old artifacts, then
+  re-run once with `ALLOW_KEY_ROTATION=1`.
+- Publication: ciphertext and manifest are staged under `.staging/`; the
+  artifact is renamed first and the manifest last. The manifest carries
+  `complete: true`; a restore point is an artifact plus a complete manifest. A
+  killed upload leaves a `.part` or an artifact with no manifest, and the drill
+  refuses both.
+- Status: `status.json` is written atomically on every exit with `attempt_at`,
+  `finished_at`, `ok`, `artifact` (null unless published), `sha256`, `bytes`,
+  `duration_s`, `snapshot_age_s`, `last_success_at`, `recipient` and `error`.
+  `state.json` is written only after publication; a failed run never touches
+  it. `last_success_at` is the last published run, and `snapshot_age_s` is the
+  age of the newest complete restore point, so a failure shows staleness
+  without resetting the last-good clock. `--check` is the independent,
+  read-only age check: it reads `state.json` (falling back to the newest
+  complete manifest), prints JSON, and exits 1 above `MAX_AGE_HOURS` (default
+  26 = 24 h cadence + 2 h retry margin).
+- Targets until measured on the real hosts: RPO ≤ 26 h, RTO within the weekly
+  drill's printed elapsed time plus the time to fetch the artifact and identity
+  from their recovery copies. The local drill timing is not a real-world RTO.
+- Retention: 14 days, `.db.age` only; the newest artifact is never pruned.
+  Legacy plaintext `.db` and AES `.db.enc` files are not read, written or
+  pruned by v3.
+- Install, identity generation, cutover and rollback:
+  [ops/oclab/README.md](../ops/oclab/README.md).
+
+A local file alone never counts as remote success. Success is this job exiting
+0 with `status.json ok=true` **and** the weekly drill passing on that exact
+artifact.
+
+### Weekly drill — off-host artifact into an isolated app
+
+`ops/oclab/onesrm-db-restore-drill.sh <artifact.db.age>` requires a complete
+manifest, verifies the ciphertext and plaintext sha256 and both sizes (a
+truncated, modified or wrong-identity artifact fails here), decrypts with the
+recovery identity into a mode-700 temp dir, then checks
+`pragma integrity_check`, `users > 0`, schema equality, the users/faculty/helper
+row counts recorded in the manifest, and the migration-21/22 tables
+(`helper_cache`; `faculty*`) when the manifest declares that schema. It never
+contacts the app host. It boots the app image
+(`ghcr.io/thenabbu/onesrm:<VERSION>` from a checkout, else `:latest`;
+`ONESRM_IMAGE` overrides) as a throwaway container with `--network none` and a
+single bind mount of that temp dir onto `/app/data`, and requires `/healthz` 200
+from inside before printing `DRILL PASS` with the elapsed RTO and the snapshot
+age. It never mounts a `/docker/onesrm` volume. `--no-boot` runs the artifact
+checks alone. Every run also writes `<artifact>.drill-status.json` beside the
+artifact with `attempt_at`, `ok`, `duration_s`, `snapshot_age_s`,
+`last_success_at`, `artifact` and `error`; a failed drill keeps the previous
+success. Alert on that file, not stdout.
+
+Run it weekly (Sunday), and again after any schema or key change. A failed
+drill means no proven recovery point: treat it as the page, not a warning.
 
 ### Restore drill — run it before you ever need a restore
 
@@ -408,7 +510,7 @@ defaults; `CANARY_BASE`/`CANARY_MINT`/`CANARY_CHECK`/`CANARY_DROP` override
 each leg — that is also how its unit test runs offline.)
 
 **`GET /internal/metrics`** — Prometheus text exposition of everything the app
-measures, in eleven groups; no PII in any label (verified by
+measures, grouped by what it answers; no PII in any label (verified by
 `tests/unit/test_observability_assets.py`, which asserts no netid/user/ip
 label reaches any observability asset):
 
@@ -417,7 +519,7 @@ label reaches any observability asset):
 | HTTP | `onesrm_http_requests_total`, `onesrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
 | Sync | `onesrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
 | SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
-| Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds` |
+| Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds`, `onesrm_push_tick_last_invocation_timestamp_seconds`, `onesrm_push_tick_items{state}`, `onesrm_push_reminders_claimed_total`, `onesrm_push_mode{mode}`, `onesrm_push_expected_mode{mode}`, `onesrm_push_mode_mismatch`, `onesrm_push_configured`, `onesrm_push_ready` |
 | Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
 | Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
 | Tabs | `onesrm_events_total{event="tab_view"}`, `onesrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
@@ -427,6 +529,8 @@ label reaches any observability asset):
 | Product | `onesrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
 | Visits & items | `onesrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `onesrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
 | Storage & freshness | `onesrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `onesrm_last_sync_age_seconds`, `onesrm_last_usage_event_age_seconds` |
+| Served freshness | `onesrm_feature_responses_total{feature,freshness}` (fresh / stale / missing / valid_empty / unknown) and `onesrm_fallback_served_total{feature,source}` (portal / scope) — one pair per feature per render, dated by the payload's own clock (`feature_clocks_json`, `scope_json[op].ts`, `tt_fetched_at`), so a sync that KEEPS stored data cannot green it. `valid_empty` is a recognized zero that is still young; once it ages past the TTL it reports `stale` |
+| SCOPE runs | `onesrm_scope_result_total{result}` (committed / partial / cache / disabled / aborted / auth / transport / decode — one per run, at the blob write) and `onesrm_scope_breakup_result_total{result}` for the mark-breakup pass, which is never folded into the run |
 | Process | `onesrm_process_rss_bytes`, `onesrm_process_threads` |
 
 Guarded by the `X-Metrics-Token` header matching `METRICS_SECRET`; **unset =
@@ -599,28 +703,71 @@ volume rm <project>_grafana-data && up` again, in the right order).
 ### Config-only apply and rollback (obs-apply)
 
 `ops/oclab/onesrm-obs-apply.sh` is the one activation path for this bundle,
-reached through the `obs-apply <sha>` verb of `onesrm-deploy`. It downloads
-`ops/observability/` from that commit, verifies the five required assets, backs
-the current config up to `/docker/onesrm/obs.bak-<UTC stamp>` (config dirs
-only: `secrets/` is never copied, read or printed), replaces `prometheus/`,
-`alertmanager/` and `grafana/`, then runs:
+reached through the `obs-apply <sha>` verb of `onesrm-deploy`. It runs in this
+order:
 
-```bash
-docker compose -f /docker/onesrm/docker-compose.yml \
-  -f /docker/onesrm/docker-compose.obs.yml \
-  up -d --no-deps --force-recreate prometheus alertmanager grafana
-```
+1. **Serialize.** It takes `/docker/onesrm/.obs-apply.lock`. A second apply
+   refuses with exit 2 and changes nothing. It does not queue behind a failed
+   one.
+2. **Validate the candidate before touching live files.** `promtool check
+   config` and `check rules` run from the pinned Prometheus image,
+   `amtool check-config` from the pinned Alertmanager image, and the dashboard
+   JSON is parsed. A candidate that fails here exits 1 with "nothing was
+   changed".
+3. **Pre-flight the rendered Compose** (`docker compose ... config -q`).
+4. **Keep a verified copy** of the live config at
+   `/docker/onesrm/obs.bak-<UTC stamp>-<pid>`. Config dirs only: `secrets/` is
+   never copied. `diff -r` proves the copy before anything is replaced.
+5. **Activate**: replace `prometheus/`, `alertmanager/` and `grafana/`, then
+   recreate only those three services with `--no-deps --force-recreate`.
 
 `--no-deps` plus the three named services is the whole guarantee: `onesrm` and
 `onesrm-dev` are never recreated, and no volume is ever deleted.
 `--force-recreate` is what makes it an activation — the configs are bind mounts
 read at container start, and Prometheus's reload endpoint is off.
 
-It then verifies read-only: `up{job="onesrm"}` is up, `/api/v1/rules` shows the
-four expected groups, and the provisioning and dashboard files are present
-inside `onesrm-grafana`. Any failure restores the backup, recreates the three
-services and exits non-zero. The summary prints the revision, the bundle sha256
-and each container's status.
+Verification reads live state, not files on disk:
+
+- the scrape pool the candidate declares holds exactly one target, and that
+  target is `up`. One object answers both questions, so a healthy target
+  elsewhere cannot vouch for it;
+- every rule group the candidate declares is loaded, and every rule in them
+  reports `health: ok`;
+- Grafana's own API returns the provisioned datasource and dashboard. A file at
+  the mount proves nothing if provisioning failed;
+- the six config files each container reads hash to the candidate's bytes, and
+  the installed tree equals the candidate's tree.
+
+The Grafana probe authenticates with the admin password in
+`obs/secrets/grafana_admin`, read inside the container and never printed. A
+password changed outside that file fails verification and rolls the apply back;
+reset it with the recipe under Access.
+
+Any failure from the copy onward takes one recovery path: restore the verified
+copy, recreate the three services, verify again. The command then exits
+non-zero and names which case happened:
+
+- `'<step>' failed; previous config was restored, recreated and verified` — the
+  rollback worked. `<sha>` was not activated and the backup path is kept.
+- `ROLLBACK COPY|RECREATE|VERIFICATION FAILED after '<step>'` — the rollback did
+  not complete. The message names the retained path and the exact recreate
+  command.
+
+Manual recovery, only after a failed rollback:
+
+```bash
+# 1. restore the retained copy named in the error (rsync, or cp -a on a host
+#    without it; delete stale files with the rsync form)
+B=/docker/onesrm/obs.bak-20261214T101500Z-1234
+sudo rsync -a --delete $B/prometheus/ /docker/onesrm/obs/prometheus/
+sudo rsync -a --delete $B/alertmanager/ /docker/onesrm/obs/alertmanager/
+sudo rsync -a --delete $B/grafana/ /docker/onesrm/obs/grafana/
+# 2. load it (never a bare `up`, never `down -v`)
+cd /docker/onesrm && docker compose -f docker-compose.yml -f docker-compose.obs.yml \
+  up -d --no-deps --force-recreate prometheus alertmanager grafana
+# 3. re-apply the previous commit sha, which re-runs every check
+ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/onesrm-deploy'
+```
 
 ```bash
 # apply the bundle committed at <sha>
@@ -628,6 +775,14 @@ ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <git-sha>" /usr/local/bin/onesrm-dep
 # roll back = apply the previous bundle's sha again
 ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/onesrm-deploy'
 ```
+
+Re-running the same sha is safe: the candidate is immutable, the lock serializes
+applies, and every run takes its own backup. Keep `obs.bak-*` directories until
+a later apply verifies; nothing prunes them automatically.
+
+No new host package or permission is needed. `python3` and `flock` are in the
+base image, the validator images are the ones already deployed, and the Grafana
+secret is read through the container's own uid.
 
 ### Access
 
@@ -781,9 +936,10 @@ ssh oracle 'SSH_ORIGINAL_COMMAND="obs-apply <previous-git-sha>" /usr/local/bin/o
 docker volume rm opensrm_prometheus-data opensrm_alertmanager-data opensrm_grafana-data
 ```
 
-Every `obs-apply` leaves a config backup at `/docker/onesrm/obs.bak-<stamp>`
-(secrets excluded); prune old ones by hand. The app runs with or without the
-stack (the metrics endpoint returns 401 to nothing).
+Every `obs-apply` leaves a config backup at
+`/docker/onesrm/obs.bak-<stamp>-<pid>` (secrets excluded). Keep them until a
+later apply verifies; nothing prunes them automatically. The app runs with or
+without the stack (the metrics endpoint returns 401 to nothing).
 
 ## Push tick (scheduler, alerting, dead-man)
 
@@ -844,14 +1000,41 @@ outside prober must not be able to fake scheduler liveness). The
 observability stack's `OneSRMPushTickStale` rule fires when the stamp goes
 >5 min stale for 5m sustained, and Alertmanager delivers it to ntfy — so the
 alarm lives OUTSIDE the process that fails, which was the whole point.
-Both the counter and the gauge are pinned by `tests/unit/test_push_tick.py`
-(27/27) and the rule is promtool-tested both ways.
+Both the counter and the gauges are pinned by `tests/unit/test_push_tick.py`
+(49 checks) and the rule is promtool-tested both ways.
 
 Live on oclab since 2026-11-27. The observability stack runs there, and a
 direct query of `onesrm_push_tick_last_success_timestamp_seconds` through
 the Prometheus container returned a fresh series, so the dead-man watches a
 real value rather than nothing. A stack-free alternative — an Uptime Kuma
 push monitor fed by the tick script — stays valid but is not needed.
+
+### Scheduling vs delivery (added 2026-12-14)
+
+The dead-man gauge answers "did a tick complete". Three more answers sit next
+to it, and the split matters when a reminder is missing:
+
+- `onesrm_push_tick_last_invocation_timestamp_seconds` — the scheduler reached
+  the app with a valid secret. Old invocation = the caller (cron, host, DNS,
+  secret) never arrived; a fresh invocation with an old last-success = the app
+  is being called but the tick keeps raising, so read the app log.
+- `onesrm_push_mode{mode}` / `onesrm_push_expected_mode{mode}` /
+  `onesrm_push_mode_mismatch` / `onesrm_push_configured` /
+  `onesrm_push_ready` — what the deployment is configured to do versus what
+  `PUSH_EXPECTED_MODE` says it should do. Set `PUSH_EXPECTED_MODE` (live,
+  dry-run, off) in `/docker/onesrm/.env`; unset means no expectation and no
+  mismatch series.
+- `onesrm_push_tick_items{state}` and `onesrm_push_reminders_claimed_total` —
+  the last completed tick's counts by disposition (due, claimed, sent, failed,
+  dead, held, audited, skipped_deadline, orphaned), and a claim counter that
+  counts one due reminder once even across retries and overlapping ticks.
+
+`sent` and `onesrm_push_send_total{outcome="ok"}` are provider acceptance
+(2xx from FCM/Apple/Mozilla), not device delivery; a `push_events` row of kind
+`receipt` is the only device proof, and only test pushes ask for one.
+`docs/push.md` carries the producer table. No alert rule changed here: the
+`OneSRMPushTickStale` threshold is untouched, and threshold redesign is a
+separate PR.
 
 ## Upgrade notes (accumulated)
 
