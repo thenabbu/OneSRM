@@ -22,6 +22,7 @@ OLD_IMAGE=${OLD_IMAGE:?set OLD_IMAGE to the previous release image}
 NEW_IMAGE=${NEW_IMAGE:?set NEW_IMAGE to the image under test}
 PORT=${PORT:-18090}
 NETID=zz9999
+body=$(mktemp)
 VOL="osrm-upgrade-$$-data"
 OLD_NAME="osrm-upg-old-$$"
 NEW_NAME="osrm-upg-new-$$"
@@ -29,6 +30,7 @@ NEW_NAME="osrm-upg-new-$$"
 cleanup() {
   docker rm -f "$OLD_NAME" "$NEW_NAME" >/dev/null 2>&1 || true
   docker volume rm "$VOL" >/dev/null 2>&1 || true
+  rm -f "$body"
 }
 trap cleanup EXIT
 
@@ -98,7 +100,6 @@ fi
 echo "ok  migrations applied on existing data ($OLD_SCHEMA -> $NEW_SCHEMA)"
 
 echo "== 3. the OLD session must still authenticate"
-body=$(mktemp)
 code=$(curl -s -o "$body" -w "%{http_code}" -H "Cookie: srm_session=$TOK" \
   "http://127.0.0.1:$PORT/")
 if [ "$code" != 200 ]; then
@@ -126,3 +127,13 @@ print("ok  upgrade kept the user row")
 PY
 
 echo "UPGRADE SMOKE PASSED: $OLD_IMAGE -> $NEW_IMAGE"
+
+if [[ "${VERIFY_ROLLBACK:-0}" == 1 ]]; then
+  echo "== 4. OLD image reopens the migrated volume"
+  docker rm -f "$NEW_NAME" >/dev/null
+  boot "$OLD_NAME" "$OLD_IMAGE" "$PORT"
+  [[ "$(curl -sS --max-time 15 -o "$body" -w '%{http_code}' \
+    -H "Cookie: srm_session=$TOK" "http://127.0.0.1:$PORT/")" == 200 ]]
+  grep -q "$NETID" "$body"
+  echo "ok  previous image can serve the migrated database"
+fi

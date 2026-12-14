@@ -20,7 +20,7 @@ bash scripts/gates.sh 123         # PR number from a detached worktree
 Exit 0 means GitHub reports the required checks green for local `HEAD`, exit 1
 means a required check failed, and exit 3 means checks are pending or missing.
 Exit 2 means the gate could not check this checkout or PR. If HEAD moves, check
-the new commit. The workflow files own the suite lists and GitHub branch
+the new commit. The unit runner discovers suites. GitHub branch
 protection owns the required check names.
 
 GitHub Actions runs the full gate, Docker builds, Playwright, golden capture,
@@ -30,19 +30,14 @@ Use the GitHub PR as the full verification entry point.
 
 ## Where things run
 
-- **Local dev**: repo at `/opt/data/opensrm-repo` on the hermes host, venv
-  `.venv` (managed by `uv`). pnpm only in `web/` — never npm — and the CSS is
-  compiled ahead of time by Vite (`bash scripts/build-web.sh`) into the committed
-  `app/static/dist/assets/app-*.css`.
-- **Prod**: oclab VPS (`ssh oracle`), container `onesrm`, compose project
-  `/docker/onesrm`, at `https://srm.200871.xyz` behind Cloudflare + Caddy.
-  Operator detail: `docs/runbook.md`. It deploys itself after a green build of
-  `main`; nothing deploys it by hand.
-- **Staging**: the same box, service `onesrm-dev` in the same compose project,
-  at `https://srm-dev.200871.xyz`. It deploys itself after a green build of
-  `dev`. Prod and dev share one compose file and one `.env`, so any command that
-  touches dev must use `--no-deps` and name the one service.
-- **Do NOT touch** `flights.200871.xyz` (DNS/ingress) — another agent owns it.
+- **Local dev**: repo at `/opt/data/opensrm-repo` on Hermes. Use pnpm under
+  `web/`. `bash scripts/build-web.sh` generates the checked-in assets and
+  service worker for source checkouts.
+- **Production**: Oracle VPS (`ssh oracle`), container `onesrm`, Compose
+  project `opensrm`, `https://srm.200871.xyz` behind Cloudflare and Caddy.
+- **Staging**: `https://srm-dev.200871.xyz`, container `onesrm-dev` in the
+  independent Compose project `onesrm-staging`.
+- Do not touch `flights.200871.xyz` (DNS/ingress).
 
 ## Layout
 
@@ -87,7 +82,7 @@ scripts/              # gates.sh · check_docs.py · check_architecture.py ·
                       # scans.yml (blocking); SHA-pinned actions; `uv lock --check`
 ```
 
-See `.github/workflows/tests.yml` for the exact suite list.
+Use `uv run --locked python scripts/ci_unit.py --list` to list unit suites and `uv run --locked python scripts/ci_unit.py` to reproduce them.
 
 ## Dev loop
 
@@ -108,58 +103,19 @@ Fresh DB per boot: `DATA_DIR=$(mktemp -d)`. Pick a free port first —
 
 ## CI / merge / release
 
-- **Branches: `dev` is the integration branch, `main` is production.**
-  Work branches off `origin/dev` (that is what `scripts/wt.sh new <slug>` cuts),
-  and every feature PR targets `dev`. `main` receives only a promotion from
-  `dev`, a `hotfix/<slug>`, or release tooling; `promotion-guard.yml` fails any
-  other head branch.
-- **Promotion** = merge `dev` into `main` as a merge commit, then fast-forward
-  `dev` onto `main` (`git checkout -B dev origin/main && git push origin dev`).
-  Never delete `dev`: deleting it silently re-targets every open PR at `main`.
-- `exp/<slug>` branches are created only by a human. `exp-guard.yml` fails a
-  promotion that carries one. It detects, it does not prevent.
-- Merge commits, never squash. Atomic commits: finding + evidence + fix + how verified.
-- **Commit email**: `scripts/wt.sh new <slug>` sets it per-worktree and installs a
-  pre-commit hook that refuses a commit in the canonical checkout. If you commit
-  by hand, pass `-c user.email=128571614+thenabbu@users.noreply.github.com`; the
-  wrong one does not link the commit to the account.
-- CI jobs: **Lint** (`ruff` + `actionlint` + `uv lock --check`) · **Tests**
-  (`unit` + `docker` + `e2e` + `web`; the `web` job runs the pnpm typecheck and
-  vitest, and the committed-dist check) · **Build & Push** (GHCR `:latest` + `:<VERSION>`, and
-  nothing else — published only on the push that moves `VERSION`,
-  `build` needs `[meta, meta-dev]` on `main`) · **Scans** (blocking). No `:<sha>` tag:
-  GHCR names each package version after a tag it carries, so a sha tag made the
-  package list read like random words (`a9c2598`) instead of `2.12.0`.
-  A red `unit`/`e2e` on a PR is a real failure, not a flake.
-- Release = `VERSION` + `pyproject.toml` + `uv.lock` **in one commit**. You do not have
-  to remember it: if a push to `main` carries `app/` or `Dockerfile` changes and `VERSION`
-  did not move, `release.yml`'s `bump` job opens a `chore(release)` PR with the trio
-  (`patch`, or `minor` when the push carried a `feat`; major is always a human decision)
-  and auto-merges it once the 7 required checks pass. Tagging and the Release itself are
-  the same workflow's `release` job: it tags `vX.Y.Z` and publishes a GitHub Release whose
-  body is generated from the commits (`scripts/release_notes.py`), then refreshes
-  `CHANGELOG.md` through a second auto-merged PR. The app carries **no** release-notes
-  feed — GitHub Releases is the changelog, and `test_audit_findings` M27 fails if an
-  in-app feed ever comes back.
-- **`main` takes no direct pushes** (7 required checks, plus the two guards).
-  Both bot jobs therefore go through a PR; a `git push origin HEAD:main` inside a
-  workflow returns GH006 and leaves its work unlanded. M28 fails if one comes back.
-- **Require the BARE check names** (`unit`, `docker`, `e2e`), never the
-  `tests / unit` form. A `pull_request` run reports bare names; only the
-  reusable call from `build.yml` reports the prefixed ones. Requiring the
-  prefixed form leaves checks that never report, and the PR blocks forever while
-  every visible job is green.
-- Backfilling old tags/Releases is `scripts/backfill_releases.sh` (it skips tags that
-  already exist); versions that exist as tags but not as Releases need the same treatment
-  or `CHANGELOG.md` silently misses them.
-- Deploy is one path, to the oclab VPS, and it runs itself after a green build
-  (`cd-production.yml` → the box's forced-command verb `deploy`; the GitHub
-  environment `production` restricts it to `main`). Staging is the same
-  shape through `cd-development.yml` and the `deploy-dev <sha>` verb. Both verbs
-  live on the box, not in this repo, and both workflows share the `deploy`
-  concurrency group so prod and staging never overlap on that host.
-  `scripts/pr_preflight.sh` is the pre-merge
-  verifier.
+- Feature PRs target `dev`. Main accepts a promotion from the canonical `dev`
+  or a same-repository hotfix. Use merge commits. Sync main back to dev through
+  a PR when needed.
+- Use `Navya Gupta <128571614+thenabbu@users.noreply.github.com>` for local
+  commits. Verify `gh api user --jq .login` returns `thenabbu` immediately
+  before an approved merge. Verify `gh pr view <number> --json mergedBy --jq
+  .mergedBy.login` after it.
+- Advance `VERSION`, `pyproject.toml`, and `uv.lock` together before a release.
+  Delivery stages the exact candidate digest on `main` before promoting it to
+  production. GitHub Releases holds notes and `release.json`.
+- `scripts/post_deploy.sh <vX.Y.Z>` compares the running image against the
+  release record. Use [the runbook](docs/runbook.md) for recovery. A
+  docs-only commit can move `main` without changing the deployed release.
 
 ## Safety rules (non-negotiable)
 
