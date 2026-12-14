@@ -366,16 +366,19 @@ tests:
         alertname: OneSRMRetentionNotPruning
         exp_alerts: []
 
-  # ── OneSRMWatchdog ─────────────────────────────────────────────────
-  # `alertname` in alert_rule_test selects the rule by its DECLARED name; the
-  # emitted alertname is asserted in exp_labels. Both are needed: the rule name
-  # is OneSRMWatchdog, the label the Alertmanager route matches is Watchdog.
+  # ── Watchdog ──────────────────────────────────────────────────────
+  # `alertname` in alert_rule_test selects the rule by its declared name, and
+  # this rule is named Watchdog because that is what the fired alert carries:
+  # Prometheus overrides any alertname set in `labels`. promtool IGNORES the
+  # alertname it is given in exp_labels (checked: a deliberately wrong value
+  # still passes), so this case proves the labels and annotations; the name it
+  # actually emits is proved by booting the server (scripts/obs_delivery_proof.sh).
   # No input_series: `vector(1)` has no dependency, and with no `for:` it fires
   # on the first evaluation — exactly the property the missed-ping path needs.
   - interval: 1m
     alert_rule_test:
       - eval_time: 1m
-        alertname: OneSRMWatchdog
+        alertname: Watchdog
         exp_alerts:
           - exp_labels:
               alertname: Watchdog
@@ -388,7 +391,7 @@ tests:
   - interval: 1m
     alert_rule_test:
       - eval_time: 24h
-        alertname: OneSRMWatchdog
+        alertname: Watchdog
         exp_alerts:
           - exp_labels:
               alertname: Watchdog

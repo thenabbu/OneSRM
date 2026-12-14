@@ -65,7 +65,10 @@ services:
     volumes:
       - alertmanager-data:/alertmanager
       - ./obs/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - ./obs/secrets/ntfy_url:/etc/alertmanager/secrets/ntfy_url:ro
+      # the directory, not each secret file: url_file paths are resolved here,
+      # and a per-file mount made watchdog_url unreachable without a compose
+      # edit. Read-only; files stay 600 owned by uid 65534.
+      - ./obs/secrets:/etc/alertmanager/secrets:ro
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager

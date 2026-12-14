@@ -150,6 +150,8 @@ jobs:
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_exporter_contract.py
       - name: test_observability_assets (ops stack guard rails)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_observability_assets.py
+      - name: test_public_probe_fixture (real probe over a local TLS fixture)
+        run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_public_probe_fixture.py
       - name: test_activity_by_hour (people per hour-of-day, not series)
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/unit/test_activity_by_hour.py
       - name: test_sync_cache (refresh cache window + per-netid single flight)

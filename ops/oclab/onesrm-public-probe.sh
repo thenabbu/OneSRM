@@ -9,8 +9,10 @@
 # GET /login == 200 with no redirect, and the login body is the real form and
 # not a maintenance/interstitial page. Two consecutive failures page; the first
 # success after a paging streak sends one recovery message, retried on the next
-# passing tick if the delivery fails. The state file is a flat JSON written
-# atomically (temp file + rename); a state write that cannot land exits 2.
+# passing tick if the delivery fails. A notification counts only when the topic
+# answers 2xx — a 4xx/5xx over a working transport is not a delivery. The state
+# file is a flat JSON written atomically (temp file + rename), and an exclusive
+# lock on it serializes overlapping ticks; a state write that cannot land exits 2.
 #
 # Delivery is its own ntfy topic, read from a file — deliberately NOT the
 # Alertmanager route, so a dead Prometheus or Alertmanager cannot silence the
@@ -61,22 +63,30 @@ write_state() {  # failures alerted messages result
 }
 
 # ── delivery ─────────────────────────────────────────────────────────────
-notify() {  # title message; 0 only when the POST landed
+notify() {  # title message; 0 only when the topic answered 2xx
+  local code
   if [ ! -s "$NTFY_FILE" ]; then
     echo "probe: ntfy url file missing or empty: $NTFY_FILE" >&2
     return 1
   fi
-  if ! curl -sS -o /dev/null --max-time 10 -H "Title: $1" -H "Priority: high" \
-       -d "$2" "$(cat "$NTFY_FILE")"; then
+  # curl exits 0 for a 4xx/5xx as long as the transport worked, so the exit
+  # code alone is not a delivery. Only a 2xx counts; anything else leaves the
+  # alert armed and the next tick retries it.
+  code=$(curl -sS -o /dev/null --max-time 10 -w '%{http_code}' \
+       -H "Title: $1" -H "Priority: high" -d "$2" "$(cat "$NTFY_FILE")") || {
     echo "probe: delivery to the operator topic failed" >&2
     return 1
-  fi
-  return 0
+  }
+  case "$code" in
+    2[0-9][0-9]) return 0 ;;
+  esac
+  echo "probe: operator topic answered $code, not a delivery" >&2
+  return 1
 }
 
 # ── the five checks ──────────────────────────────────────────────────────
 probe_once() {  # 0 = all five passed; 1 = failed, CONDITION says which
-  local code out redir
+  local out
   CONDITION=""
   if ! timeout 10 getent ahosts "$HOST" >/dev/null 2>&1; then
     CONDITION="DNS lookup for $HOST failed"; return 1
@@ -87,11 +97,11 @@ probe_once() {  # 0 = all five passed; 1 = failed, CONDITION says which
   out=$(curl -sS -o /dev/null --max-time 10 -w '%{http_code}' "$BASE/healthz" 2>/dev/null) \
     || { CONDITION="/healthz did not answer"; return 1; }
   [ "$out" = 200 ] || { CONDITION="/healthz returned $out"; return 1; }
-  out=$(curl -sS -o "$BODY" --max-time 10 -w '%{http_code} %{num_redirects}' "$BASE/login" 2>/dev/null) \
+  out=$(curl -sS -o "$BODY" --max-time 10 -w '%{http_code}' "$BASE/login" 2>/dev/null) \
     || { CONDITION="/login did not answer"; return 1; }
-  code=${out% *}; redir=${out#* }
-  [ "$code" = 200 ] || { CONDITION="/login returned $code"; return 1; }
-  [ "$redir" = 0 ] || { CONDITION="/login redirected ($redir hop(s))"; return 1; }
+  # 302 included: curl is not following redirects, so any non-200 is the page
+  # not being served.
+  [ "$out" = 200 ] || { CONDITION="/login returned $out"; return 1; }
   if grep -Eqi 'maintenance|temporarily unavailable' "$BODY" 2>/dev/null; then
     CONDITION="/login served maintenance content"; return 1
   fi
@@ -120,17 +130,26 @@ for a in "$@"; do
   url=$a; prev=$a
 done
 case " $* " in
-  *" -d "*) [ "$(cat "$SHIM_NTFY")" = down ] && exit 7; exit 0 ;;
+  *" -d "*)
+    case "$(cat "$SHIM_NTFY")" in
+      down) exit 7 ;;
+      # A receiver answering an error is still a curl success (curl exits 0
+      # without -f): the probe must read the status, not the exit code. These
+      # two modes are that bug, pinned.
+      http500) printf 500; exit 0 ;;
+      http302) printf 302; exit 0 ;;
+    esac
+    printf 200; exit 0 ;;
 esac
 case "$url" in
   */healthz) [ "$mode" = healthz ] && { printf 503; exit 0; }; printf 200; exit 0 ;;
   */login)
     case "$mode" in
-      redirect) printf '302 1'; exit 0 ;;
-      maint)    printf '200 0'; printf '<h1>Scheduled maintenance</h1>\n' > "$out"; exit 0 ;;
-      notform)  printf '200 0'; printf '<h1>Interstitial</h1>\n' > "$out"; exit 0 ;;
+      redirect) printf '302'; exit 0 ;;
+      maint)    printf '200'; printf '<h1>Scheduled maintenance</h1>\n' > "$out"; exit 0 ;;
+      notform)  printf '200'; printf '<h1>Interstitial</h1>\n' > "$out"; exit 0 ;;
     esac
-    printf '200 0'
+    printf '200'
     printf '<form id="f"><input type="password" name="password"></form>\n' > "$out"
     exit 0 ;;
   *) [ "$mode" = tls ] && exit 35; exit 0 ;;
@@ -196,6 +215,41 @@ SHIM
   run_case ok ok;        chk "the armed recovery is sent once"            0 0 10 1
   run_case ok ok;        chk "the recovery is not sent twice"             0 0 10 0
 
+  # A 4xx/5xx from the receiver is not a delivery: the alert must stay armed
+  # and the next tick must retry it. State reset so the numbers read as one
+  # story.
+  rm -f "$d/state.json"
+  run_case tls http500;  chk "receiver 500: first failure is still grace" 0 1 0 0
+  run_case tls http500;  chk "receiver 500: the page was not delivered"   1 2 0 1
+  run_case tls http302;  chk "receiver 302: a redirect is not a delivery" 1 3 0 1
+  run_case tls ok;       chk "receiver 200: the retry lands and arms"     1 4 1 1
+  run_case ok http500;   chk "receiver 500: recovery stays armed"         0 0 1 1
+  run_case ok ok;        chk "receiver 200: recovery is sent once"        0 0 2 1
+  run_case ok ok;        chk "no duplicate recovery"                      0 0 2 0
+
+  # Overlap: while another run holds the state lock, a second invocation must
+  # wait rather than race the write.
+  (
+    exec 9>"$d/state.json.lock"; flock -x 9; sleep 2
+  ) &
+  HOLDER=$!
+  sleep 0.3
+  printf 'ok' > "$d/mode"; printf 'ok' > "$d/ntfy"
+  T0=$(date +%s%N)
+  PATH="$d/bin:$PATH" SHIM_MODE="$d/mode" SHIM_NTFY="$d/ntfy" SHIM_LOG="$d/calls.log" \
+    PROBE_BASE_URL="https://probe.invalid" PROBE_NTFY_URL_FILE="$d/ntfy_url" \
+    "$self" --state "$d/state.json" >/dev/null 2>&1
+  RC=$?
+  T1=$(date +%s%N)
+  wait "$HOLDER" 2>/dev/null
+  WAIT_MS=$(( (T1 - T0) / 1000000 ))
+  if [ "$RC" = 0 ] && [ "$WAIT_MS" -ge 1500 ]; then
+    echo "  ok  a second run waits for the state lock (${WAIT_MS}ms)"
+  else
+    echo "FAIL  state lock: rc=$RC waited=${WAIT_MS}ms (want rc=0, >=1500ms)"
+    fails=$((fails + 1))
+  fi
+
   printf 'ok' > "$d/mode"
   "$self" --state >/dev/null 2>&1
   RC=$?
@@ -256,6 +310,13 @@ fi
 
 BODY=$(mktemp) || exit 2
 trap 'rm -f "$BODY"' EXIT
+
+# One state writer. The 60s timer and the cron fallback (or a hand-run) can
+# overlap; two readers would both page and the later write would resurrect a
+# stale streak. Wait for the lock instead of skipping the check.
+mkdir -p "$(dirname "$STATE")" || { echo "probe: cannot create $(dirname "$STATE")" >&2; exit 2; }
+exec 9>"$STATE.lock" || { echo "probe: cannot open the state lock" >&2; exit 2; }
+flock -w 60 9 || { echo "probe: another run held the state lock for 60s" >&2; exit 2; }
 
 read_state
 if probe_once; then

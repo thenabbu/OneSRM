@@ -396,10 +396,14 @@ def t_obs_fragment():
     assert re.search(r"^networks:\n  node:\n    external: true", frag, re.M), \
         "network `node` must be declared external (attach, never create/delete)"
     assert re.search(r"^      - node$", frag, re.M), "services must attach to the `node` network"
-    # secret mounts are file paths only: three mounts, each read-only
-    mounts = [ln.strip() for ln in frag.splitlines() if ln.strip().startswith("- ./obs/secrets/")]
-    assert len(mounts) == 3, f"expected 3 secret mounts, found {mounts}"
-    assert all(m.endswith(":ro") for m in mounts), f"secret mount not read-only: {mounts}"
+    # secrets are paths only, all read-only: two single files plus the
+    # alertmanager secrets DIRECTORY. The directory mount is what lets a new
+    # url_file secret exist without a compose edit — the bug this pins.
+    files = [ln.strip() for ln in frag.splitlines() if ln.strip().startswith("- ./obs/secrets/")]
+    assert len(files) == 2, f"expected 2 single-file secret mounts, found {files}"
+    assert all(m.endswith(":ro") for m in files), f"secret mount not read-only: {files}"
+    assert "- ./obs/secrets:/etc/alertmanager/secrets:ro" in frag, \
+        "alertmanager must mount obs/secrets as a directory"
     assert "ntfy.sh/" not in frag, "ntfy topic committed in the fragment"
     assert not re.search(r"(?i)(password|passwd|secret|token)[a-z_]*\s*[:=]\s*(?![/$])\S{16,}", frag), \
         "fragment looks like it carries a literal secret value"
@@ -495,6 +499,13 @@ def t_public_probe():
         f"probe --selftest failed ({r.returncode}): "
         f"{(r.stdout or r.stderr)[-800:]}")
     assert "all cases passed" in r.stdout, r.stdout[-400:]
+    # Both fixes must stay covered, or a later edit silently drops them: an
+    # error status from the topic is not a delivery, and overlapping ticks
+    # take turns instead of racing the state file.
+    assert "receiver 500: the page was not delivered" in r.stdout, \
+        "the probe selftest lost the receiver-error case"
+    assert "a second run waits for the state lock" in r.stdout, \
+        "the probe selftest lost the state-lock case"
     # the probe must never be installed on the host it watches
     assert "never on oclab" in rd(rel), "the script must say it runs off-box"
 
@@ -518,17 +529,20 @@ def t_public_probe():
 # ── 17. Watchdog rule: always firing, isolated, no `for:` ────────────────
 def t_watchdog_rule():
     rules = ops_rd("prometheus/rules/onesrm.yml")
-    assert "alert: OneSRMWatchdog" in rules, "no Watchdog rule"
+    # The rule NAME is the emitted alertname: Prometheus overrides any
+    # alertname given in labels (live-proved — the v0.34.1 run fired
+    # alertname=OneSRMWatchdog and the route never matched). So the rule is
+    # named what the route matches.
+    assert "alert: Watchdog" in rules, "no Watchdog rule"
     assert "expr: vector(1)" in rules, "the Watchdog must be unconditionally true"
-    assert re.search(r"^\s*alertname:\s*Watchdog\s*$", rules, re.M), \
-        "the emitted alertname must be Watchdog (what the route matches)"
+    assert not re.search(r"^\s*alertname:\s*", rules, re.M), \
+        "a labels.alertname is a no-op: Prometheus overrides it with the rule name"
     assert re.search(r"^\s*severity:\s*heartbeat\s*$", rules, re.M), "no heartbeat label"
-    tail = rules.split("alert: OneSRMWatchdog", 1)[1].split("- alert:", 1)[0]
+    tail = rules.split("alert: Watchdog", 1)[1].split("- alert:", 1)[0]
     assert "for:" not in tail, \
         "the Watchdog must not wait: a delay is silence the heartbeat cannot explain"
     test = ops_rd("prometheus/rules/onesrm.test.yml")
-    assert "alertname: OneSRMWatchdog" in test, "no promtool case selects the rule"
-    assert "alertname: Watchdog" in test, "the emitted alertname is not asserted"
+    assert "alertname: Watchdog" in test, "no promtool case selects the rule"
 
 
 # ── 18. heartbeat route: one alert only, exact-multiple repeat ───────────
@@ -571,8 +585,76 @@ def t_heartbeat_route():
     ri = _field(r"repeat_interval:\s*(\S+)", item)
     gi = _field(r"group_interval:\s*(\S+)", item)
     assert _dur(ri) == 300, f"the heartbeat must beat every 5m (plan 5.1), got {ri}"
-    assert _dur(gi) > 0 and _dur(ri) % _dur(gi) == 0, (
+    # The re-send happens on a group_interval flush, so a 5m flush turned the
+    # beat into 10m (measured). One minute keeps it at 5-6m.
+    assert _dur(gi) <= 60, f"group_interval must be <= 1m or the beat doubles, got {gi}"
+    assert _dur(ri) % _dur(gi) == 0, (
         f"repeat_interval {ri} is not an exact multiple of group_interval {gi}")
+
+
+# ── 19. url_file secrets are readable through BOTH topologies' mounts ────
+def t_alertmanager_secret_mounts():
+    am = ops_rd("alertmanager/alertmanager.yml")
+    urls = re.findall(r"^\s*(?:-\s*)?url_file:\s*(\S+)\s*$", am, re.M)
+    assert len(urls) == 2, f"expected two url_file receivers, found {urls}"
+    for u in urls:
+        assert u.startswith("/etc/alertmanager/secrets/"), \
+            f"url_file {u} is outside the mounted secrets directory"
+    for rel, read in (("docker-compose.yml", ops_rd), (FRAGMENT_REL, oclab_rd)):
+        block = service_block(read(rel), "alertmanager")
+        assert re.search(r"^      - \./(?:obs/)?secrets:/etc/alertmanager/secrets:ro$",
+                         block, re.M), \
+            f"{rel}: alertmanager does not mount the secrets directory"
+        # A per-file mount is how watchdog_url stayed unreachable: the config
+        # named it and compose never mounted it.
+        assert not re.search(r"^      - \./(?:obs/)?secrets/(?:ntfy|watchdog)_url:", block, re.M), \
+            f"{rel}: a per-file url_file mount is back"
+
+
+# ── 20. obs-apply --check: the two heartbeat modes are explicit ──────────
+def t_heartbeat_check():
+    import tempfile
+    obs = tempfile.mkdtemp()
+    secrets = os.path.join(obs, "secrets")
+    os.makedirs(secrets)
+    with open(os.path.join(secrets, "ntfy_url"), "w", encoding="utf-8") as f:
+        f.write("https://ntfy.sh/fixture-app\n")
+    # docker stub: the render and the uid-65534 readability probe both pass;
+    # the real readability case is proved against the pinned image (runbook).
+    bindir = tempfile.mkdtemp()
+    stub = os.path.join(bindir, "docker")
+    with open(stub, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(stub, 0o755)
+    env = {**os.environ, "PATH": bindir + ":" + os.environ["PATH"], "OBS": obs,
+           "COMPOSE": os.path.join(REPO, "docker-compose.yml"),
+           "OVERLAY": os.path.join(REPO, "ops", "oclab", "obs", "docker-compose.obs.yml")}
+    script = os.path.join(REPO, "ops", "oclab", "onesrm-obs-apply.sh")
+
+    def run():
+        return subprocess.run(["bash", script, "--check"], capture_output=True,
+                              text=True, env=env, timeout=60)
+
+    r = run()
+    assert r.returncode == 0 and "heartbeat: DISABLED" in r.stdout, (r.stdout, r.stderr)
+
+    wd = os.path.join(secrets, "watchdog_url")
+    with open(wd, "w", encoding="utf-8") as f:
+        f.write("https://deadman.invalid/ping\n")
+    r = run()
+    assert r.returncode == 0 and "heartbeat: ENABLED" in r.stdout, (r.stdout, r.stderr)
+
+    for bad, why in (("not-a-url\n", "http(s) URL"), ("", "empty")):
+        with open(wd, "w", encoding="utf-8") as f:
+            f.write(bad)
+        r = run()
+        assert r.returncode == 1 and why in r.stderr, (bad, r.stdout, r.stderr)
+
+    # a directory is what docker leaves behind for a bind at a missing path
+    os.remove(wd)
+    os.makedirs(wd)
+    r = run()
+    assert r.returncode == 1 and "not a regular file" in r.stderr, (r.stdout, r.stderr)
 
 
 for name, fn in [
@@ -597,6 +679,8 @@ for name, fn in [
     ("public probe: bash -n, selftest, units, cron, runbook", t_public_probe),
     ("watchdog rule: always firing, isolated, no for:", t_watchdog_rule),
     ("heartbeat route: Watchdog only, exact-multiple repeat", t_heartbeat_route),
+    ("url_file secrets are visible in both compose topologies", t_alertmanager_secret_mounts),
+    ("obs-apply --check names the heartbeat mode and fails on a bad secret", t_heartbeat_check),
 ]:
     check(name, fn)
 

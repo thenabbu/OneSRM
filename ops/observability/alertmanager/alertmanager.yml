@@ -36,13 +36,19 @@ route:
     # the emitted alertname, and no other rule emits that name). 5m repeat on a
     # 5m group interval is the plan's starting five-minute beat, and a re-send
     # lands on a group tick instead of rounding to one: a single delayed
-    # delivery is a 10m gap, which the missed-ping service's grace tolerates
-    # before it pages. Documented in docs/runbook.md.
+    # delivery is a 10m gap, so the missed-ping service's grace must be longer
+    # than that (15m, which tolerates two missed beats and pages 15-20m after
+    # the last one). Documented in docs/runbook.md.
     - matchers: ['alertname="Watchdog"']
       receiver: heartbeat
       group_by: ["alertname"]
       group_wait: 10s
-      group_interval: 5m
+      # 1m, not the 5m repeat: Alertmanager re-sends on a group_interval flush
+      # and only when the repeat timer has already elapsed. Measured against
+      # v0.34.1 with 5m/5m: beats at 06:50:16 and 07:00:16 — ten minutes, not
+      # five. A 1m flush puts the re-send within a minute of the 5m repeat, so
+      # the beat is 5-6 minutes and a 15m grace still tolerates two misses.
+      group_interval: 1m
       repeat_interval: 5m
 
 receivers:
