@@ -417,7 +417,7 @@ label reaches any observability asset):
 | HTTP | `onesrm_http_requests_total`, `onesrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
 | Sync | `onesrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
 | SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
-| Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds` |
+| Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds`, `onesrm_push_tick_last_invocation_timestamp_seconds`, `onesrm_push_tick_items{state}`, `onesrm_push_reminders_claimed_total`, `onesrm_push_mode{mode}`, `onesrm_push_expected_mode{mode}`, `onesrm_push_mode_mismatch`, `onesrm_push_configured`, `onesrm_push_ready` |
 | Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
 | Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
 | Tabs | `onesrm_events_total{event="tab_view"}`, `onesrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
@@ -844,14 +844,41 @@ outside prober must not be able to fake scheduler liveness). The
 observability stack's `OneSRMPushTickStale` rule fires when the stamp goes
 >5 min stale for 5m sustained, and Alertmanager delivers it to ntfy — so the
 alarm lives OUTSIDE the process that fails, which was the whole point.
-Both the counter and the gauge are pinned by `tests/unit/test_push_tick.py`
-(27/27) and the rule is promtool-tested both ways.
+Both the counter and the gauges are pinned by `tests/unit/test_push_tick.py`
+(49 checks) and the rule is promtool-tested both ways.
 
 Live on oclab since 2026-11-27. The observability stack runs there, and a
 direct query of `onesrm_push_tick_last_success_timestamp_seconds` through
 the Prometheus container returned a fresh series, so the dead-man watches a
 real value rather than nothing. A stack-free alternative — an Uptime Kuma
 push monitor fed by the tick script — stays valid but is not needed.
+
+### Scheduling vs delivery (added 2026-12-14)
+
+The dead-man gauge answers "did a tick complete". Three more answers sit next
+to it, and the split matters when a reminder is missing:
+
+- `onesrm_push_tick_last_invocation_timestamp_seconds` — the scheduler reached
+  the app with a valid secret. Old invocation = the caller (cron, host, DNS,
+  secret) never arrived; a fresh invocation with an old last-success = the app
+  is being called but the tick keeps raising, so read the app log.
+- `onesrm_push_mode{mode}` / `onesrm_push_expected_mode{mode}` /
+  `onesrm_push_mode_mismatch` / `onesrm_push_configured` /
+  `onesrm_push_ready` — what the deployment is configured to do versus what
+  `PUSH_EXPECTED_MODE` says it should do. Set `PUSH_EXPECTED_MODE` (live,
+  dry-run, off) in `/docker/onesrm/.env`; unset means no expectation and no
+  mismatch series.
+- `onesrm_push_tick_items{state}` and `onesrm_push_reminders_claimed_total` —
+  the last completed tick's counts by disposition (due, claimed, sent, failed,
+  dead, held, audited, skipped_deadline, orphaned), and a claim counter that
+  counts one due reminder once even across retries and overlapping ticks.
+
+`sent` and `onesrm_push_send_total{outcome="ok"}` are provider acceptance
+(2xx from FCM/Apple/Mozilla), not device delivery; a `push_events` row of kind
+`receipt` is the only device proof, and only test pushes ask for one.
+`docs/push.md` carries the producer table. No alert rule changed here: the
+`OneSRMPushTickStale` threshold is untouched, and threshold redesign is a
+separate PR.
 
 ## Upgrade notes (accumulated)
 
