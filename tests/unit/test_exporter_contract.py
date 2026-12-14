@@ -5,7 +5,8 @@ opens no SQLite connection and records no statement, a DB outage leaves it at
 HTTP 200 with `onesrm_collector_ok 0` and the DB series ABSENT (never a zero
 that reads as measured data), and the collector itself never recreates a
 missing DB file (sqlite3.connect() would, which used to make /healthz answer
-200 again).
+200 again) or rewrites its journal mode — it samples through its own
+read-only open (db.connect_ro), not the application writer's connect().
 
 Offline: temp DATA_DIR, no server, no network. Runner style: check(name, fn)
 + dynamic TOTAL, copied from test_metrics.py.
@@ -14,6 +15,7 @@ import atexit
 import os
 import re
 import shutil
+import sqlite3
 import statistics
 import sys
 import tempfile
@@ -177,6 +179,189 @@ def t_recovery():
     assert float(size[0].rsplit(" ", 1)[1]) > 0, f"db_size must be non-zero: {size[0]}"
 
 
+# ── the sampler's OWN read-only open ─────────────────────────────────────
+# The sampler used to reach the DB through db.connect(), which creates a
+# missing file and sets journal_mode on every open. These pin the replacement:
+# a genuine read-only open, no isfile()-then-open race, no immutable=1.
+
+def _probe_fixture(name, mode=None):
+    """A committed DB with a marker table at TMP/name, in `mode`. Returns
+    (path, OPEN writer) so a live-WAL check really has a live writer."""
+    p = os.path.join(TMP, name)
+    w = sqlite3.connect(p, isolation_level=None)
+    if mode:
+        got = w.execute(f"PRAGMA journal_mode={mode}").fetchone()[0]
+        assert got == mode, f"fixture could not enter {mode} mode (got {got})"
+    w.execute("CREATE TABLE probe (n INTEGER)")
+    w.execute("INSERT INTO probe VALUES (1)")
+    return p, w
+
+
+def t_ro_open_never_creates_the_file():
+    p = os.path.join(TMP, "absent.db")
+    try:
+        D.connect_ro(p)
+    except sqlite3.OperationalError:
+        pass
+    else:
+        raise AssertionError("connect_ro() opened a nonexistent file")
+    assert not os.path.exists(p), "connect_ro() created the DB file"
+
+
+def t_ro_open_reads_live_wal_not_immutable():
+    p, w = _probe_fixture("live-wal.db", "wal")
+    c = D.connect_ro(p)
+    try:
+        assert [r["n"] for r in c.execute("SELECT n FROM probe")] == [1]
+        assert isinstance(c.execute("SELECT n FROM probe").fetchone(), sqlite3.Row), \
+            "read-only open lost the sqlite3.Row row contract"
+        w.execute("INSERT INTO probe VALUES (2)")     # committed AFTER the open
+        w.execute("BEGIN")
+        w.execute("INSERT INTO probe VALUES (99)")    # in flight, never committed
+        rows = [r["n"] for r in c.execute("SELECT n FROM probe")]
+        w.execute("ROLLBACK")
+    finally:
+        c.close()
+        w.close()
+    assert rows == [1, 2], \
+        f"read-only open must see committed WAL rows only (immutable=1 hides them): {rows}"
+
+
+def t_ro_open_keeps_every_supported_journal_mode():
+    # SQLite persists only "rollback vs wal" in the header: delete, truncate and
+    # persist all report as `delete` on a NEW connection (they differ in how the
+    # journal FILE is handled, which is per-connection state). So the mode that
+    # a sampler can actually corrupt is wal, and that is the one asserted.
+    for mode in ("delete", "truncate", "persist", "wal"):
+        p, w = _probe_fixture(f"mode-{mode}.db", mode)
+        try:
+            c = D.connect_ro(p)
+            try:
+                assert [r["n"] for r in c.execute("SELECT n FROM probe")] == [1], mode
+            finally:
+                c.close()
+        finally:
+            w.close()
+        assert not os.path.exists(p + "-wal"), \
+            f"the read-only open converted the {mode} DB to WAL"
+        fresh = sqlite3.connect(p)
+        try:
+            assert fresh.execute("PRAGMA journal_mode").fetchone()[0] == \
+                ("wal" if mode == "wal" else "delete"), mode
+        finally:
+            fresh.close()
+
+
+def t_sample_does_not_convert_a_live_wal_db():
+    # Same fixture the sampler really reads (full schema), left in WAL mode:
+    # db.connect() would run PRAGMA journal_mode=delete and take the live DB
+    # back to a rollback journal.
+    p = os.path.join(TMP, "sample-mode.db")
+    shutil.copy2(A.DB_PATH, p)
+    w = sqlite3.connect(p, isolation_level=None)
+    assert w.execute("PRAGMA journal_mode=wal").fetchone()[0] == "wal"
+    w.close()
+    old = A.DB_PATH
+    A.DB_PATH = p
+    try:
+        snap = O.sample_now()
+    finally:
+        A.DB_PATH = old
+    fresh = sqlite3.connect(p)
+    try:
+        active = fresh.execute("PRAGMA journal_mode").fetchone()[0]
+    finally:
+        fresh.close()
+    assert snap["ok"] is True, snap
+    assert active == "wal", f"the sampler converted the live DB to {active!r} mode"
+
+
+def t_busy_db_fails_the_sample_not_the_scrape():
+    p = os.path.join(TMP, "busy.db")
+    shutil.copy2(A.DB_PATH, p)
+    w = sqlite3.connect(p, isolation_level=None)
+    w.execute("PRAGMA journal_mode=delete")
+    w.execute("BEGIN EXCLUSIVE")          # no reader gets in for the whole block
+    old = A.DB_PATH
+    A.DB_PATH = p
+    t0 = time.monotonic()
+    try:
+        snap = O.sample_now()
+    finally:
+        A.DB_PATH = old
+        w.execute("ROLLBACK")
+        w.close()
+    waited = time.monotonic() - t0
+    assert snap["ok"] is False, "an exclusively locked DB must fail the sample"
+    assert waited >= O.COLLECTOR_TIMEOUT_S * 0.9, \
+        f"the sample gave up after {waited:.2f}s — the short busy wait is gone"
+    code, body = scrape()
+    assert code == 200, f"a busy DB must not fail the scrape, got {code}"
+    assert 'onesrm_collector_ok{collector="db"} 0' in body, body[:400]
+    assert "onesrm_db_size_bytes " not in body, \
+        "a busy sample must drop the DB series, never publish a stale/zero one"
+
+
+def t_vanished_db_between_select_and_open():
+    dbpath = A.DB_PATH
+    away = os.path.join(TMP, "race-moved.db")
+    if os.path.exists(away):
+        os.remove(away)
+    good = O.sample_now()
+    assert good["ok"] is True, good
+    orig = sqlite3.connect
+
+    def racing_connect(*a, **k):
+        if os.path.exists(dbpath):
+            os.rename(dbpath, away)     # the file vanishes between selection and open
+        return orig(*a, **k)
+
+    sqlite3.connect = racing_connect
+    try:
+        bad = O.sample_now()
+        recreated = os.path.exists(dbpath)
+    finally:
+        sqlite3.connect = orig
+        if os.path.exists(away) and not os.path.exists(dbpath):
+            os.rename(away, dbpath)
+    assert bad["ok"] is False, "a vanished DB must fail the sample"
+    assert bad["last_success"] == good["last_success"], \
+        "a failed sample moved (or cleared) the last-success stamp"
+    assert not recreated, "the sampler RECREATED the DB file it could not open"
+    code, body = scrape()
+    assert code == 200, code
+    assert 'onesrm_collector_ok{collector="db"} 0' in body, body[:400]
+    assert "onesrm_db_size_bytes " not in body, "a failed sample kept publishing DB values"
+    # recovered: the same snapshot contract, with an EXACT new stamp
+    time.sleep(0.01)
+    after = O.sample_now()
+    assert after["ok"] is True, after
+    assert after["last_success"] > bad["last_success"], "recovery must advance last_success"
+    code, body = scrape()
+    assert code == 200, code
+    line = [ln for ln in body.splitlines()
+            if ln.startswith("onesrm_collector_last_success_timestamp_seconds{")]
+    assert line, "recovered scrape lost the last-success series"
+    assert float(line[0].rsplit(" ", 1)[1]) == after["last_success"], line
+
+
+def t_a_scrape_never_reaches_sqlite():
+    O.sample_now()                        # warm snapshot: there is something to render
+    orig = sqlite3.connect
+
+    def no_sqlite(*a, **k):
+        raise AssertionError("a scrape opened SQLite")
+
+    sqlite3.connect = no_sqlite
+    try:
+        code, body = scrape()
+    finally:
+        sqlite3.connect = orig
+    assert code == 200, code
+    assert "onesrm_db_size_bytes " in body, \
+        "a warm scrape must render its snapshot with SQLite stubbed out"
+
+
 # ── concurrency: 4 producers + a render in flight stays coherent ────────
 _LINE = re.compile(r"^[a-zA-Z_:][a-zA-Z0-9_:]*\{[^}]*\}|^[a-zA-Z_:][a-zA-Z0-9_:]*")
 
@@ -262,6 +447,13 @@ for name, fn in [
     ("a scrape does not run sweep_idle_visits", t_scrape_has_no_side_effects),
     ("DB gone: 200, collector_ok 0, last_success frozen, no DB series, no file", t_honest_failure),
     ("recovery: collector_ok 1, db_size present and non-zero", t_recovery),
+    ("ro open: a missing file is an error, never a created DB", t_ro_open_never_creates_the_file),
+    ("ro open: committed live WAL rows visible, in-flight row invisible", t_ro_open_reads_live_wal_not_immutable),
+    ("ro open: works in delete/truncate/persist/wal and keeps the mode", t_ro_open_keeps_every_supported_journal_mode),
+    ("sampler: a good sample does not convert a live WAL DB", t_sample_does_not_convert_a_live_wal_db),
+    ("busy DB: short wait, sample fails, scrape 200 with DB series absent", t_busy_db_fails_the_sample_not_the_scrape),
+    ("DB vanishes between selection and open: no file recreated, stamp frozen", t_vanished_db_between_select_and_open),
+    ("a scrape never reaches SQLite (sqlite3.connect stubbed to raise)", t_a_scrape_never_reaches_sqlite),
     ("4 producers + render: parses, buckets non-decreasing", t_concurrent_render_is_coherent),
     ("a label with a quote and a backslash round-trips escaped", t_label_escaping),
     ("perf: warm scrape median < 100ms (numbers printed)", t_scrape_perf),

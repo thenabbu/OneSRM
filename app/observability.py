@@ -18,6 +18,7 @@ from flask import request
 from . import db as dbmod
 from . import metrics
 from .db import ping
+from .faculty import store as faculty_store
 from .logging_setup import log_with_kv
 
 log_http = logging.getLogger("onesrm.http")
@@ -267,15 +268,15 @@ _LAST_SCRAPE = {"size": 0.0}
 
 
 def _sample_db():
-    """Every DB-derived value over ONE connection. Raises when unreadable."""
-    path = dbmod._db_path()
-    # sqlite3.connect() CREATES an empty file at a missing path. The collector
-    # must never do that: the empty file then makes /healthz answer 200 again
-    # and the outage this exporter exists to report disappears.
-    if not os.path.isfile(path):
-        raise FileNotFoundError(path)
+    """Every DB-derived value over ONE read-only connection. Raises when the DB
+    is unreadable."""
+    # connect() is for writers: it CREATES a missing file (which hides the
+    # outage this exporter exists to report) and sets journal_mode on every
+    # open. A sampler must do neither, so it opens read-only — that is what
+    # makes the vanished-before-open race safe, with no isfile() pre-check
+    # (checking then opening was itself the race).
     with dbmod.suppress_query_metrics():
-        c = dbmod.connect(timeout=COLLECTOR_TIMEOUT_S)
+        c = dbmod.connect_ro(timeout=COLLECTOR_TIMEOUT_S)
         try:
             values = {name: float(fn(c)) for name, fn in _DB_GAUGES}
             family = _activity_by_hour(c)
@@ -737,6 +738,11 @@ _DB_GAUGES = (
     ("onesrm_users_returning_24h", _returning_users_24h),
     ("onesrm_last_sync_age_seconds", _last_sync_age_seconds),
     ("onesrm_last_usage_event_age_seconds", _last_usage_event_age),
+    # The shared faculty mirror is the one dataset that is NOT per-student, so
+    # its coverage answers a question no user table can: how much of the
+    # directory has a detail page behind it. No name, slug or phone leaves the
+    # DB — one ratio.
+    ("onesrm_faculty_detail_coverage_ratio", faculty_store.coverage),
 )
 for _name, _fn in _DB_GAUGES:
     metrics.gauge(_name, lambda _n=_name: _snap_value(_n))
