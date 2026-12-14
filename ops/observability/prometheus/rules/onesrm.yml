@@ -138,10 +138,17 @@ groups:
       - alert: OneSRMCollectorNeverSampled
         # The other cold-start case: the sampler never produced a single
         # sample, so BOTH collector series are absent and ok/ok=1 rules have
-        # nothing to fire on. Gated on up==1 so an app outage is not
-        # double-reported as a sampler fault. 15m = 45 missed 20s intervals.
+        # nothing to fire on. Two gates, both required: the exporter must be
+        # PRESENT (`onesrm_scrape_size_bytes` is registered unconditionally in
+        # the same build as the sampler, so an app image that predates the
+        # sampler exports nothing and must not page for a feature it does not
+        # have — measured on activation against v3.3.1), and the app must be up
+        # so an outage is not double-reported as a sampler fault.
+        # 15m = 45 missed 20s intervals.
         expr: |
           absent(onesrm_collector_ok{env="prod"})
+            and on ()
+          (count(onesrm_scrape_size_bytes{env="prod"}) > 0)
             and on ()
           (count(up{job="onesrm", env="prod"} == 1) > 0)
         for: 15m
