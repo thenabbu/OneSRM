@@ -145,9 +145,14 @@ def download_helper_zip():
     label = "-".join(x for x in ((subject.get("code") or subject.get("name") or ""),
                                  (group or "")) if x)
     label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-")[:60] or "helper"
-    resp = Response(service.zip_iter(entries), mimetype="application/zip")
+    job = service.ZipJob(src)
+    resp = Response(service.zip_iter(entries, job), mimetype="application/zip")
     resp.headers["Content-Disposition"] = f'attachment; filename="{label}.zip"'
     resp.headers["Cache-Control"] = "no-store"
+    # The WSGI server closes the response when the client disconnects — even
+    # before the first byte — and that close is the only reliable cancel signal
+    # for a generator that never started.
+    resp.call_on_close(job.cancel)
     return resp
 
 
