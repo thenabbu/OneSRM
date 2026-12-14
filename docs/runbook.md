@@ -510,7 +510,7 @@ defaults; `CANARY_BASE`/`CANARY_MINT`/`CANARY_CHECK`/`CANARY_DROP` override
 each leg — that is also how its unit test runs offline.)
 
 **`GET /internal/metrics`** — Prometheus text exposition of everything the app
-measures, in eleven groups; no PII in any label (verified by
+measures, grouped by what it answers; no PII in any label (verified by
 `tests/unit/test_observability_assets.py`, which asserts no netid/user/ip
 label reaches any observability asset):
 
@@ -529,6 +529,8 @@ label reaches any observability asset):
 | Product | `onesrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
 | Visits & items | `onesrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `onesrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
 | Storage & freshness | `onesrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `onesrm_last_sync_age_seconds`, `onesrm_last_usage_event_age_seconds` |
+| Served freshness | `onesrm_feature_responses_total{feature,freshness}` (fresh / stale / missing / valid_empty / unknown) and `onesrm_fallback_served_total{feature,source}` (portal / scope) — one pair per feature per render, dated by the payload's own clock (`feature_clocks_json`, `scope_json[op].ts`, `tt_fetched_at`), so a sync that KEEPS stored data cannot green it. `valid_empty` is a recognized zero that is still young; once it ages past the TTL it reports `stale` |
+| SCOPE runs | `onesrm_scope_result_total{result}` (committed / partial / cache / disabled / aborted / auth / transport / decode — one per run, at the blob write) and `onesrm_scope_breakup_result_total{result}` for the mark-breakup pass, which is never folded into the run |
 | Process | `onesrm_process_rss_bytes`, `onesrm_process_threads` |
 
 Guarded by the `X-Metrics-Token` header matching `METRICS_SECRET`; **unset =

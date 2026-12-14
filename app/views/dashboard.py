@@ -244,54 +244,44 @@ def _feature_freshness():
     return ff
 
 
-def _anchor_ts(period):
-    """Epoch of the attendance period anchor ('MMM / YYYY' or similar), 0 when
-    unreadable. The anchor moves when the portal's month rolls over, so it is the
-    honest timestamp for attendance that a hot sync re-writes wholesale."""
-    import calendar
-    import re as _re
-    m = _re.search(r"([A-Za-z]{3,})\s*[/-]?\s*(\d{4})", str(period or ""))
-    if not m:
-        return 0
-    try:
-        mon = time.strptime(m.group(1)[:3], "%b").tm_mon
-        return int(calendar.timegm((int(m.group(2)), mon, 1, 0, 0, 0)))
-    except (ValueError, OverflowError):
-        return 0
-
-
-def _record_served(netid, row, data, last_epoch):
+def _record_served(row, data):
     """One observation per feature for what panel_data() served this render.
 
-    Reads only what the render already read: the users row (portal columns +
-    scope_json), the parsed attendance, and the timetable group's own stamp.
-    No extra query, no network, and every freshness comes from a timestamp the
-    durable payload already carries.
+    Reads only what the render already read: the users row (portal columns,
+    their per-feature clocks and scope_json), the parsed attendance, and the
+    timetable group's own stamp. No extra query, no network, and every
+    freshness comes from a clock the durable payload actually carries.
+
+    `last_fetch` is deliberately NOT a clock here: it is the sync's commit
+    time, so a sync that kept stored marks would green them. The attendance
+    `period` is not one either - it is the portal's REPORTING period (which
+    month those hours cover), not when we fetched them.
     """
     from .. import feature_freshness as ff
     scope_blob = _jload(row["scope_json"] if row else None, {})
+    clocks = _jload(row["feature_clocks_json"] if row else None, {})
     # attendance: the portal column is the served source; SCOPE's hourwise
-    # detail is a separate section, not a replacement. `period` is the portal's
-    # own anchor for that month's hours, `last_fetch` the commit time.
-    att_ts = _anchor_ts(data.get("period")) or last_epoch
+    # detail is a separate section, not a replacement.
     ff.record("attendance",
-              ff.label(att_ts, ff.ATTENDANCE_TTL_S) if data.get("courses") else "missing")
+              ff.label(ff.clock(clocks, "attendance_json"), ff.ATTENDANCE_TTL_S)
+              if data.get("courses") else "missing")
     # marks: portal wins whenever it has rows; SCOPE only when it has none
     if _jload(row["marks_json"] if row else None, []):
-        ff.record("marks", ff.label(last_epoch, ff.MARKS_TTL_S))
+        ff.record("marks", ff.label(ff.clock(clocks, "marks_json"), ff.MARKS_TTL_S))
     else:
         from .marks import scope_marks_freshness
         ff.record("marks", scope_marks_freshness(scope_blob), source="scope")
-    # timetable: the group's official grid, SCOPE only when the portal has none
+    # timetable: the group's official grid, SCOPE only when the portal has none.
+    # The backup renders from getTimetableGrid alone (the legend is an optional
+    # name lookup), so the grid is the only op that gates the label.
     gk = _group_key(_jload(row["personal_details_json"] if row else None, {})) if row else None
     from ..db import tt_fetched_at
     tt_ts = tt_fetched_at(gk) if gk else None
+    scope_tt = ff.op_ts(scope_blob, ("getTimetableGrid",))
     if tt_ts:
         ff.record("timetable", ff.label(tt_ts, ff.TIMETABLE_TTL_S))
-    elif ff.op_ts(scope_blob, ("getTimetableGrid", "getTimetableLegend")):
-        ff.record("timetable",
-                  ff.label(ff.op_ts(scope_blob, ("getTimetableGrid", "getTimetableLegend")),
-                           ff.TIMETABLE_TTL_S), source="scope")
+    elif scope_tt:
+        ff.record("timetable", ff.label(scope_tt, ff.TIMETABLE_TTL_S), source="scope")
     else:
         ff.record("timetable", "missing")
 
@@ -451,7 +441,7 @@ def panel_data(netid, active_panel="dashboard", shell_mode=False):
     # and the /api/<panel> feeds both read this model). The shell blanks the
     # model (sheet is_shell), so it is skipped: it served no data.
     if not (row is None and not netid) and not shell_mode:
-        _record_served(netid, row, data, last_epoch)
+        _record_served(row, data)
 
     hours_old = int((time.time() - last_epoch) / 3600) if last_epoch else None
     # CL / CLASS IN CHARGE is kept: it is real portal attendance — its hours
@@ -519,9 +509,12 @@ def panel_data(netid, active_panel="dashboard", shell_mode=False):
         # What the fees tab actually served: a recognized zero-dues page is
         # valid_empty, a gated tab is missing (app/views/fees.fees_freshness).
         from .fees import fees_freshness
-        _feature_freshness().record("fees",
-                                    fees_freshness(_jload(srow["scope_json"] if srow else None, {}),
-                                                   portal_fees, fees))
+        clocks = _jload(row["feature_clocks_json"] if row else None, {})
+        _feature_freshness().record(
+            "fees",
+            fees_freshness(_jload(srow["scope_json"] if srow else None, {}),
+                           portal_fees, fees,
+                           portal_ts=_feature_freshness().clock(clocks, "portal_fees_json")))
 
     # End-sem schedule card (official iden=126 table primary, scribe probe as
     # fallback; None -> card hidden). Rows are kept: _exam_stop needs the raw

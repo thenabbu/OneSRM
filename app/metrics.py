@@ -112,7 +112,6 @@ _HELP = {
     "onesrm_scope_breakup_result_total": "SCOPE mark-breakup pass by result, separate from the marks payload.",
     "onesrm_feature_responses_total": "Feature data served, by feature and freshness.",
     "onesrm_fallback_served_total": "Feature data served, by feature and source.",
-    "onesrm_refresh_total": "Accepted refresh attempts by feature group and terminal outcome.",
     "onesrm_scrape_lock_rejections_total": "Refused concurrent scrapes by operation.",
     "onesrm_sync_cached_total": "Syncs answered from the cached sync result.",
     "onesrm_sync_joined_total": "Syncs parked on an in-flight sync instead of starting one.",
