@@ -164,6 +164,8 @@ _HELP = {
     "onesrm_user_db_bytes": "Users by stored-row size (cumulative buckets).",
     "onesrm_collector_ok": "Collector health: 1 = last sample succeeded, 0 = failed.",
     "onesrm_collector_last_success_timestamp_seconds": "Unix time of the collector's last successful sample.",
+    "onesrm_faculty_refresh_total": "Faculty mirror refresh outcomes by stage: attempt, rejected, committed or failed.",
+    "onesrm_faculty_detail_coverage_ratio": "Share of present faculty rows whose freshness clock is backed by a stored profile.",
 }
 
 
