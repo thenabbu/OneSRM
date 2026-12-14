@@ -24,7 +24,9 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import unquote
 
+from .. import metrics
 from ..db import _read, group_id, group_subjects, transaction
+from ..logging_setup import log_with_kv
 from . import dspace, http, thehelpers
 from .base import title_case
 from .search import rank
@@ -39,6 +41,7 @@ ERROR_TTL = 5 * 60           # an upstream failure is retried in minutes
 SOURCES = ("dspace", "thehelpers")
 BUNDLE_LIMIT = 120           # a subject's whole file set is ~90; stop there
 ZIP_WORKERS = 8              # downloads in flight while the zip is written
+ZIP_QUEUE = 32               # chunks buffered between the pump and the client
 MAX_DOWNLOAD = 64 * 1024 * 1024
 _UNSAFE = re.compile(r"[^\w\-. ()]+")
 _ADAPTERS = {"dspace": dspace, "thehelpers": thehelpers}
@@ -384,12 +387,16 @@ def _filename(title, url, kind):
     return base[:120]
 
 
-def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT):
+def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT, stale=None):
     """[(member_name, url)] for one card of a subject, ready to zip.
 
     Reads the `direct` URL attached at fetch time, so building an archive costs
     no extra requests. `source` and `group_key` narrow it to one card: a whole
     subject measured ~297 MB, one card is 1-60 MB.
+
+    `stale`, when given a list, receives every source whose payload was past its
+    TTL and still contributed a member: an archive built out of an expired cache
+    must not report itself as fresh.
     """
     out, seen = [], set()
     for payload in subject_payloads(subject, kick=False):
@@ -413,6 +420,8 @@ def bundle(subject, source=None, group_key=None, limit=BUNDLE_LIMIT):
                     n += 1
                 seen.add(name.lower())
                 out.append((name, url))
+                if stale is not None and payload.get("stale") and src not in stale:
+                    stale.append(src)
                 if len(out) >= limit:
                     return out
     return out
@@ -439,68 +448,187 @@ def item_at(subject, source, group_key, index):
     return None
 
 
+class ZipJob:
+    """One archive's shared state: cancellation, counters, terminal signal.
+
+    The WSGI server closes the response when the client goes away, and that
+    close is wired to `cancel()`. Three things then have to hold, and each one
+    has a trap: no NEW download may start (checked before every submit), a
+    producer blocked on a FULL queue must be released (`put` gives up, where a
+    plain Queue.put parked the thread forever), and a worker already blocked
+    upstream can only unwind on its own — the pump therefore joins its
+    executor before it signals, bounded by the same 45 s fetch timeout the
+    download always had.
+    """
+
+    def __init__(self, source=None, stale=False):
+        # `source` is a CLOSED three-value vocabulary: the two providers, or
+        # "all" when the archive spans both. prometheus_client allows one label
+        # set per metric name, so the label is always present and this is the
+        # only value ever invented; a host, URL or filename never becomes one.
+        self.source = source if source in SOURCES else "all"
+        # `cache` says whether any contributing payload was past its TTL: the
+        # member URLs then came from an expired cache, which is the difference
+        # between "the origin dropped files" and "we cached dead links".
+        self.stale = bool(stale)
+        self.q = queue.Queue(maxsize=ZIP_QUEUE)
+        self.cancelled = threading.Event()
+        self.done = threading.Event()   # the pump thread has exited
+        self.planned = 0                # members the pump took responsibility for
+        self.wrote = 0                  # members written into the archive
+        self.skipped = 0                # members whose download 404'd or raised
+        self._outcome = None            # frozen by finish()
+        self._signalled = False
+        self._lock = threading.Lock()
+
+    def cancel(self):
+        self.cancelled.set()
+
+    def put(self, chunk):
+        """Queue one chunk; False once the client is gone.
+
+        The bounded queue is the memory bound, so the producer MUST block while
+        the reader is behind — and must stop blocking the moment the reader
+        stops existing. That is the whole difference between a cancelled
+        archive and a thread parked in Queue.put until the process restarts.
+        """
+        while not self.cancelled.is_set():
+            try:
+                self.q.put(chunk, timeout=0.2)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def _classify(self):
+        if self.cancelled.is_set():
+            return "cancelled"
+        if not self.planned:
+            return "empty"
+        if self.wrote == self.planned:
+            return "full"
+        return "partial" if self.wrote else "failed"
+
+    def outcome(self):
+        """The class this archive ends with, frozen as soon as it is signalled.
+
+        Freezing matters: the response's own close fires `cancel()` a moment
+        after the last chunk, and an archive that WAS delivered in full must not
+        be re-labelled cancelled by its own successful teardown.
+        """
+        return self._outcome or self._classify()
+
+    def finish(self):
+        """Emit this archive's ONE terminal signal: counts and a class, no names.
+
+        No URL, filename, query string or upstream message reaches the labels or
+        the log line — a Drive link carries the file id in its query and a
+        DSpace path carries the handle, so the counts are the only safe detail.
+        """
+        with self._lock:
+            if self._signalled:
+                return
+            self._outcome = self._classify()
+            self._signalled = True
+        cls = self._outcome
+        labels = {"source": self.source,
+                  "cache": "stale" if self.stale else "fresh"}
+        metrics.inc("onesrm_helper_zip_total", outcome=cls, **labels)
+        log_with_kv(log, logging.INFO, "helper zip finished", outcome=cls,
+                    members=self.planned, written=self.wrote,
+                    skipped=self.skipped, **labels)
+
+
 class _Sink(io.RawIOBase):
     """Write-only sink zipfile can stream into (it never seeks)."""
 
-    def __init__(self, q):
-        self._q = q
+    def __init__(self, job):
+        self._job = job
 
     def writable(self):
         return True
 
     def write(self, b):
-        self._q.put(bytes(b))
+        # Discarding AFTER a cancel is deliberate: the reader is gone, the
+        # archive can never be read, and letting zipfile finish its central
+        # directory is what lets the pump exit instead of raising mid-write.
+        self._job.put(bytes(b))
         return len(b)
 
 
-def zip_iter(entries):
-    """Yield the zip while it is built, one file at a time.
+def _member(item):
+    """Download one member. The URL never reaches the log: a Drive link carries
+    the file id in its query string and a DSpace path carries the handle."""
+    name, url = item
+    try:
+        return name, http.fetch(url, binary=True, timeout=45,
+                                max_bytes=MAX_DOWNLOAD)
+    except Exception as e:
+        log.debug("helper zip member failed: %s", type(e).__name__)
+        return name, None
+
+
+def _pump(entries, job):
+    """Fill the queue with one zip, writing members in submission order."""
+    try:
+        it = iter(entries)
+        with ThreadPoolExecutor(max_workers=ZIP_WORKERS) as ex:
+            window = deque()
+            for _ in range(ZIP_WORKERS):
+                if job.cancelled.is_set():
+                    break
+                nxt = next(it, None)
+                if not nxt:
+                    break
+                job.planned += 1
+                window.append(ex.submit(_member, nxt))
+            with zipfile.ZipFile(_Sink(job), "w", zipfile.ZIP_STORED) as z:
+                while window and not job.cancelled.is_set():
+                    name, data = window.popleft().result()
+                    if job.cancelled.is_set():
+                        break            # the client left: launch nothing more
+                    nxt = next(it, None)
+                    if nxt:
+                        job.planned += 1
+                        window.append(ex.submit(_member, nxt))
+                    if data:
+                        z.writestr(name, data)
+                        job.wrote += 1
+                    else:
+                        job.skipped += 1
+    except Exception as e:
+        log.warning("helper zip failed: %s", type(e).__name__)
+    finally:
+        job.put(None)      # releases the reader; instant once cancelled
+        job.finish()       # exactly one terminal signal, on every path
+        job.done.set()
+
+
+def zip_iter(entries, job):
+    """Start the archive producer and return its byte iterator.
 
     Streamed, not buffered: a 90-file subject is tens of MB and the box is
     small. ZIP_STORED because PDFs are already compressed — deflating them
     burns CPU for ~2% and makes the wait worse. Eight downloads run ahead of
     the writer so a slow origin (DSpace answers at ~20 KB/s) does not serialise
     the whole archive; writes stay in submission order for a stable member list.
+
+    The pump is already running when this returns, so an archive the client
+    abandons before the first byte still ends with one terminal signal. Closing
+    the iterator (the WSGI layer does that on disconnect) sets `cancelled`.
     """
-    q = queue.Queue(maxsize=32)
+    threading.Thread(target=_pump, args=(entries, job), daemon=True).start()
+    return _chunks(job)
 
-    def get(item):
-        name, url = item
-        try:
-            return name, http.fetch(url, binary=True, timeout=45,
-                                    max_bytes=MAX_DOWNLOAD)
-        except Exception as e:
-            log.warning("helper zip skipped %s: %s", url, e)
-            return name, None
 
-    def pump():
-        try:
-            it = iter(entries)
-            with ThreadPoolExecutor(max_workers=ZIP_WORKERS) as ex:
-                window = deque()
-                for _ in range(ZIP_WORKERS):
-                    nxt = next(it, None)
-                    if nxt:
-                        window.append(ex.submit(get, nxt))
-                with zipfile.ZipFile(_Sink(q), "w", zipfile.ZIP_STORED) as z:
-                    while window:
-                        name, data = window.popleft().result()
-                        nxt = next(it, None)
-                        if nxt:
-                            window.append(ex.submit(get, nxt))
-                        if data:
-                            z.writestr(name, data)
-        except Exception as e:
-            log.warning("helper zip failed: %s", e)
-        finally:
-            q.put(None)
-
-    threading.Thread(target=pump, daemon=True).start()
-    while True:
-        chunk = q.get()
-        if chunk is None:
-            return
-        yield chunk
+def _chunks(job):
+    try:
+        yield from iter(job.q.get, None)     # None is the pump's sentinel
+    except GeneratorExit:
+        # The reader abandoned the archive (the WSGI layer closes the iterator
+        # on disconnect). Falling off the end normally is NOT a cancel.
+        job.cancel()
+        raise
 
 
 def kick(netid, group_key):
