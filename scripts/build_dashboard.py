@@ -222,8 +222,8 @@ add(39, "User HTTP requests / min", "Matched status class. Health checks and int
 add(43, "User HTTP 5xx by route", "Matched route rule. Health checks and internal routes are excluded. " + COUNTS,
     [(increase("http_requests_total", "route", filters=f'status_class="5xx",{USER_ROUTES}'), "{{route}}")],
     links=[link("User-facing HTTP errors", "onesrmhttp5xxratiohigh")])
-add(56, "SCOPE call outcomes", "Transport errors mean a call did not receive a reply. "
-    "HTTP errors mean the endpoint answered with a fault. " + COUNTS,
+add(56, "SCOPE call outcomes", "The SDK reports HTTP failures, network failures and unusable "
+    "replies as transport_error. Use the app logs to identify the cause. " + COUNTS,
     [(increase("scope_calls_total", "outcome"), "{{outcome}}")])
 add(57, "SCOPE call latency p95", "Endpoint round-trip latency. Each point uses 15m of observations.",
     [(p95("scope_call_duration_seconds"), "SCOPE p95")], unit="s")
