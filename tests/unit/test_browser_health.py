@@ -43,6 +43,7 @@ os.environ.setdefault("SCOPE_FEATURES", "off")
 
 import app.app as A  # noqa: E402  (import boots create_app)
 from app import db, metrics  # noqa: E402
+from app import observability as OBS  # noqa: E402
 from app.config import _flag  # noqa: E402
 
 results = []
@@ -120,11 +121,11 @@ if "/api/health/sample" in rules:
     check("POST only", r.methods >= {"POST"} and "GET" not in r.methods,
           str(sorted(r.methods)))
 check("outcome vocabulary is exactly the four closed values",
-      A._HEALTH_OUTCOMES == {"ok", "boot-failed", "sw-update-failed", "offline"},
-      str(sorted(A._HEALTH_OUTCOMES)))
+      OBS._HEALTH_OUTCOMES == {"ok", "boot-failed", "sw-update-failed", "offline"},
+      str(sorted(OBS._HEALTH_OUTCOMES)))
 check("route vocabulary is the server's own _TAB_NAMES",
-      A._HEALTH_OUTCOMES and "dashboard" in A._TAB_NAMES)
-check("payload bound is small", A._MAX_HEALTH_BODY <= 512, str(A._MAX_HEALTH_BODY))
+      OBS._HEALTH_OUTCOMES and "dashboard" in A._TAB_NAMES)
+check("payload bound is small", OBS._MAX_HEALTH_BODY <= 512, str(OBS._MAX_HEALTH_BODY))
 check("app-wide body cap backs it up",
       A.app.config["MAX_CONTENT_LENGTH"] <= 16 * 1024)
 
@@ -171,7 +172,7 @@ check("garbage bodies are counted as drops, by reason",
 
 # ── sampling: each closed outcome is recordable exactly once ───────────────
 print("sampling")
-for outcome in sorted(A._HEALTH_OUTCOMES):
+for outcome in sorted(OBS._HEALTH_OUTCOMES):
     before = h(route="marks", outcome=outcome)
     r = post({"route": "marks", "outcome": outcome})
     check(f"'{outcome}' records one sample",
@@ -207,12 +208,12 @@ check("oversized body: 204 and no sample",
 check("oversized body: counted as a size drop",
       dropped("size") == d_before + 1, f"dropped(size)={dropped('size')}")
 check("payload bound is below the app-wide cap",
-      A._MAX_HEALTH_BODY < A.app.config["MAX_CONTENT_LENGTH"])
+      OBS._MAX_HEALTH_BODY < A.app.config["MAX_CONTENT_LENGTH"])
 
 # ── the rate window bounds a flood (duplicate suppression, server side) ────
 print("rate window")
-A._HEALTH_PER_WINDOW = 2           # make the window observable in a test
-A._health_window[0], A._health_window[1] = 0.0, 0
+OBS._HEALTH_PER_WINDOW = 2           # make the window observable in a test
+OBS._health_window[0], OBS._health_window[1] = 0.0, 0
 before, d_before = h(route="campus", outcome="ok"), dropped("rate")
 for _ in range(5):
     post({"route": "campus", "outcome": "ok"})
@@ -223,7 +224,7 @@ check("the rest are counted as rate drops",
 
 # ── bounded series: a hostile client cannot explode cardinality ───────────
 print("bounded series")
-allowed_routes, allowed_outcomes = A._TAB_NAMES, A._HEALTH_OUTCOMES
+allowed_routes, allowed_outcomes = A._TAB_NAMES, OBS._HEALTH_OUTCOMES
 reasons = {"size", "rate", "outcome", "route"}
 text = metrics.render()
 series = re.findall(r'^onesrm_browser_health_total\{([^}]*)\} ', text, re.M)
@@ -259,7 +260,7 @@ check("no raw URL or stack text in the payload contract",
                          "\n".join(re.findall(
                              r'^onesrm_browser_health_\w+\{([^}]*)\}', text, re.M)))))
 check("only the two closed fields exist in the payload shape",
-      A._MAX_HEALTH_BODY <= 256)
+      OBS._MAX_HEALTH_BODY <= 256)
 
 # ── the template stamp: absent when off, present and closed when on ───────
 print("template stamp")
