@@ -236,7 +236,11 @@ def _fetch_subject(source, subject):
     try:
         payload = _lookup(source, subject)
     except Exception as e:
-        log.warning("helper %s fetch failed: %s", source, e)
+        # an outage (5xx/DNS/timeout) and a client-side 4xx are different
+        # incidents; the URL and the origin's own error text are not logged
+        log_with_kv(log, logging.WARNING, "helper fetch failed", source=source,
+                    stage=getattr(e, "stage", "internal"),
+                    http=getattr(e, "status", 0), error=type(e).__name__)
         payload = _error_payload()
     if payload is None:
         return                    # dependency not ready — leave the key pending

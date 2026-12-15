@@ -38,7 +38,6 @@ from .db import (
 from .logging_setup import log_with_kv
 from .observability import _PUSH_TICK_LAST, _PUSH_TICK_LAST_INVOCATION, _PUSH_TICK_LAST_OK
 from .portal.parsers.common import _group_key
-from .reqctx import _client_ip
 from .views.attendance import _bare
 
 log = logging.getLogger("onesrm")
@@ -183,7 +182,7 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
             # the reminder the real send is still going to make)
             stats["audited"] += 1
             log_with_kv(log_push, logging.INFO, "push audit",
-                        mode=mode, netid=rem.sub.netid, code=rem.block.code,
+                        mode=mode, code=rem.block.code,
                         starts=rem.block.start.strftime("%H:%M"), retry=rem.retry)
             continue
         if not allowed:
@@ -234,8 +233,8 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
             push_store.record_subscription_result(sub_row["id"], False, oc.get("http_status"))
             stats["failed"] += 1
             status = final
-        log_with_kv(log_push, logging.INFO, "push send", netid=sub_row["netid"], host=host,
-                    endpoint=_endpoint_hash(sub_row["endpoint"]), http=oc.get("http_status"),
+        log_with_kv(log_push, logging.INFO, "push send",
+                    http=oc.get("http_status"),
                     status=status, code=rem.block.code, ttl=job["ttl"])
     stats.pop("due_pass", None)
     push_store.prune_events(int(time.time()) - 3 * 3600)   # keep the rate table tiny
@@ -280,7 +279,7 @@ def push_tick():
     except UnicodeEncodeError:
         tick_ok = False
     if not conf["tick_secret"] or not tick_ok:
-        log_with_kv(log_push, logging.WARNING, "tick auth failed", ip=_client_ip())
+        log_with_kv(log_push, logging.WARNING, "tick auth failed")
         return _bare(401, "push tick auth failed — secret missing or wrong")
     # auth-failed ticks deliberately do NOT touch the dead-man signal: an
     # unauthenticated prober must never be able to move a metric.
@@ -445,9 +444,8 @@ def push_test():
         # audit 2026-10-07: the 3 prod push-test 502s (Oct 5 VAPID) and the
         # 410 row deletion left only "status=502 duration_ms=10" — the
         # outcome was never logged anywhere.
-        log_with_kv(log_push, logging.WARNING, "push test failed",
-                    netid=netid, http=oc.get("http_status"),
-                    dead=bool(oc.get("dead")), err=(oc.get("error") or "")[:120])
+        log_with_kv(log_push, logging.WARNING, "push test failed", http=oc.get("http_status"),
+                    dead=bool(oc.get("dead")), error=(oc.get("error") or "")[:120])
     if oc.get("ok"):
         return {"ok": True, "test_id": test_id}
     if oc.get("dead"):

@@ -29,7 +29,6 @@ def _db_path():
     read it from the facade at call time rather than importing a copy."""
     from .app import DB_PATH
     return DB_PATH
-from .reqctx import _client_ip
 from .views.attendance import _bare
 
 log_metrics = logging.getLogger("onesrm.metrics")
@@ -145,7 +144,7 @@ def internal_metrics():
     except UnicodeEncodeError:
         tok_ok = False
     if not secret or not tok_ok:
-        log_with_kv(log_metrics, logging.WARNING, "metrics auth failed", ip=_client_ip())
+        log_with_kv(log_metrics, logging.WARNING, "metrics auth failed")
         return _bare(401, "metrics auth failed — secret missing or wrong")
     # Render the LAST sampled snapshot only: no SQLite opens here, no sweep
     # (that moved to the sampler's cadence). The plan's rule is that a scrape

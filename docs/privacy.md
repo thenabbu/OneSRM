@@ -26,10 +26,15 @@ Two rules shape everything here:
 | `component_tags` | Class-wide exam-component confirmations (IE-1/IE-2). The key is class-scoped; `confirmed_by` records which student confirmed it. An incomplete profile falls back to a per-student `net:<netid>|…` key. |
 | `schema_version` | Migration bookkeeping — no identity. |
 
-Operational note: server logs (`onesrm.log`) contain request lines that
-mention a NetID (login, sync, deletions). Logs rotate daily and keep 14
-days; they are operational data, not a profile, and are not rewritten when
-an account is deleted.
+Operational note: server logs (`onesrm.log`) never carry your NetID, client
+IP or raw request path. Every line passes one bounded event contract: it names
+an event, a route template, a status and an ephemeral per-request correlation
+id (`rid`), and everything else — account identifiers, credentials, tokens,
+cookies, notification endpoints, request bodies — is dropped and counted as
+`redacted=N`. Tracebacks keep the exception class chain and safe locations,
+not source text or locals. Logs rotate daily and keep 14 days; they are
+operational data, not a profile, and are not rewritten when an account is
+deleted.
 
 ## What "Delete my data" erases
 
