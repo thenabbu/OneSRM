@@ -32,6 +32,8 @@
  * running page was never loaded with.
  */
 
+import { reportHealth } from '../health';
+
 export const UPDATE_EVENT = 'controllerchange';
 
 /**
@@ -192,7 +194,8 @@ export function refreshOnVisible(): () => void {
     const now = Date.now();
     if (now - last < REFRESH_MS) return;
     last = now;
-    void getReg.call(sw).then((reg) => reg?.update()).catch(() => {});
+    void getReg.call(sw).then((reg) => reg?.update())
+      .catch(() => reportHealth('sw-update-failed'));
   };
 
   document.addEventListener('visibilitychange', onVisible);

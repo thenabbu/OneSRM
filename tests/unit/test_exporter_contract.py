@@ -128,17 +128,25 @@ def t_collector_queries_are_untimed():
             f"collector {verb} statements entered onesrm_db_queries_total"
 
 
-# ── a scrape has no side effects (the sweep moved to the sampler) ────────
+# ── a scrape has no side effects ─────────────────────────────────────────
 def t_scrape_has_no_side_effects():
-    calls = []
-    orig = O.sweep_idle_visits
-    O.sweep_idle_visits = lambda *a, **k: calls.append(1)
+    """A scrape is a memory read of the last snapshot: it must open no SQLite
+    connection at all. The sampler owns every DB touch; a scrape that opened one
+    would join an in-flight transaction and could block a writer."""
+    boom = []
+
+    def refuse(*a, **k):
+        boom.append(1)
+        raise AssertionError("a scrape opened the database")
+
+    saved = (O.dbmod.connect, O.dbmod.connect_ro)
+    O.dbmod.connect = O.dbmod.connect_ro = refuse
     try:
         code, _ = scrape()
     finally:
-        O.sweep_idle_visits = orig
+        O.dbmod.connect, O.dbmod.connect_ro = saved
     assert code == 200, code
-    assert not calls, "a scrape ran sweep_idle_visits — that is the sampler's cadence"
+    assert not boom, "a scrape opened a DB connection — that is the sampler's cadence"
 
 
 # ── honest failure, then recovery ────────────────────────────────────────
@@ -444,7 +452,7 @@ for name, fn in [
     ("every rendered series carries HELP", t_help_for_every_series),
     ("two scrapes: 0 DB opens and 0 statements each", t_zero_db_opens_per_scrape),
     ("collector statements never enter the app SQL histogram", t_collector_queries_are_untimed),
-    ("a scrape does not run sweep_idle_visits", t_scrape_has_no_side_effects),
+    ("a scrape opens no database connection", t_scrape_has_no_side_effects),
     ("DB gone: 200, collector_ok 0, last_success frozen, no DB series, no file", t_honest_failure),
     ("recovery: collector_ok 1, db_size present and non-zero", t_recovery),
     ("ro open: a missing file is an error, never a created DB", t_ro_open_never_creates_the_file),

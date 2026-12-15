@@ -1,16 +1,6 @@
 #!/usr/bin/env python3
-"""Generate the OneSRM Grafana dashboard JSON from a compact table.
+"""Generate the provisioned incident dashboard. Pass --check to detect drift."""
 
-Why a generator: the dashboard is ~45 panels across 6 subsystem rows, and
-hand-editing that JSON drifts panel ids, gridPos collisions and refIds. One
-row per subsystem here, one call to `add()` per panel, and the output is
-deterministic — so `python3 scripts/build_dashboard.py --check` in CI can
-prove the committed JSON matches this file.
-
-Usage:
-    python3 scripts/build_dashboard.py            # write the JSON
-    python3 scripts/build_dashboard.py --check    # exit 1 if stale
-"""
 import json
 import sys
 from pathlib import Path
@@ -18,502 +8,292 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "ops/observability/grafana/dashboards/onesrm.json"
 DS = {"type": "prometheus", "uid": "prometheus"}
-
-W = 24  # Grafana grid width
+RUNBOOK = "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md"
+WIDTH = 24
+SCOPE = 'job="onesrm",env="prod"'
+USER_ROUTES = 'route!~"/healthz|/internal/.*"'
+UP = f"up{{{SCOPE}}}"
+SCRAPE_AGE = f"time() - timestamp({UP})"
+# Three 30s scrape intervals. The default Prometheus lookback can otherwise
+# return an old sample as an instant value after ingestion stops.
+RECENT_UP = f"({UP} and ({SCRAPE_AGE} <= 90))"
+SCRAPING = f"({RECENT_UP} == 1)"
+# Grafana uses the baseline color when a stat has no samples.
+STAT_THRESHOLDS = [{"color": "gray", "value": None}, {"color": "green", "value": 0}]
 
 panels = []
-_pid = [0]
-# layout cursor, shared by row() and add():
-#   _line   — y of the line of panels currently being filled
-#   _used   — grid columns consumed on that line
-#   _line_h — tallest panel on that line (where the next line starts)
-_line = [0]
-_used = [0]
-_line_h = [0]
+x = y = line_height = 0
 
 
-def _nid():
-    _pid[0] += 1
-    return _pid[0]
+def link(title, anchor):
+    return {"title": title, "url": f"{RUNBOOK}#{anchor}", "targetBlank": True}
 
 
-def row(title, desc=""):
-    """A collapsible subsection. Rows let the operator collapse everything
-    that is not currently in question instead of scrolling past it.
-
-    Closes the current line: the row sits below every panel written so far.
-    """
-    _line[0] += _line_h[0]
-    _used[0] = 0
-    _line_h[0] = 0
+def row(panel_id, title):
+    global x, y, line_height
+    y += line_height
     panels.append({
-        "id": _nid(), "type": "row", "title": title, "description": desc,
-        "collapsed": False, "gridPos": {"h": 1, "w": W, "x": 0, "y": _line[0]},
-        "panels": [],
+        "id": panel_id, "type": "row", "title": title, "collapsed": False,
+        "gridPos": {"h": 1, "w": WIDTH, "x": 0, "y": y}, "panels": [],
     })
-    _line[0] += 1
+    x, y, line_height = 0, y + 1, 0
 
 
-def add(title, desc, targets, kind="timeseries", w=12, h=8, unit="short",
-        legend="bottom", stack=False, thresholds=None, instant=False,
-        stat_calc="lastNotNull", calcs=("mean", "max", "lastNotNull")):
-    """One panel in the current row, flowing left-to-right and wrapping.
-
-    Layout cursor: `_line` is the y of the current line of panels, `_used`
-    the x consumed on it, `_line_h` the tallest panel on it so far. A panel
-    that does not fit wraps to a new line, and the new line starts below the
-    tallest panel of the line just finished.
-    """
-    if _used[0] + w > W:                      # wrap to a fresh line
-        _line[0] += _line_h[0]
-        _used[0] = 0
-        _line_h[0] = 0
-    y = _line[0]
-    used = _used[0]
-    _used[0] += w
-    _line_h[0] = max(_line_h[0], h)
-    custom = {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 8,
-              "showPoints": "never"}
-    if stack:
-        custom.update({"drawStyle": "bars", "fillOpacity": 60, "stacking": {"mode": "normal"}})
-    defaults = {"unit": unit, "custom": custom}
-    if thresholds:
-        defaults["thresholds"] = {"mode": "absolute", "steps": thresholds}
+def add(panel_id, title, description, targets, *, kind="timeseries", width=12,
+        height=7, unit="short", no_value="No data", links=(), thresholds=None,
+        values=None, mode="value", colors=None):
+    global x, y, line_height
+    if x + width > WIDTH:
+        x, y, line_height = 0, y + line_height, 0
+    instant = kind == "stat"
+    defaults = {"unit": unit, "noValue": no_value}
+    overrides = []
+    if instant:
         defaults["color"] = {"mode": "thresholds"}
-    ts_targets = []
-    for i, (expr, leg) in enumerate(targets):
-        t = {"expr": expr, "legendFormat": leg, "refId": chr(65 + i), "datasource": DS}
-        if instant or kind in ("stat", "table"):
-            # instant=True means "evaluate once, now". Setting range=True
-            # alongside it makes Grafana pull the whole window, and a series
-            # left over from a previous container build then renders as a
-            # SECOND value in the tile (observed: Process RSS showing both
-            # 109MiB and 98MiB). A stat tile wants one number: instant only.
-            t["instant"] = True
-            t["range"] = False
-        ts_targets.append(t)
-    opts = {"legend": {"displayMode": "table" if kind != "stat" else "list",
-                       "placement": legend, "calcs": list(calcs)},
-            "tooltip": {"mode": "multi", "sort": "desc"}}
-    if kind in ("stat", "gauge"):
-        opts = {"reduceOptions": {"calcs": [stat_calc], "fields": "", "values": False},
-                "orientation": "auto", "textMode": "auto",
-                "colorMode": "background" if kind == "stat" else "value",
-                "graphMode": "none"}
-    elif kind == "barchart":
-        # Hour-of-day answers want a clock face, not a timeline: bars standing on
-        # a category axis read as "this hour is busy", a line over time reads as
-        # "the site was busy on Tuesday". No time axis, so no relative time —
-        # the panel is one instant query.
-        opts = {"xField": "hour", "orientation": "vertical",
-                "showValue": "auto", "barWidth": 0.8,
-                "legend": {"showLegend": False, "displayMode": "list",
-                           "placement": "bottom", "calcs": []},
-                "tooltip": {"mode": "single", "sort": "none"}}
-        custom["lineWidth"] = 0
-    p = {"id": _nid(), "type": kind, "title": title, "description": desc,
-         "gridPos": {"h": h, "w": w, "x": used, "y": y},
-         "datasource": DS, "fieldConfig": {"defaults": defaults, "overrides": []},
-         "options": opts, "targets": ts_targets}
-    panels.append(p)
+        defaults["thresholds"] = {"mode": "absolute", "steps": thresholds or STAT_THRESHOLDS}
+        if values:
+            defaults["mappings"] = [{"type": "value", "options": {
+                str(value): {"text": label, "color": color, "index": index}
+                for index, (value, (label, color)) in enumerate(values.items())
+            }}]
+        options = {
+            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+            "textMode": mode, "colorMode": "value", "graphMode": "none",
+            "orientation": "auto", "justifyMode": "center",
+        }
+    else:
+        defaults["custom"] = {"lineWidth": 2, "fillOpacity": 8, "showPoints": "never",
+                              "spanNulls": False}
+        if colors:
+            overrides = [
+                {"matcher": {"id": "byRegexp", "options": pattern},
+                 "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": color}}]}
+                for pattern, color in colors.items()
+            ]
+        options = {
+            "legend": {"displayMode": "list", "placement": "bottom", "calcs": []},
+            "tooltip": {"mode": "multi", "sort": "desc"},
+        }
+    panels.append({
+        "id": panel_id, "type": kind, "title": title, "description": description,
+        "gridPos": {"h": height, "w": width, "x": x, "y": y}, "datasource": DS,
+        "links": list(links),
+        "fieldConfig": {"defaults": defaults, "overrides": overrides}, "options": options,
+        "targets": [
+            {"expr": expr, "legendFormat": legend, "refId": chr(65 + i),
+             "datasource": DS, "instant": instant, "range": not instant}
+            for i, (expr, legend) in enumerate(targets)
+        ],
+    })
+    x += width
+    line_height = max(line_height, height)
 
 
-# Display names for the usage event ids. One label_replace per id, generated
-# here so a new event id is one line rather than a hand-nested expression.
-_PLAIN_EVENT_NAMES = {
-    "page_view": "opened the app",
-    "tab_view": "switched tab",
-    "item_view": "clicked something",
-    "login_ok": "logged in",
-    "login_fail": "login failed",
-    "sync_ok": "synced fresh data",
-    "sync_fail": "sync failed",
-    "sync_cached": "refreshed from cache",
-    "feedback_fill_ok": "submitted feedback",
-    "feedback_fill_fail": "feedback failed",
-}
-_PLAIN_EVENTS = "increase(onesrm_events_total{event=~\"" + "|".join(_PLAIN_EVENT_NAMES) + "\"}[1h])"
-for _id, _label in _PLAIN_EVENT_NAMES.items():
-    _PLAIN_EVENTS = (f'label_replace({_PLAIN_EVENTS}, "event", "{_label}", "event", "{_id}")')
+def metric(name, filters=""):
+    labels = f"{SCOPE},{filters}" if filters else SCOPE
+    return f"onesrm_{name}{{{labels}}}"
 
-# ══════════════════════════════════════════════════════════════════
-# PRODUCT — ordered exactly as the product questions are asked
-# ══════════════════════════════════════════════════════════════════
-# Read this half top-to-bottom and it tells one story: how many people came,
-# whether they stayed, what they did, how long they waited, where that wait
-# went, and what broke. Infrastructure (process/HTTP/DB health) sits BELOW it,
-# because it only matters once the product numbers look wrong.
-#
-# Duplicates were removed when this was consolidated: the same series used to
-# appear in both a legacy row and a product row (active users, hourly activity,
-# events by type, top tabs, per-phase sync time, DB size). One panel per
-# question now; the surviving panel keeps the clearer title and description.
 
-row("Who uses it",
-    "New vs returning vs total people, and how long a visit lasts. Read left to right: "
-    "how many came, did they stay, what did they touch. People appear as a short hash — never a netid.")
+def current(expr):
+    # Keep historical points only where the production scrape was healthy at
+    # that evaluation step. This also keeps an instant count from looking
+    # healthy during a scrape outage.
+    return f"({expr}) and on () {SCRAPING}"
 
-add("How many new people?", "First-time users: accounts whose very first activity was in the last 24h "
-    "and in the last 7 days. This is the growth number — a steady zero while total stays flat "
-    "means nobody new is arriving.",
-    [("onesrm_users_new_24h", "in the last 24h"), ("onesrm_users_new_7d", "in the last 7 days")],
-    kind="stat", w=6, h=4, stat_calc="lastNotNull")
-add("How many came back in 24h?", "People who used the app in the last 24h and are NOT first-timers. New + "
-    "returning = everyone active in that window, so if the two do not add up to the active "
-    "number, something is misclassified.",
-    [("onesrm_users_returning_24h", "returned (24h)")],
-    kind="stat", w=6, h=4, stat_calc="lastNotNull")
-add("How many accounts exist?", "Accounts, and how many of those have synced at least once. When they are EQUAL "
-    "every account is working, which is the normal healthy state; when the synced count falls "
-    "behind, those accounts signed up and never finished a first sync — the most expensive kind "
-    "of dropout.",
-    [("onesrm_users_total", "accounts"), ("onesrm_users_synced_total", "synced at least once")],
-    kind="stat", w=6, h=4, stat_calc="lastNotNull")
-add("How many are active?", "Distinct people in three windows. The sources differ on purpose: "
-    "'right now' is live in-process activity, while the 24h and 7d numbers are read from the event "
-    "table. Right after a deploy the live count can briefly read lower than 'active in 24h' — that is "
-    "a restart artefact, not a contradiction.",
-    [("count((sum by (uid) (rate(onesrm_active_users_total{uid!=\"anonymous\"}[5m]))) > 0)",
-      "active right now (5 min)"),
-     ("onesrm_users_active_24h", "active in the last 24h"),
-     ("onesrm_users_active_7d", "active in the last 7 days")],
-    kind="stat", w=6, h=4, stat_calc="lastNotNull")
 
-add("When are people using it?", "Distinct people active in each hour of the day, over the last 7 days, "
-    "in IST. Read it as a clock face: the tall bars are when a sync, a push or a deploy costs the "
-    "fewest people their time. Counted from the usage log, not the live counter — the counter resets "
-    "on deploy and Prometheus keeps every user series forever, so counting series reported the "
-    "all-time signup count instead of who was actually around.",
-    [("onesrm_activity_by_hour", "{{hour}}:00")],
-    kind="barchart", w=12, h=8, instant=True)
-add("What are people doing?", "Every event the app records, split by type, named in plain words "
-    "rather than by the internal event id.",
-    [(_PLAIN_EVENTS, "{{event}}")],
-    w=12, h=8)
+def increase(name, labels="", *, filters="", window="15m"):
+    grouping = f" by ({labels})" if labels else ""
+    return current(f"sum{grouping} (increase({metric(name, filters)}[{window}]))")
 
-add("How long does a visit last?", "From someone's first click to their last, with a 30-minute idle gap "
-    "ending a visit. The median is a typical sitting; the 90th percentile is the long-visit tail "
-    "— people keeping the app open, which is good provided the page is not slow.",
-    [("histogram_quantile(0.50, sum by (le) (rate(onesrm_user_session_span_seconds_bucket[6h])))", "typical visit (median)"),
-     ("histogram_quantile(0.90, sum by (le) (rate(onesrm_user_session_span_seconds_bucket[6h])))", "long visit (90th percentile)"),
-     ("histogram_quantile(0.99, sum by (le) (rate(onesrm_user_session_span_seconds_bucket[6h])))", "very long (99th)")],
-    w=12, h=8, unit="s")
-add("Which tabs do people open?", "Tab switches per hour, one line per tab — the legend names each "
-    "tab. Tabs are a client-side switch, so this is the only evidence a tab is used at all; a tab "
-    "that never appears here is dead weight in the navbar.",
-    [("topk(9, sum by (target) (increase(onesrm_events_total{event=\"tab_view\"}[1h])))", "{{target}}")],
-    w=12, h=8)
-add("What do people click inside a tab?", "Clicks on the real controls: expanding a marks component, "
-    "opening a semester, hitting refresh. A control that never fires is either undiscoverable or "
-    "unwanted — both are answers, and both are worth knowing before building more like it.",
-    [("topk(12, sum by (item) (increase(onesrm_item_views_total[24h])))", "{{item}}")],
-    w=12, h=9)
-add("Is anyone using it far more than others?", "Events per person per hour, top 8. One person far "
-    "above the rest is usually a stuck client reloading, not enthusiasm.",
-    [("topk(8, sum by (uid) (rate(onesrm_events_total{uid!=\"anonymous\"}[1h]) * 3600))", "{{uid}}")],
-    w=12, h=8)
-add("Logged-out traffic", "Events with no user attached: prefetches, bots, expired sessions. A jump "
-    "here with real users flat means something is scanning the site.",
-    [("sum(rate(onesrm_events_total{uid=\"anonymous\"}[1h])) * 3600", "anonymous/hour")],
-    w=12, h=8)
 
-row("How long people wait",
-    "Two completely different waiting experiences live behind the word 'sync'. A first login fetches "
-    "everything cold and is slow by nature; a refresh by someone already signed in should be "
-    "near-instant (it is usually answered from the last sync). This row keeps them apart on purpose.")
+def p95(name, labels="", filters=""):
+    buckets = metric(f"{name}_bucket", filters)
+    count = metric(f"{name}_count", filters)
+    group = f" by ({labels})" if labels else ""
+    histogram = f"histogram_quantile(0.95, sum by (le{', ' + labels if labels else ''}) (rate({buckets}[15m])))"
+    # A seen histogram stays registered with zero observations in an idle
+    # window. With no observations there is no latency percentile.
+    return current(f"{histogram} and (sum{group} (increase({count}[15m])) > 0)")
 
-add("How long does a first login take?", "How long a fresh login takes, end to end, including the "
-    "browser-driven portal fetch, split by how it ended. Only `outcome=\"ok\"` reached a session; "
-    "the failure classes are the same wait with no dashboard behind it. This is the first "
-    "impression — if the 95th percentile here is above about 30s, people are giving up.",
-    [("histogram_quantile(0.50, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
-      "median"),
-     ("histogram_quantile(0.95, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
-      "95th percentile")],
-    w=12, h=8, unit="s")
-add("How long does a refresh take?", "Answered from the last sync (`outcome=\"cached\"`, milliseconds), "
-    "or a real round trip. If the cache line is not the fastest, caching is not working. Background "
-    "auto-refreshes are `operation=\"refresh_auto\"` and are excluded — nobody waits for them.",
-    [("histogram_quantile(0.50, sum by (le, outcome) (rate(onesrm_operation_duration_seconds_bucket{operation=\"refresh\"}[6h])))",
-      "{{outcome}} median")],
-    w=12, h=8, unit="s")
-add("How often is a refresh answered instantly?", "Refreshes by terminal outcome: `cached` cost the portal "
-    "nothing, `fresh`/`partial` did the round trip, `refused` never left the app, `failed` broke. A drop in "
-    "`cached` means the cache window is being missed by real traffic patterns.",
-    [("sum by (outcome) (increase(onesrm_operation_total{operation=\"refresh\"}[1h]))", "{{outcome}}")],
-    w=12, h=8)
 
-row("Where the sync time goes",
-    "The portal (JSP pages over HTTP) and SCOPE (one REST endpoint) are separate upstreams with separate failure "
-    "modes. Keeping them apart is what makes 'the sync is slow' answerable — it is nearly always "
-    "ONE of them.")
+def age(name, filters="", *, never=False):
+    gauge = metric(name, filters)
+    expr = f"(time() - {gauge}) and ({gauge} > 0)"
+    if never:
+        expr = f"({expr}) or (({gauge} == 0) - 1)"
+    return current(expr)
 
-add("Which part of a sync is slow?", "Median seconds each part of a sync costs. The portal should "
-    "dominate; writing to SQLite should be milliseconds. A persist line climbing means the disk is "
-    "the problem, not the network.",
-    [("histogram_quantile(0.50, sum by (le, phase) (rate(onesrm_sync_phase_duration_seconds_bucket[6h])))",
-      "{{phase}} median")],
-    w=12, h=8, unit="s")
-add("Where does the wait come from?", "The same thing as a proportion: what fraction of a person's wait "
-    "is the portal, SCOPE, and disk. Quote this number, not the total, when arguing about where to "
-    "optimise.",
-    [("sum by (phase) (rate(onesrm_sync_phase_duration_seconds_sum[6h])) "
-      "/ clamp_min(sum(rate(onesrm_sync_phase_duration_seconds_sum[6h])), 0.0001)", "{{phase}}")],
-    w=12, h=8, unit="percentunit")
-add("Which SCOPE operation is slowest?", "Every SCOPE operation by median cost. A few ops dominate a run "
-    "(personal details, subjects, hourwise attendance, credit status, exam details) while the rest are "
-    "sub-second — a new name appearing high on this list is upstream drift worth reacting to.",
-    [("topk(10, histogram_quantile(0.50, sum by (le, op) "
-      "(rate(onesrm_scope_op_duration_seconds_bucket[6h]))))", "{{op}} median")],
-    w=12, h=9, unit="s")
-add("Do SCOPE operations succeed?", "ok vs error per operation. Errors clustered on ONE op is that "
-    "endpoint misbehaving; errors across all of them is the session or the network.",
-    [("sum by (op, outcome) (increase(onesrm_scope_op_total[6h]))", "{{op}} {{outcome}}")],
-    w=12, h=9)
-add("SCOPE ops per sync", "How many SCOPE ops a run touched: none (everything fresh), 1-3, or 4+. "
-    "High counts mean the cached SCOPE data keeps going stale.",
-    [('sum by (bucket) (increase(onesrm_sync_phase_ops_total{phase="scope"}[24h]))', "{{bucket}}")],
-    w=12, h=8)
 
-row("Storage and freshness",
-    "How much room the data takes, how big one person's footprint is, and how stale the freshest data "
-    "in the system is. A frozen timestamp here explains every 'nothing is updating' report before you "
-    "read a log.")
+COUNTS = ("Counts are rolling 15m estimates. A zero on a seen series means idle "
+          "for that outcome. A new series needs two samples, so gaps also occur before the first observation.")
+OUTCOMES = {"/^(ok|fresh|parsed|committed)$/": "green",
+            "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/": "red",
+            "/^(cached|valid_empty)$/": "blue",
+            "/^(local_refusal|refused|partial|unclassified)$/": "orange"}
 
-add("How big is one person's data?", "The distribution of per-account storage (attendance, marks, "
-    "subjects, SCOPE blobs and photo together). A synced student sits around 50-80KB today; an "
-    "account far to the right is one whose SCOPE blob is bloated, and the 4MB bucket should stay empty.",
-    [("onesrm_user_db_bytes_bucket", "{{le}}")],
-    w=12, h=8, unit="bytes")
-add("How stale is the data?", "Seconds since the freshest data in the whole system. If sync age climbs "
-    "past a day while the app looks healthy, nobody is syncing — that is the difference between a "
-    "quiet product and a broken one.",
-    [("onesrm_last_sync_age_seconds", "since last sync"),
-     ("onesrm_last_usage_event_age_seconds", "since last recorded event")],
-    w=12, h=8, unit="s")
-add("Is the database growing?", "WAL size, event count and account count over time. The current file "
-    "size is the 'DB size' tile in the infrastructure section; this shows the TREND. Usage events "
-    "are retention-managed (365d): growth faster than adoption means pruning stopped.",
-    [("onesrm_db_wal_bytes", "wal"),
-     ("onesrm_rows_usage_events", "usage_events rows"),
-     ("onesrm_rows_users", "user rows")],
-    w=12, h=8)
+row(31, "Production · Prometheus")
+add(32, "App scrape",
+    "Current production /internal/metrics scrape. A failed scrape can mean app, transport or token failure. "
+    "Stale means the last sample is more than 90 seconds old. A missing target needs a scrape configuration check.",
+    [(f"{RECENT_UP} or (({SCRAPE_AGE} > 90) * 0 + 2) or (absent({UP}) + 2)", "Scrape")],
+    kind="stat", width=6, height=4,
+    values={0: ("Scrape failed", "red"), 1: ("Scrape OK", "green"),
+            2: ("Stale sample", "orange"), 3: ("Target missing", "red")},
+    links=[link("Failed scrape", "onesrmappdown"), link("Missing scrape target", "onesrmapptargetmissing")])
+WATCHDOG = 'ALERTS{alertname="Watchdog",alertstate="firing",severity="heartbeat"}'
+add(64, "Observer rule",
+    "Fresh local Watchdog evaluation in Prometheus. Check the independent missed-ping receiver "
+    "for Alertmanager delivery or observer-host loss, and the off-box probe for public availability.",
+    [(f"{WATCHDOG} and (time() - timestamp({WATCHDOG}) <= 90)", "Watchdog")],
+    kind="stat", width=6, height=4, no_value="No rule sample",
+    values={1: ("Watchdog firing", "green")},
+    links=[link("Off-box probe and heartbeat receiver", "independent-checks-off-box-probe-and-watchdog")])
+add(33, "Push tick age",
+    "Time since the scheduler last completed a tick. It should call every minute. "
+    "Over five minutes is stale. Never completed means the timestamp is still zero since app start.",
+    [(age("push_tick_last_success_timestamp_seconds", never=True), "Completed tick")],
+    kind="stat", width=6, height=4, unit="s",
+    values={-1: ("Never completed", "orange")},
+    thresholds=[*STAT_THRESHOLDS, {"color": "orange", "value": 120}, {"color": "red", "value": 300}],
+    links=[link("Stale tick", "onesrmpushtickstale"), link("First tick missing", "onesrmpushneverticked")])
+add(65, "Push delivery",
+    "Ready requires live mode and VAPID configuration. Check delivery outcomes for provider acceptance.",
+    [(current(metric("push_ready")), "Delivery")], kind="stat", width=6, height=4,
+    values={0: ("Not ready", "orange"), 1: ("Ready", "green")},
+    links=[link("Delivery readiness", "onesrmpushdeliverynotready"),
+           link("Unexpected push mode", "onesrmpushmodemismatch")])
 
-row("Errors people hit",
-    "Who is failing and on what. Broken down by the route rule (never the raw path — a path carries a "
-    "netid) and by event type, so one person's broken login can be told apart from everyone's.")
+add(66, "Login outcomes", "Terminal outcomes for accepted login attempts. "
+    "Upstream rejection means the portal replied. Transport failure means it did not. " + COUNTS,
+    [(increase("operation_total", "outcome", filters='operation="login"'), "{{outcome}}")],
+    colors=OUTCOMES, links=[link("Portal cooldown", "portal-cooldown-handling")])
+add(67, "Manual refresh outcomes", "Terminal outcomes of user-requested refreshes. "
+    "Cached and partial explain a reply that reused stored data. " + COUNTS,
+    [(increase("operation_total", "outcome", filters='operation="refresh"'), "{{outcome}}")],
+    colors=OUTCOMES, links=[link("Sync failures", "onesrmsyncfailureratiohigh"),
+                           link("Concurrent refresh rejections", "onesrmscrapelockrejectionsburst")])
+add(68, "Served freshness by feature", "Status of the payload actually rendered, by its own data clock. "
+    "Valid empty is still within TTL. Unknown means no usable clock. " + COUNTS,
+    [(increase("feature_responses_total", "feature, freshness"), "{{feature}} · {{freshness}}")],
+    width=24, colors={"/ · fresh$/": "green", "/ · stale$/": "orange",
+                      "/ · missing$/": "red", "/ · valid_empty$/": "blue", "/ · unknown$/": "purple"},
+    links=[link("Served freshness metric", "observability-canary-and-metrics")])
 
-add("Who is hitting errors?", "Error events per person per hour. One name going up alone is that "
-    "account's credentials; every name going up together is the portal or the network.",
-    [('topk(8, sum by (uid) (rate(onesrm_events_total{event=~"login_fail|sync_fail|feedback_fill_fail"}[1h]) * 3600))',
-      "{{uid}}")],
-    w=12, h=8)
-add("Which pages fail?", "HTTP 5xx per route rule. The route name is the rule pattern (/api/login), "
-    "never the URL, so this cannot leak who hit it.",
-    [('topk(8, sum by (route) (rate(onesrm_http_requests_total{status_class="5xx"}[1h]) * 3600))', "{{route}}")],
-    w=12, h=8)
-add("Which pages are slow?", "95th-percentile latency per route. Sync routes legitimately run seconds; "
-    "a static page in this list is a real problem.",
-    [("topk(8, histogram_quantile(0.95, sum by (le, route) (rate(onesrm_http_request_duration_seconds_bucket[1h]))))",
-      "{{route}}")],
-    w=12, h=8, unit="s")
+row(13, "User wait and served cache")
+for panel_id, operation, title in [(14, "login", "Login wait p95"), (15, "refresh", "Manual refresh wait p95")]:
+    add(panel_id, title, "Wall time to the terminal result by outcome, including time spent waiting. "
+        "Each point uses 15m of observations.",
+        [(p95("operation_duration_seconds", "outcome", f'operation="{operation}"'), "{{outcome}}")],
+        unit="s", colors=OUTCOMES)
+add(69, "Served refresh cache age p95", "Age of the stored payload returned on cache-hit refreshes. "
+    "Each point uses 15m of cache hits.", [(p95("refresh_cache_age_seconds"), "Cache age p95")], unit="s")
+add(70, "Refresh lock wait p95", "Time waiting for the in-flight refresh of the same account. "
+    "Each point uses 15m of lock wait observations.",
+    [(p95("refresh_lock_wait_seconds"), "Lock wait p95")], unit="s",
+    links=[link("Concurrent refresh rejections", "onesrmscrapelockrejectionsburst")])
 
-# ══════════════════════════════════════════════════════════════════
-# INFRASTRUCTURE — read this only when a product number looks wrong
-# ══════════════════════════════════════════════════════════════════
-# Everything below answers "is the machine healthy". It sits AFTER the product
-# rows on purpose: a healthy server with nobody using it is still a failure, and the
-# old layout made you scroll past six rows of internals to find that out.
-# ══════════════════════════════════════════════════════════════════
-# 1. Liveness — the questions you ask when something is wrong
-# ══════════════════════════════════════════════════════════════════
-row("Liveness", "Is the app answering, is the scheduler ticking, how big is the process.")
-add("Scrape up", "1 = Prometheus reached /internal/metrics. 0 means the app is down OR the "
-    "metrics token no longer matches METRICS_SECRET — check the secret file before assuming a crash.",
-    [('up{job="onesrm"}', "up")], kind="stat", w=4, h=4,
-    thresholds=[{"color": "red", "value": None}, {"color": "green", "value": 1}])
-add("Push tick age", "Seconds since the every-minute tick last succeeded. >300s means the Hermes "
-    "cron job is dead, disabled, or the host is gone.",
-    # guarded: the gauge is 0 until the very first tick, and time()-0 renders
-    # as ~56 YEARS of "age" on a fresh deploy (observed live). The `and`
-    # yields no series at all when the tick has never run, so the tile shows
-    # "No data" instead of a nonsense number.
-    [("(time() - onesrm_push_tick_last_success_timestamp_seconds) "
-      "and (onesrm_push_tick_last_success_timestamp_seconds > 0)", "age")],
-    kind="stat", w=4, h=4, unit="s",
-    thresholds=[{"color": "green", "value": None}, {"color": "orange", "value": 120},
-                {"color": "red", "value": 300}])
-add("Portal cooldown", "Seconds the portal budget is still locked out. Non-zero means syncs are being "
-    "refused for everyone right now.", [("onesrm_portal_cooldown_seconds", "cooldown")],
-    kind="stat", w=4, h=4, unit="s",
-    thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}])
-add("Process RSS", "Resident memory. A number that only climbs across days is a leak; the container "
-    "limit is the ceiling to watch.",
-    [("onesrm_process_rss_bytes", "rss")], kind="stat", w=4, h=4,
-    unit="bytes", thresholds=[{"color": "green", "value": None},
-                              {"color": "orange", "value": 400 * 1024 * 1024}])
-add("Threads", "Gunicorn runs --threads 8; a number pinned at the ceiling means requests are queuing.",
-    [("onesrm_process_threads", "threads")], kind="stat", w=4, h=4)
-add("DB size", "srm.db on disk. Growth is fine, a step change means a retention path stopped pruning.",
-    [("onesrm_db_size_bytes", "db")], kind="stat", w=4, h=4, unit="bytes")
+row(45, "Background work and portal parsing")
+add(71, "Automatic refresh outcomes", "Background stale-refresh attempts. " + COUNTS,
+    [(increase("operation_total", "outcome", filters='operation="refresh_auto"'), "{{outcome}}")],
+    colors=OUTCOMES)
+add(18, "Sync phase duration p95", "Elapsed work in portal, SCOPE and persist phases. "
+    "Each point uses 15m of observations.",
+    [(p95("sync_phase_duration_seconds", "phase"), "{{phase}}")], unit="s",
+    links=[link("Slow syncs", "onesrmsyncp95tooslow")])
+add(47, "Sync error classes", COUNTS,
+    [(increase("sync_total", "error", filters='result="error"'), "{{error}}")],
+    links=[link("Sync failures", "onesrmsyncfailureratiohigh")])
+add(34, "Portal cooldown remaining", "Time until the portal budget reopens. Zero means the gate is open.",
+    [(current(metric("portal_cooldown_seconds")), "Remaining")], kind="stat", unit="s",
+    thresholds=[*STAT_THRESHOLDS, {"color": "orange", "value": 0.001}],
+    links=[link("Portal cooldown response", "onesrmportalcooldownactive")])
+add(50, "Portal parse-empty by page", "No usable records from a portal parse. Some pages can be "
+    "legitimately empty. Repeated empties on a normally populated page warrant a parser check. " + COUNTS,
+    [(increase("parse_empty_total", "page, pipeline"), "{{page}} · {{pipeline}}")],
+    links=[link("Repeated empty parses", "onesrmparseempty")])
+add(72, "Typed portal parse outcomes", "The fee parser emits typed outcomes today. "
+    "Valid empty means the markup confirmed zero dues. Failed means it did not produce a usable payload. " + COUNTS,
+    [(increase("parse_total", "feature, outcome", filters='source="portal"'), "{{feature}} · {{outcome}}")],
+    links=[link("Portal parser investigation", "onesrmparseempty")])
 
-# ══════════════════════════════════════════════════════════════════
-# 2. HTTP — every request the app serves
-# ══════════════════════════════════════════════════════════════════
-row("HTTP requests", "Every request, by matched route. This is the view that answers "
-    "\"what is the app actually being asked to do\".")
-add("Requests per minute by status class",
-    "Throughput split by 2xx/3xx/4xx/5xx. A 5xx bump here is the fastest signal that a deploy broke something.",
-    [('sum by (status_class) (rate(onesrm_http_requests_total[5m]) * 60)', "{{status_class}}")],
-    w=12, h=8, stack=True)
-add("Latency p50 / p95 / p99 across all routes",
-    "Server-side request duration. The sync-bearing routes (/api/refresh, /api/login) legitimately run "
-    "seconds; a jump on a static route is the interesting case.",
-    [
-        ('histogram_quantile(0.50, sum by (le) (rate(onesrm_http_request_duration_seconds_bucket[1h])))', "p50"),
-        ('histogram_quantile(0.95, sum by (le) (rate(onesrm_http_request_duration_seconds_bucket[1h])))', "p95"),
-        ('histogram_quantile(0.99, sum by (le) (rate(onesrm_http_request_duration_seconds_bucket[1h])))', "p99"),
-    ], w=12, h=8, unit="s")
-add("Top routes by request rate",
-    "Which routes carry the traffic. Cardinality is bounded by the route table, so this cannot explode.",
-    [('topk(10, sum by (route) (rate(onesrm_http_requests_total{route!="<unmatched>"}[5m]) * 60))', "{{route}}")],
-    w=12, h=9)
-add("Top routes by p95 latency",
-    "The slowest routes over the window. Expect the sync paths here; anything else is a regression.",
-    [('topk(10, histogram_quantile(0.95, sum by (le, route) (rate(onesrm_http_request_duration_seconds_bucket[1h]))))', "{{route}}")],
-    w=12, h=9, unit="s")
-add("Errors by route (5xx only)",
-    "Only 5xx. 4xx is dominated by bad logins and bot 404s and would drown the signal.",
-    [('topk(10, sum by (route) (rate(onesrm_http_requests_total{status_class="5xx"}[1h]) * 3600))', "{{route}}")],
-    w=12, h=8)
-add("Unmatched requests (24h)",
-    "Requests for paths no route handles — scanners, stale bookmarks, or a frontend calling a removed API. "
-    "A sudden jump usually means a deploy removed a route that clients still call.",
-    [('sum(increase(onesrm_http_requests_total{route="<unmatched>"}[24h]))', "unmatched")],
-    w=12, h=8, kind="stat")
+row(38, "HTTP and dependencies")
+add(39, "User HTTP requests / min", "Matched status class. Health checks and internal routes are excluded.",
+    [(current(f"sum by (status_class) (rate({metric('http_requests_total', USER_ROUTES)}[5m])) * 60"),
+      "{{status_class}}")], links=[link("User-facing HTTP errors", "onesrmhttp5xxratiohigh")])
+add(43, "User HTTP 5xx by route", "Matched route rule. Health checks and internal routes are excluded. " + COUNTS,
+    [(increase("http_requests_total", "route", filters=f'status_class="5xx",{USER_ROUTES}'), "{{route}}")],
+    links=[link("User-facing HTTP errors", "onesrmhttp5xxratiohigh")])
+add(56, "SCOPE call outcomes", "The SDK reports HTTP failures, network failures and unusable "
+    "replies as transport_error. Use the app logs to identify the cause. " + COUNTS,
+    [(increase("scope_calls_total", "outcome"), "{{outcome}}")])
+add(57, "SCOPE call latency p95", "Endpoint round-trip latency. Each point uses 15m of observations.",
+    [(p95("scope_call_duration_seconds"), "SCOPE p95")], unit="s")
 
-# ══════════════════════════════════════════════════════════════════
-# 3. Portal sync — the core business flow
-# ══════════════════════════════════════════════════════════════════
-row("Portal syncs", "The scrape pipeline: outcomes, error taxonomy, duration, and the "
-    "drift signals that mean the portal changed its markup.")
-add("Syncs per minute by pipeline and outcome",
-    "ok vs error per pipeline (http / playwright). Playwright is archived behind a flag, so it should be flat zero.",
-    [('sum by (pipeline, result) (rate(onesrm_sync_total[5m]) * 60)', "{{pipeline}}/{{result}}")],
-    w=12, h=8, stack=True)
-add("Error classes (1h)",
-    "The typed error vocabulary: bad_credentials, rate_limited, portal_cooldown, busy, portal_down, "
-    "markup_changed, internal, auth, captcha, other. One class dominating names the cause.",
-    [('sum by (error) (increase(onesrm_sync_total{result="error"}[1h]))', "{{error}}")],
-    w=12, h=8)
-add("Sync duration p50 / p95",
-    "End-to-end sync time. The pipeline deadline is 150s; p95 approaching it means users are timing out.",
-    [
-        ('histogram_quantile(0.50, sum by (le) (rate(onesrm_sync_duration_seconds_bucket[1h])))', "p50"),
-        ('histogram_quantile(0.95, sum by (le) (rate(onesrm_sync_duration_seconds_bucket[1h])))', "p95"),
-    ], w=12, h=8, unit="s")
-add("Cache hits vs joined vs real syncs (1h)",
-    "How much work single-flight and caching is saving. cached/joined should dwarf real syncs; if they do not, "
-    "every user is paying full scrape cost.",
-    [("sum(increase(onesrm_sync_cached_total[1h]))", "cached"),
-     ("sum(increase(onesrm_sync_joined_total[1h]))", "joined"),
-     ('sum(increase(onesrm_sync_total{result="ok"}[1h]))', "real")], w=12, h=8)
-add("Parse-empty by page (24h) — portal drift",
-    "A page parsed to zero records. Alive-empty is legitimate for seasonal pages (exams outside their "
-    "window); a page that is normally populated going empty is the earliest markup-drift signal.",
-    [('sum by (page) (increase(onesrm_parse_empty_total[24h]))', "{{page}}")], w=12, h=8)
-add("Scrape-lock rejections",
-    "A second scrape for the same user while one is in flight. Sustained rejections mean users are "
-    "double-tapping refresh or a client is retrying too aggressively.",
-    [('sum by (op) (rate(onesrm_scrape_lock_rejections_total[1h]) * 60)', "{{op}}")], w=12, h=8)
-add("Captcha attempts per login",
-    "Average OCR attempts to clear the login captcha. A rising average means the captcha images are "
-    "getting harder or the OCR model is degrading.",
-    [("rate(onesrm_captcha_attempts_per_login_sum[1h]) / clamp_min(rate(onesrm_captcha_attempts_per_login_count[1h]), 0.0005)", "avg attempts")],
-    w=12, h=8)
-add("Preflight fates (1h)",
-    "The captcha pre-warm pipeline: ready / consumed / wasted / busy / failed. A high 'wasted' share means "
-    "we are pre-warming sessions nobody uses; 'failed' means the pre-warm is not landing.",
-    [("sum by (outcome) (increase(onesrm_preflight_total[1h]))", "{{outcome}}")], w=12, h=8)
+row(59, "Push scheduler and delivery")
+add(73, "Push invocation age", "Time since the last authenticated call reached the app. Compare with completed tick age.",
+    [(age("push_tick_last_invocation_timestamp_seconds", never=True), "Last invocation")],
+    kind="stat", height=4, unit="s",
+    values={-1: ("Never invoked", "orange")},
+    thresholds=[*STAT_THRESHOLDS, {"color": "orange", "value": 120}, {"color": "red", "value": 300}],
+    links=[link("Scheduler and invocation", "onesrmpushtickstale")])
+add(74, "Push mode", "Current mode of the production app.",
+    [(current(metric("push_mode")), "{{mode}}")], kind="stat", height=4, mode="name",
+    links=[link("Expected mode", "onesrmpushmodemismatch")])
+add(60, "Push provider outcomes", "Outcomes of send attempts. OK means provider acceptance. " + COUNTS,
+    [(increase("push_send_total", "outcome"), "{{outcome}}")], colors=OUTCOMES)
+add(63, "Push tick outcomes", "Terminal outcomes of authenticated scheduler calls. " + COUNTS,
+    [(increase("push_tick_total", "outcome"), "{{outcome}}")], colors=OUTCOMES)
 
-# ══════════════════════════════════════════════════════════════════
-# 4. SCOPE backend — the second data source
-# ══════════════════════════════════════════════════════════════════
-row("SCOPE backend", "The SRMIST-SCOPE mobile API: per-operation call rate, outcomes and latency. "
-    "Faults here never affect the portal pipeline, but they surface as empty tabs.")
-add("Calls per minute by operation",
-    "Which SCOPE ops drive traffic. A single op jumping is usually a page retry loop.",
-    [('sum by (op) (rate(onesrm_scope_calls_total[5m]) * 60)', "{{op}}")], w=12, h=8)
-add("Outcome split (1h)",
-    "ok / http_error / transport_error. transport_error means the SCOPE host was unreachable or timed out; "
-    "http_error means it answered with a fault.",
-    [('sum by (outcome) (increase(onesrm_scope_calls_total[1h]))', "{{outcome}}")], w=12, h=8)
-add("Latency p50 / p95 by operation",
-    "SCOPE round-trip time. The client timeout is 30s; anything near it is about to start failing.",
-    [
-        ('histogram_quantile(0.50, sum by (le, op) (rate(onesrm_scope_call_duration_seconds_bucket[1h])))', "p50 {{op}}"),
-        ('histogram_quantile(0.95, sum by (le, op) (rate(onesrm_scope_call_duration_seconds_bucket[1h])))', "p95 {{op}}"),
-    ], w=12, h=9, unit="s")
-add("Fault rate by operation",
-    "Share of calls that were not ok. A single op at a high fault rate points at a contract change on that op.",
-    [('sum by (op) (rate(onesrm_scope_calls_total{outcome!="ok"}[1h])) / clamp_min(sum by (op) (rate(onesrm_scope_calls_total[1h])), 0.0001)', "{{op}}")],
-    w=12, h=9, unit="percentunit")
-
-# ══════════════════════════════════════════════════════════════════
-# 5. Push notifications
-# ══════════════════════════════════════════════════════════════════
-row("Push notifications", "Delivery attempts against the browser push services. Dead subscriptions "
-    "accumulate here before any user complains.")
-add("Delivery outcomes (1h)",
-    "ok / retryable / dead / deadline / error. 'dead' is a 404/410 — the subscription is gone and gets "
-    "deleted. 'deadline' means the tick ran out of time and deferred the send.",
-    [("sum by (outcome) (increase(onesrm_push_send_total[1h]))", "{{outcome}}")], w=12, h=8)
-add("Send latency p50 / p95",
-    "Time inside pywebpush. The per-send timeout is 5s, so p95 near 5 means the push services are hanging.",
-    [
-        ('histogram_quantile(0.50, sum by (le) (rate(onesrm_push_send_duration_seconds_bucket[1h])))', "p50"),
-        ('histogram_quantile(0.95, sum by (le) (rate(onesrm_push_send_duration_seconds_bucket[1h])))', "p95"),
-    ], w=12, h=8, unit="s")
-add("Delivery success rate",
-    "ok / all attempts. A drop here with a flat request rate means the push services changed behaviour.",
-    [('sum(rate(onesrm_push_send_total{outcome="ok"}[1h])) / clamp_min(sum(rate(onesrm_push_send_total[1h])), 0.0001)', "success rate")],
-    w=12, h=8, unit="percentunit")
-add("Push tick throughput (1h)",
-    "Ticks that completed ok vs errored. One per minute is expected; a gap shows up as fewer 'ok' bars.",
-    [('sum by (outcome) (increase(onesrm_push_tick_total[1h]))', "{{outcome}}")], w=12, h=8)
-
-# ══════════════════════════════════════════════════════════════════
-# 6. Database and data growth
-# ══════════════════════════════════════════════════════════════════
-# ══════════════════════════════════════════════════════════════════
-# 6. Users and usage — who comes, when, and what they read
-# ══════════════════════════════════════════════════════════════════
+row(23, "Collector and resources")
+add(75, "DB collector result", "Verdict of the last DB sample. Compare with the age next to it. "
+    "A failed collector can leave DB measurements absent.",
+    [(current(metric("collector_ok", 'collector="db"')), "DB collector")],
+    kind="stat", height=4, values={0: ("Sample failed", "red"), 1: ("Sample OK", "green")},
+    links=[link("Failed sample", "onesrmcollectorfailing"),
+           link("Collector never sampled", "onesrmcollectorneversampled")])
+add(76, "DB collector sample age", "Time since the last successful DB sample. "
+    "A successful verdict older than ten minutes indicates a stalled collector.",
+    [(age("collector_last_success_timestamp_seconds", 'collector="db"'), "Last OK sample")],
+    kind="stat", height=4, unit="s",
+    thresholds=[*STAT_THRESHOLDS, {"color": "red", "value": 600}],
+    links=[link("Stalled sampler", "onesrmcollectorstalled")])
+# The sampler can stop while its last successful snapshot remains exposed.
+collector_time = metric("collector_last_success_timestamp_seconds", 'collector="db"')
+collector_ok = metric("collector_ok", 'collector="db"')
+db_current = f"({collector_ok} == 1) and (time() - {collector_time} <= 600)"
+add(37, "DB and WAL size", "Stored SQLite pages and the write-ahead log. A zero WAL is a real measurement.",
+    [(current(f"{metric(name)} and on (job, env, instance) ({db_current})"), label)
+     for name, label in [("db_size_bytes", "Database"), ("db_wal_bytes", "WAL")]],
+    unit="bytes", links=[link("WAL growth investigation", "onesrmwalgrowing")])
+add(35, "Process RSS", "Resident memory of the application process.",
+    [(current(metric("process_rss_bytes")), "RSS")], unit="bytes")
 
 dashboard = {
     "uid": "onesrm-observability",
     "title": "OneSRM",
-    "description": "Everything OneSRM measures, grouped by subsystem. Panels are generated from "
-                   "scripts/build_dashboard.py — edit that file, not this JSON.",
+    "description": "Production incident triage with the provisioned Prometheus datasource. "
+                   "Opens on the last hour with 30s refresh.",
     "tags": ["onesrm", "observability"],
     "timezone": "browser",
     "schemaVersion": 39,
-    "version": 2,
+    "version": 3,
     "editable": False,
     "graphTooltip": 1,
-    "time": {"from": "now-6h", "to": "now"},
+    "time": {"from": "now-1h", "to": "now"},
     "refresh": "30s",
     "panels": panels,
-    "links": [],
+    "links": [
+        {"type": "link", **link("Runbook", "observability-stack-optional")},
+        {"type": "link", **link("Verify deployed revision", "verify-a-release")},
+        {"type": "link", **link("Check off-host backup", "daily-off-host-encrypted-backup")},
+    ],
 }
 
-text = json.dumps(dashboard, indent=2, sort_keys=False) + "\n"
+output = json.dumps(dashboard, indent=2) + "\n"
 if "--check" in sys.argv:
-    current = OUT.read_text() if OUT.exists() else ""
-    if current != text:
-        print(f"STALE: {OUT} does not match scripts/build_dashboard.py")
-        sys.exit(1)
+    if not OUT.exists() or OUT.read_text() != output:
+        sys.exit(f"STALE: {OUT} does not match scripts/build_dashboard.py")
     print("dashboard JSON is current")
-    sys.exit(0)
-
-OUT.write_text(text)
-print(f"wrote {OUT} — {len(panels)} panels, {sum(1 for p in panels if p['type']=='row')} rows")
+else:
+    OUT.write_text(output)
+    print(f"wrote {OUT} — {len(panels)} panels")

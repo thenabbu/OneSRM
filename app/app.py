@@ -673,7 +673,6 @@ from .usage_metrics import (  # noqa: E402,F401
     _usage_prune_last,  # noqa: F401 — mutable global, tests rebind via A
     _usage_prune_lock,
     _usage_retention_days,
-    _user_label,
 )
 
 # The dashboard page (route + its view model) lives in app/views/dashboard.py.
@@ -779,7 +778,9 @@ def api_feedback_fill():
             # audit run-1 (#17): reachable only from pre-loop failures now —
             # mid-loop failures return partial res via the success path below.
             log_with_kv(log_portal, logging.WARNING, "feedback fill error", error=str(e)[:80])
-            _track("feedback_fill_fail", detail=str(e)[:60], user=netid)
+            # the exception CLASS, never its text: the message can embed a
+            # nested repr with a URL or query, and this column lives 365 days
+            _track("feedback_fill_fail", detail=type(e).__name__[:60], user=netid)
             return {"ok": False, "error": "feedback submission failed — nothing was submitted"}, 502
         if "error" in res:
             # fill_feedback's own portal-state refusal: a literal it built
@@ -985,13 +986,14 @@ from .observability import (  # noqa: E402,F401 — re-exported
     _db_size_bytes,
     _db_stat,
     _db_wal_bytes,
+    _health_enabled,
     _proc_rss_bytes,
     _proc_threads,
     _push_tick_last_ok_ts,
     healthz,
     internal_captcha_capture,
     internal_metrics,
-    track_session_activity,
+    track_health,
 )
 
 # ── Web push: user endpoints (JSON, session auth, 401 style) ──────────
@@ -1059,46 +1061,37 @@ _ITEM_NAMES = frozenset({
     "sync-button",           # the manual refresh control
     "settings-device",
 })
-_tab_beacon_last = {}   # netid -> monotonic ts, 2s floor per user
-
-
 def track_tab():
-    """POST /api/track/tab  {"tab": "<name>", "item": "<key>"} -> 204 always."""
+    """POST /api/track/tab  {"tab": "<name>", "item": "<key>"} -> 204 always.
+
+    ONE event: a control click. It used to also record `tab_view` on a 2s
+    floor, which described the wrong thing twice over — the only producer
+    (bindItemBeacon) always sends an `item`, so a click on one card counted as
+    a "switched tab" as well; and tabs are real <a href> navigations here, so a
+    tab switch never reaches this endpoint at all. Which page someone opened is
+    `page_view{target="<panel>"}` from the document route.
+
+    `tab` survives only as the item's owning panel, validated against
+    _TAB_NAMES; `item` against _ITEM_NAMES. Both are closed, so a client cannot
+    mint label values, and the 204 contract means junk is dropped silently.
+    """
     try:
         netid = get_current_user()
         if netid:
             d = request.get_json(silent=True)
             tab = d.get("tab") if isinstance(d, dict) else None
-            if isinstance(tab, str) and tab in _TAB_NAMES:
-                track_session_activity(netid)
-                # per-user 2s floor: a keyboard user arrowing across the tab
-                # strip fires one switch per keypress, and ten rows for one
-                # intentional visit pollutes the very number being measured.
-                now = time.monotonic()
-                if now - _tab_beacon_last.get(netid, 0.0) >= 2.0:
-                    if len(_tab_beacon_last) > _RATE_CAP:
-                        # blowout guard: entries older than the floor can never
-                        # suppress a future beacon, so they are safe to drop
-                        stale = [k for k, v in _tab_beacon_last.items()
-                                 if now - v >= 2.0]
-                        for k in stale:
-                            _tab_beacon_last.pop(k, None)
-                    _tab_beacon_last[netid] = now
-                    _track("tab_view", target=tab, user=netid)
-                    metrics.observe("onesrm_tab_render_duration_seconds",
-                                    max(0.0, now - getattr(request, "_start_time", now)),
-                                    tab=tab)
-                # Item-level interaction: what INSIDE the tab people touch.
-                # Same beacon, one extra optional key — the tab floor above
-                # deliberately does NOT apply, because two different cards in
-                # the same tab within 2s is two real interactions. `item` is
-                # validated against a fixed vocabulary (see _ITEM_NAMES) so a
-                # client cannot mint label values, and the 204 contract means
-                # a junk value is dropped silently rather than erroring.
-                item = d.get("item") if isinstance(d, dict) else None
-                if isinstance(item, str) and item in _ITEM_NAMES:
-                    _track("item_view", target=item, user=netid, detail=tab)
-                    metrics.inc("onesrm_item_views_total", item=item, tab=tab)
+            item = d.get("item") if isinstance(d, dict) else None
+            nav = d.get("nav") if isinstance(d, dict) else None
+            if (isinstance(tab, str) and tab in _TAB_NAMES
+                    and isinstance(item, str) and item in _ITEM_NAMES):
+                _track("item_view", target=item, user=netid, detail=tab)
+                metrics.inc("onesrm_item_views_total", item=item, tab=tab)
+            # A SOFT navigation: the route swapped in place, so no document was
+            # requested and the server never saw a page load. Same event and the
+            # same closed vocabulary as a document load, so one navigation is one
+            # row whichever way it arrived.
+            if isinstance(nav, str) and nav in _TAB_NAMES:
+                _track("page_view", target=nav, user=netid)
     except Exception:
         pass   # telemetry must never break the UI
     return "", 204
@@ -1239,6 +1232,10 @@ def create_app(config=None):
     a.errorhandler(Exception)(_unhandled_error)
     a.after_request(_log_request)
     a.after_request(_security_headers)
+    # Browser health sampling: BROWSER_HEALTH_SAMPLES gates the collector AND the
+    # <body data-health-sample> stamp, so a disabled deployment issues no request
+    # at all instead of one the server throws away.
+    a.context_processor(lambda: {"health_sample": _health_enabled()})
     # Route tables live in app/blueprints/ (auth, dashboard, marks, timetable,
     # push, feedback, internal), one module per area. The blueprints are
     # FlatBlueprints: endpoints keep their bare names (`login`, not
