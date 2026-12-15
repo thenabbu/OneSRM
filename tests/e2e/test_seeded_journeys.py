@@ -242,17 +242,31 @@ def main():
             page.evaluate("() => { window.__alive = true; }")
             page.click(f'.navbar.hidden nav a[data-tab="{tab}"]')
             # The swap is async (fetch → parse → replace the region), so wait for
-            # the new panel instead of reading the old one.
+            # the new panel instead of reading the old one. ATTACHED, not
+            # visible: the attendance island is the month-rows block, which the
+            # table view hides, and the timetable panel opens on TODAY with its
+            # day tabs radio-toggled. Waiting for visibility there is a race
+            # that only resolves on the slower of the two (measured: 43 polls
+            # resolved to hidden on CI while the same code passed locally).
             page.wait_for_url(f"**/{tab}")
-            page.wait_for_selector(f"[data-island={island}]", timeout=20000)
+            page.wait_for_selector(f"[data-island={island}]", state="attached", timeout=20000)
+            scope = "main"
             if tab == "attendance":
-                page.wait_for_selector("#att-table", timeout=20000)
+                page.wait_for_selector("#att-table", state="attached", timeout=20000)
                 if page.evaluate("""() => { const t = document.getElementById('att-table');
                                              return !t || t.hasAttribute('hidden'); }"""):
                     page.click("#att-view-table")   # the view that prints the code
                 page.wait_for_timeout(400)
+            elif tab == "timetable":
+                # The seed's slot sits on Monday and the panel opens on TODAY,
+                # so tap that day like a student would; asserting the default
+                # paint would pass before hydration and fail after it.
+                page.wait_for_selector("label[for=day-Monday]", timeout=20000)
+                page.click("label[for=day-Monday]")
+                scope = "#panel-Monday"
+                page.wait_for_timeout(300)
             n = rows(page, sel)
-            text = page.inner_text("main")
+            text = page.inner_text(scope)
             dbg = page.evaluate("""() => {
                 const t = document.getElementById('att-table');
                 const trs = [...document.querySelectorAll('.att-table tbody tr')];
@@ -269,7 +283,8 @@ def main():
                   state["path"] == "/" + tab and state["nav"] == before + 1
                   and state["alive"], json.dumps(state))
             check(f"nav {tab}: the panel shows its seeded data, not a blank shell",
-                  n > 0 and want in text, f"{n} rows, wanted {want!r} {dbg}")
+                  n > 0 and want in text,
+                  f"{n} rows, wanted {want!r} {dbg} || {text[:160]!r}")
             check(f"nav {tab}: one panel on the page, no sibling swap",
                   page.locator(f"[data-island={island}]").count() == 1,
                   f"panels={state['panels']}")
