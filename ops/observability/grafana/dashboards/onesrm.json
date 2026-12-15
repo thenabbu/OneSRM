@@ -1715,7 +1715,7 @@
       "id": 56,
       "type": "timeseries",
       "title": "SCOPE call outcomes",
-      "description": "Transport errors mean a call did not receive a reply. HTTP errors mean the endpoint answered with a fault. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "description": "The SDK reports HTTP failures, network failures and unusable replies as transport_error. Use the app logs to identify the cause. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
       "gridPos": {
         "h": 7,
         "w": 12,

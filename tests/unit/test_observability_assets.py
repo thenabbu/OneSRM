@@ -186,10 +186,18 @@ def t_dashboard_valid():
     budget = 60 + max(0, len(rows) - 8) * 12
     assert 1 <= len(dash["panels"]) <= budget, \
         f"panel budget is {budget} ({len(rows)} rows), found {len(dash['panels'])}"
+    datasource = {"type": "prometheus", "uid": "prometheus"}
     for p in dash["panels"]:
         for t in p.get("targets", []):
-            assert re.search(r"onesrm_[a-z0-9_]+|\b(?:up|ALERTS)\{", t["expr"]), \
-                f"panel {p['id']} expr references no app, scrape or alert series: {t['expr']!r}"
+            expr = t["expr"]
+            assert t["datasource"] == p["datasource"] == datasource
+            selectors = re.findall(r"\b(onesrm_[a-z0-9_]+|up|ALERTS)\{([^}]+)\}", expr)
+            assert selectors, f"panel {p['id']} expr references no app, scrape or alert series: {expr!r}"
+            for series, labels in selectors:
+                if series == "ALERTS":
+                    assert labels == 'alertname="Watchdog",alertstate="firing",severity="heartbeat"'
+                else:
+                    assert 'job="onesrm"' in labels and 'env="prod"' in labels, (series, labels)
     # Every LABEL a panel filters on must exist in the app's source. A panel
     # filtering `status=~"5.."` when the app publishes `status_class` is not an
     # error to Prometheus or Grafana — it simply matches nothing, and the panel
@@ -206,7 +214,7 @@ def t_dashboard_valid():
     for p in dash["panels"]:
         for t in p.get("targets", []):
             for name in re.findall(r'\{([^}]*)\}', t["expr"]):
-                for lm in re.finditer(r"([a-z_][a-z0-9_]*)\s*(?:=~|=)\s*\"", name):
+                for lm in re.finditer(r"([a-z_][a-z0-9_]*)\s*(?:=~|!=|!~|=)\s*\"", name):
                     used.add((lm.group(1), p["title"]))
     # Every LABEL a panel filters on must be a label the app actually emits.
     # A panel filtering `status=~"5.."` when the app publishes `status_class`

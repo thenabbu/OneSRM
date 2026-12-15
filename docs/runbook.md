@@ -379,7 +379,7 @@ label reaches any observability asset):
 |---|---|
 | HTTP | `onesrm_http_requests_total`, `onesrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
 | Sync | `onesrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
-| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
+| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — the SDK adapter records ok or transport_error per operation. Transport errors include HTTP faults, network errors and unusable replies |
 | Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds`, `onesrm_push_tick_last_invocation_timestamp_seconds`, `onesrm_push_tick_items{state}`, `onesrm_push_reminders_claimed_total`, `onesrm_push_mode{mode}`, `onesrm_push_expected_mode{mode}`, `onesrm_push_mode_mismatch`, `onesrm_push_configured`, `onesrm_push_ready` |
 | Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
 | Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
