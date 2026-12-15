@@ -134,7 +134,13 @@ export async function warmShells(): Promise<number> {
 
     for (const [panel, route] of Object.entries(PANEL_ROUTES)) {
       try {
-        const resp = await fetch(route, { credentials: 'same-origin' });
+        // Accept marks this as a CACHE WARM, never a navigation: the server
+        // renders a full document for it, so without the marker every warm
+        // would count as one "opened the app" row per panel.
+        const resp = await fetch(route, {
+          credentials: 'same-origin',
+          headers: { Accept: 'text/html, text/x-osrm-snapshot' },
+        });
         // Only a 200 is a snapshot. A 401 (logged out mid-loop), a redirect to
         // /login or a 503 maintenance page would poison it with a document that
         // has no islands.

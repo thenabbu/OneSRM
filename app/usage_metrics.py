@@ -1,13 +1,24 @@
-"""Usage telemetry: which surfaces get used, and by whom.
+"""Usage telemetry: which surfaces get used. Aggregate only.
 
 Extracted from app/app.py (facade pump, cycle D). _track() is called from seven
 places across the app, so it lives below them rather than inside the facade. The
 retention prune runs inside _track() (self rate-limited to once/24h) — there is
 no scheduler for it by design.
 
+Two sinks, and only one of them leaves the process:
+
+  * usage_events — the protected application store. It holds the netid because
+    the account-deletion route reaches it, and it is bounded by
+    USAGE_EVENTS_RETENTION_DAYS and by that deletion.
+  * onesrm_events_total — a Prometheus counter with a CLOSED event vocabulary
+    and no account or device identifier in any label. A stable hash on `uid`
+    still identified a returning account across scrapes, so a growth chart of
+    "how many people" was really a chart of distinct hashes. Per-person counts
+    come from the table at render time (app/observability.py), where the entity
+    count is one SQL aggregate and nothing per-account is exported.
+
 Imports app.db + app.metrics only; re-exported from app.app.
 """
-import hashlib
 import logging
 import os
 import threading
@@ -53,18 +64,34 @@ def _prune_usage_events(now=None):
     return n
 
 
+# The closed event vocabulary. `event` is a Prometheus label value, so an id
+# outside this set would mint a series; _track drops it instead (the DB row is
+# dropped too — one rule for both sinks, so a test can never see a half-recorded
+# event). Every producer lives in this repo, so this list is a review surface,
+# not a client-facing contract.
+_USAGE_EVENTS = frozenset({
+    "page_view", "item_view",
+    "login_ok", "login_fail",
+    "sync_ok", "sync_fail", "sync_cached",
+    "feedback_fill_ok", "feedback_fill_fail",
+})
+
+
 def _track(event, target="", detail="", user=""):
     """One usage-event row: page views, syncs, feature usage. Closed
-    vocabulary (usage_events), no PII — user is the netid already stored
-    in the DB; never passwords, tokens, or portal payloads. ponytail:
-    plain INSERT, no batching — a few rows/day at this scale.
+    vocabulary (usage_events, and _USAGE_EVENTS above), no PII beyond the netid
+    the DB column already requires; never passwords, tokens, or portal
+    payloads. ponytail: plain INSERT, no batching — a few rows/day at this
+    scale.
 
-    Also mirrors the event into the in-process metric registry, so the
-    dashboard can chart activity live instead of only querying SQLite.
-    `user` reaches the metric ONLY as `_user_label(user)`: a truncated
-    sha256, never the netid — this repo is public and its dashboards are
-    served on the LAN, so a raw identifier in a label would leak it.
+    Also mirrors the event into the in-process metric registry, so a dashboard
+    can chart activity live instead of only querying SQLite. The labels are
+    `event` and `target` ONLY: the netid reaches neither. A truncated sha256
+    would still be a stable per-account handle that survives every scrape, which
+    is what made a "how many users" panel count hashes instead of people.
     """
+    if event not in _USAGE_EVENTS:
+        return
     try:
         insert_usage_event(time.strftime("%Y-%m-%d"), user, event, target, detail)
         _prune_usage_events()   # at most once a day (no-op otherwise)
@@ -76,32 +103,11 @@ def _track(event, target="", detail="", user=""):
         # telemetry working stays quiet.
         log.info("usage track failed event=%s error=%r", event, e)
     # Metric mirror runs whatever the DB did: a locked DB must not blind the
-    # live charts too. Label cardinality is bounded by design — at this
-    # scale (a student body, not a web audience) one series per active user
-    # per event is fine; revisit past a few thousand users.
+    # live charts too. Both label values are closed: `event` by _USAGE_EVENTS,
+    # `target` by the callers (a tab or item name from _TAB_NAMES/_ITEM_NAMES,
+    # or the panel route name), truncated as the last line of defence.
     try:
-        u = _user_label(user)
-        # label is `uid`, NOT `user`: the observability asset guard bans a
-        # `user` label outright because a raw netid there would leak PII into
-        # a LAN-served dashboard. Keeping the banned name and weakening the
-        # guard to fit a hashed value would remove the guard's whole point;
-        # `uid` reads as an opaque handle and cannot be mistaken for a netid.
-        metrics.inc("onesrm_events_total", event=event, uid=u,
+        metrics.inc("onesrm_events_total", event=event,
                     target=(target or "none")[:24])
-        if user:
-            metrics.inc("onesrm_active_users_total", uid=u)
     except Exception:
         pass
-
-
-def _user_label(user):
-    """Stable, non-reversible handle for a netid: 'u' + sha256[:10].
-
-    Returns 'anonymous' for an empty user so logged-out traffic has its own
-    series instead of vanishing. Truncated to 10 hex chars — enough to
-    correlate one user's activity across panels, far too little to recover
-    the netid, and short enough to keep legends readable.
-    """
-    if not user:
-        return "anonymous"
-    return "u" + hashlib.sha256(str(user).encode()).hexdigest()[:10]

@@ -382,13 +382,13 @@ label reaches any observability asset):
 | SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — the SDK adapter records ok or transport_error per operation. Transport errors include HTTP faults, network errors and unusable replies |
 | Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds`, `onesrm_push_tick_last_invocation_timestamp_seconds`, `onesrm_push_tick_items{state}`, `onesrm_push_reminders_claimed_total`, `onesrm_push_mode{mode}`, `onesrm_push_expected_mode{mode}`, `onesrm_push_mode_mismatch`, `onesrm_push_configured`, `onesrm_push_ready` |
 | Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
-| Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
-| Tabs | `onesrm_events_total{event="tab_view"}`, `onesrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
+| Usage | `onesrm_events_total{event,target}` — no account or device identifier in any label, raw or hashed. `event` is a closed ten-value vocabulary (`_USAGE_EVENTS`) and `target` is a tab name, an item name or a panel route name, all closed. See **Product analytics: what stopped** below |
+| Navigations | `onesrm_events_total{event="page_view",target="<panel>"}` — ONE row per navigation the user made. A document load is counted by the route handler; a soft navigation (the bundle swaps the region in place) reports itself through the `POST /api/track/tab` beacon. Hydration, panel feeds, feed retries, hover prefetches and the offline snapshot warm are all excluded by an `Accept` marker, so they add nothing |
 | Sync cost | `onesrm_sync_phase_duration_seconds` (phase=portal|scope|persist), `onesrm_sync_phase_ops_total` — one sync split by data source |
 | Wait time | `onesrm_operation_duration_seconds{operation="login",outcome}` (a cold first login, split by how it ended: `ok` / `bad_credentials` / `upstream_reject` = the portal answered and refused / `transport_failure` = it never answered / `local_refusal` / `unexpected` / `unclassified`) and `{operation="refresh",outcome}` (fresh / cached / partial / refused / failed; `refresh_auto` is the background stale-refresh) — a first login and a cache-hit refresh are different experiences, so they are never averaged together. `onesrm_refresh_cache_age_seconds` is how old the served data was and `onesrm_refresh_lock_wait_seconds` is the wait for another sync of the same account; neither is folded into work time |
 | SCOPE per op | `onesrm_scope_op_duration_seconds{op}`, `onesrm_scope_op_total{op,outcome}` — which SCOPE operation owns the seconds, and how each one ended |
 | Product | `onesrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
-| Visits & items | `onesrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `onesrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
+| Controls | `onesrm_item_views_total{item,tab}` and `onesrm_events_total{event="item_view"}` — one row per tracked control the user pressed, from the `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values. A control is never counted as a tab switch or a navigation |
 | Storage & freshness | `onesrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `onesrm_last_sync_age_seconds`, `onesrm_last_usage_event_age_seconds` |
 | Served freshness | `onesrm_feature_responses_total{feature,freshness}` (fresh / stale / missing / valid_empty / unknown) and `onesrm_fallback_served_total{feature,source}` (portal / scope) — one pair per feature per render, dated by the payload's own clock (`feature_clocks_json`, `scope_json[op].ts`, `tt_fetched_at`), so a sync that KEEPS stored data cannot green it. `valid_empty` is a recognized zero that is still young; once it ages past the TTL it reports `stale` |
 | SCOPE runs | `onesrm_scope_result_total{result}` (committed / partial / cache / disabled / aborted / auth / transport / decode — one per run, at the blob write) and `onesrm_scope_breakup_result_total{result}` for the mark-breakup pass, which is never folded into the run |
@@ -411,6 +411,83 @@ Two design notes worth knowing before adding a series:
 - **Gauges run at render time** (~once per 30s scrape). The DB gauges open
   their own short-lived connection rather than using `db()`, so a scrape can
   never join an in-flight transaction or block a writer.
+
+### Product analytics: what stopped, and what replaces it
+
+The usage counter used to carry a `uid` label: `u` + `sha256(netid)[:10]`. A
+hash is not a privacy measure once it is stable — the same account kept the same
+handle across every scrape and every deploy, so `count by (uid)` counted
+returning people and "how many users" was really "how many distinct hashes ever
+seen", a number that only climbs. The label is gone. No account or device
+identifier is exported now, raw or hashed, and `test_metrics` proves it by
+rendering the exposition after two different accounts and asserting one series
+set.
+
+**Stopped series** (they will go stale in Prometheus, then age out with the
+retention window — nothing needs deleting):
+
+| Series | Why it stopped | Replacement |
+|---|---|---|
+| `onesrm_events_total{...uid}` | the handle itself | `onesrm_events_total{event,target}` — same counts, one series per event/target instead of one per account per event |
+| `onesrm_active_users_total{uid}` | per-account counter; reset on every deploy and double-counted an event per user | `onesrm_users_active_24h` and `_users_active_7d` (from `usage_events`) |
+| `onesrm_user_session_span_seconds` | labelled a visit but measured the gap between two *interaction* ticks — a tab left open four hours read as a four-hour visit | none: the interaction stream has no visibility or heartbeat signal, so no honest duration exists. Use `onesrm_users_active_24h` for reach and `onesrm_activity_by_hour` for when |
+| `onesrm_tab_render_duration_seconds` | observed on a POST beacon for "time from tab request to first byte"; the beacon renders nothing | `onesrm_http_request_duration_seconds{route="/marks"}` and the other panel routes |
+| `onesrm_events_total{event="tab_view"}` | tabs are real `<a href>` navigations here, so a switch never reached the beacon; the only producer was `bindItemBeacon`, which always sends an item, so one control click also recorded a "switched tab" | `onesrm_events_total{event="page_view",target="<panel>"}` — which page was opened — plus `item_view` for the control |
+
+**Replacement queries** for the four questions the removed panels asked:
+
+```promql
+# how many people used it (24h / 7d) — the denominator is the retained window
+onesrm_users_active_24h
+onesrm_users_active_7d
+
+# growth: first observed inside the retained window, not all time
+onesrm_users_new_24h      # + _new_7d
+onesrm_users_returning_24h
+
+# which pages get opened, per day
+sum by (target) (increase(onesrm_events_total{event="page_view"}[24h]))
+
+# which controls get pressed, per page
+sum by (item, tab) (increase(onesrm_item_views_total[24h]))
+
+# when in the day people use it (7-day mean, server-local hour)
+onesrm_activity_by_hour
+```
+
+**Definitions** (the ones the numbers above mean):
+
+- **active** — one or more `usage_events` rows in the window, from a signed-in
+  session. Bots, healthchecks and logged-out traffic are not events at all, so
+  they cannot inflate it.
+- **new** — the account's FIRST row falls inside the window. "First" means first
+  *observed*, and the observation window is the retained one
+  (`USAGE_EVENTS_RETENTION_DAYS`, 365 by default): once a returning account's
+  older rows are pruned it reads as new. That is deliberate and pinned by
+  `test_product_analytics`, so a future SQL change has to argue with a test.
+- **returning** — first row older than 24 h (or 7 d) AND a row inside the
+  window. `new + returning = active` for the same window.
+- **denominator** — accounts with at least one row in the window. It is not the
+  user table, so somebody who signed up and never loaded a page is not counted
+  as an inactive user.
+- **timezone** — `ts` is a Unix epoch (UTC). `day` is `strftime("%Y-%m-%d")` in
+  the server's local timezone, so a day bucket follows the host clock;
+  `onesrm_activity_by_hour` is the host's local hour for the same reason.
+- **navigation** — one page the user actually moved to. A document load counts
+  once; a soft navigation counts once; a reload counts once (the user waited
+  twice). Hydration, panel feeds, feed retries, hover prefetches, the offline
+  snapshot warm and panel-data API calls count zero, and are excluded by an
+  `Accept` marker rather than by a timing heuristic.
+
+**Retained history needs an operator decision, not a code change.** Prometheus
+here has its own retention and no admin API on the scrape path, so the old
+per-account series cannot be deleted by this app. They stop being written at the
+deploy that ships this change and then age out. If the same exposition is being
+scraped into a LONGER-lived store elsewhere (a remote-write target, a hosted
+Prometheus, a Grafana Cloud free tier), that store still holds a year of
+per-account handles and **only its operator can delete them** — use its own
+`delete_series` / retention tooling. Nothing in this repo reaches it, and this
+change deliberately does not try.
 
 ## CAPTCHA dataset capture (off by default)
 
