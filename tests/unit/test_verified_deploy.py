@@ -19,6 +19,9 @@ class FakeHost(host.Deployment):
         self.red = set()
         self.switches = []
 
+    def inspect(self, expression):
+        return self.running["id"]
+
     def snapshot(self):
         return "retained.db"
 
@@ -64,6 +67,13 @@ class Transaction(unittest.TestCase):
         })
         self.deploy.running = self.candidate
         self.deploy.reconcile()
+        self.assertEqual(self.deploy.running, self.previous)
+        self.assertFalse(self.deploy.pending.exists())
+
+    def test_operator_can_roll_back_an_unhealthy_verified_image(self):
+        self.deploy.apply(self.candidate, self.previous)
+        self.deploy.running = {**self.candidate, "unhealthy": True}
+        self.deploy.rollback()
         self.assertEqual(self.deploy.running, self.previous)
         self.assertFalse(self.deploy.pending.exists())
 
