@@ -305,10 +305,6 @@ def _sampler_loop():
     # series at all (quiet boot — no false page), then data lands within 20s.
     while True:
         time.sleep(COLLECTOR_INTERVAL_S)
-        try:
-            sweep_idle_visits()    # 30-min idle threshold, sampled every 20s
-        except Exception:
-            pass
         sample_now()
 
 
@@ -474,10 +470,10 @@ metrics.gauge("onesrm_process_threads", _proc_threads)
 # this process, so they are read fresh on every scrape.
 #
 # All of them are plain numbers with NO per-user label, so none of them can
-# leak a netid into a LAN-served dashboard (see the `uid` rule in
-# app/metrics.py). Per-user breakdowns that Grafana cannot hold here without
-# exploding cardinality are served as a distribution instead — see
-# onesrm_user_db_bytes_bucket below.
+# leak a netid — or a hash of one, which identifies the same returning account
+# across scrapes — into a LAN-served dashboard. Per-user breakdowns that
+# Grafana cannot hold here without exploding cardinality are served as a
+# distribution instead — see onesrm_user_db_bytes_bucket below.
 
 
 def _distinct_users(c):
@@ -498,10 +494,11 @@ def _now_sql():
 def _active_users_24h(c, now_sql=None):
     """Distinct people who did ANYTHING in the last 24h.
 
-    The live counter onesrm_active_users_total{uid} answers "who is on right
-    now" but resets on every deploy and double-counts an event per user, so it
-    cannot answer "how many people used the app today". This reads usage_events
-    directly: one row per event, one user column, a 24h floor on ts.
+    The only person-counting signal left, by design: a per-account counter
+    would need an account handle in a label, and a truncated sha256 is still a
+    stable handle. This reads usage_events directly — one row per event, one
+    user column, a 24h floor on ts — so the count is one aggregate and nothing
+    per-account is exported.
     """
     now_sql = now_sql or _now_sql()
     return c.execute("SELECT COUNT(DISTINCT user) FROM usage_events "
@@ -632,79 +629,6 @@ def _user_db_bytes_buckets():
 
 
 
-# ── Visit span: how long one sitting actually lasts ───────────────────────
-# Lives here, not in app.py, because app.py is line-ratcheted (see
-# scripts/check_architecture.py) and this is self-contained telemetry.
-# usage_events already stores one row per page view / tab view, so per-VIEW
-# duration is derivable later; what it cannot say is "how long was someone
-# here". A visit is a run of activity with no gap longer than SESSION_GAP_S.
-# Tracking it in memory is enough: the span is only recorded when a visit
-# ENDS (a gap is observed), so nothing is lost on restart except the visit in
-# flight, which the restart would have truncated anyway.
-SESSION_GAP_S = 1800          # 30 min idle ends a visit
-VISIT_MAP_CAP = 4096          # bound on the per-netid maps, same idea as VISIT_MAP_CAP
-_visit_start = {}             # netid -> monotonic ts of the first activity
-_visit_last = {}              # netid -> monotonic ts of the latest activity
-
-# usage_events already stores one row per page view / tab view, so per-VIEW
-# duration is derivable later; what it cannot say is "how long was someone
-# here". A visit is a run of activity with no gap longer than SESSION_GAP_S.
-# Tracking it in memory is enough: the span is only recorded when a visit
-# ENDS (a gap is observed), so nothing is lost on restart except the visit in
-# flight, which would have been truncated by the restart anyway.
-
-
-def track_session_activity(netid, now=None):
-    """Fold one activity tick into the caller's current visit.
-
-    Says nothing to Prometheus until the visit closes; closing emits the span
-    into onesrm_user_session_span_seconds. Cheap: two dict reads/writes.
-    """
-    try:
-        now = time.monotonic() if now is None else now
-        last = _visit_last.get(netid)
-        if last is None or now - last > SESSION_GAP_S:
-            # a previous visit ended exactly here — record its span first
-            if last is not None:
-                start = _visit_start.get(netid, last)
-                _emit_session_span(last - start)
-            _visit_start[netid] = now
-        # bound the maps like every other per-user limiter in this module
-        if len(_visit_last) > VISIT_MAP_CAP:
-            _visit_start.clear()
-            _visit_last.clear()
-            _visit_start[netid] = now
-        _visit_last[netid] = now
-    except Exception:
-        pass
-
-
-def _emit_session_span(seconds):
-    try:
-        metrics.observe("onesrm_user_session_span_seconds", max(0.0, seconds))
-    except Exception:
-        pass
-
-
-def sweep_idle_visits(now=None):
-    """Close visits that have gone quiet but never produced a new tick.
-
-    Without this, the LAST visit of every sitting is never recorded — someone
-    opens the app, reads for 4 minutes, and leaves, and nothing fires because
-    a gap is only noticed on the NEXT visit. Called from the metrics render
-    path (once per scrape), which is cheap and needs no scheduler.
-    """
-    try:
-        now = time.monotonic() if now is None else now
-        for netid in list(_visit_last.keys()):
-            last = _visit_last[netid]
-            if now - last > SESSION_GAP_S:
-                start = _visit_start.get(netid, last)
-                _emit_session_span(last - start)
-                _visit_start.pop(netid, None)
-                _visit_last.pop(netid, None)
-    except Exception:
-        pass
 
 # ── Per-user storage histogram ────────────────────────────────────────────
 # Rendered as a proper Prometheus histogram: the bucket boundaries are fixed
