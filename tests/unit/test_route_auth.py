@@ -39,6 +39,9 @@ PUBLIC = {
     # guards on `if netid:` and returns 204 always, so an anonymous beacon is a
     # no-op (pinned separately in test_product_analytics). Not a regression.
     "/api/track/tab": "204-always beacon; writes only when a session exists",
+    # Same contract, same reason: the collector returns 204 before it reads the
+    # body when there is no session, so an anonymous POST counts nothing.
+    "/api/health/sample": "204-always health beacon; counts only when a session exists",
 }
 
 # Methods that cannot be exercised anonymously without a real body.

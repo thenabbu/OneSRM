@@ -16,6 +16,7 @@ import { bootstrapSessionOffline, currentNetid, sessionGroupKey, wireLogoutLink 
 import { claimSnapshotOwner, warmShells } from './session/shell';
 import { mountBanner } from './pwa/banner';
 import { swapWhenHidden } from './pwa/update';
+import { bootOutcome, reportHealth } from './health';
 import { startOutbox, queueWrite } from './data/outbox';
 import { bindCopyTargets } from './data/copy';
 import { bindAttView } from './data/attView';
@@ -350,13 +351,21 @@ export async function refreshIslands(
 // cache with no key and paints nothing, which is the "offline shows an empty
 // panel" bug in miniature.
 void (async () => {
-  await bootstrapSessionOffline(document);
-  // Claim the offline snapshot for whoever this page was rendered for BEFORE
-  // anything else touches the cache: the worker resolves a cached page through
-  // that record, so a late write leaves a window where a second student on a
-  // shared device could be served the first student's snapshot.
-  void claimSnapshotOwner();
-  await hydrateAll(document, Date.now() / 1000);
+  try {
+    await bootstrapSessionOffline(document);
+    // Claim the offline snapshot for whoever this page was rendered for BEFORE
+    // anything else touches the cache: the worker resolves a cached page through
+    // that record, so a late write leaves a window where a second student on a
+    // shared device could be served the first student's snapshot.
+    void claimSnapshotOwner();
+    await hydrateAll(document, Date.now() / 1000);
+  } catch (err) {
+    // The outcome boundary: report, then fail exactly as this boot failed
+    // before the sample existed. Nothing here changes the error's path.
+    reportHealth(bootOutcome(true));
+    throw err;
+  }
+  reportHealth(bootOutcome(false));
 })();
 
 // NOT chained behind hydrateAll. Islands hydrate against the network, and a slow

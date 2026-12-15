@@ -985,12 +985,14 @@ from .observability import (  # noqa: E402,F401 — re-exported
     _db_size_bytes,
     _db_stat,
     _db_wal_bytes,
+    _health_enabled,
     _proc_rss_bytes,
     _proc_threads,
     _push_tick_last_ok_ts,
     healthz,
     internal_captcha_capture,
     internal_metrics,
+    track_health,
     track_session_activity,
 )
 
@@ -1239,6 +1241,10 @@ def create_app(config=None):
     a.errorhandler(Exception)(_unhandled_error)
     a.after_request(_log_request)
     a.after_request(_security_headers)
+    # Browser health sampling: BROWSER_HEALTH_SAMPLES gates the collector AND the
+    # <body data-health-sample> stamp, so a disabled deployment issues no request
+    # at all instead of one the server throws away.
+    a.context_processor(lambda: {"health_sample": _health_enabled()})
     # Route tables live in app/blueprints/ (auth, dashboard, marks, timetable,
     # push, feedback, internal), one module per area. The blueprints are
     # FlatBlueprints: endpoints keep their bare names (`login`, not

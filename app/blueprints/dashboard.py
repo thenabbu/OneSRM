@@ -1,5 +1,5 @@
 """Dashboard route: the authenticated index page (P3.1: ten real panels)."""
-from ..app import index, track_tab
+from ..app import index, track_health, track_tab
 from ..views.dashboard import (
     academics,
     attendance,
@@ -26,3 +26,4 @@ bp.add_url_rule("/helper", view_func=helper)
 bp.add_url_rule("/faculty", view_func=faculty)
 bp.add_url_rule("/settings", view_func=settings)
 bp.add_url_rule("/api/track/tab", methods=["POST"], view_func=track_tab)
+bp.add_url_rule("/api/health/sample", methods=["POST"], view_func=track_health)
