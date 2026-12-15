@@ -73,7 +73,7 @@ details[open]>summary .acad-chev{transform:rotate(180deg)}
 @media (prefers-reduced-motion:reduce){.acad-chev{transition:none}}
 </style>{% endblock %}
 {%- set scope_pending = scope_sync_state in ('stale', 'running') -%}
-</head><body class="bg-base-100 text-base-content" data-scope-sync="{{ scope_sync_state }}"{% if data_netid %} data-netid="{{ data_netid }}"{% endif %}>
+</head><body class="bg-base-100 text-base-content" data-scope-sync="{{ scope_sync_state }}"{% if health_sample %} data-health-sample="1" data-health-route="{{ active_tab }}"{% endif %}{% if data_netid %} data-netid="{{ data_netid }}"{% endif %}>
 <!-- Desktop: full navbar — brand | every page | sync + actions right. The
      desktop bar has room for every destination, so nothing hides behind a
      More menu here; that split is a phone-only affordance. -->

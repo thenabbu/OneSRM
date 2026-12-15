@@ -379,16 +379,16 @@ label reaches any observability asset):
 |---|---|
 | HTTP | `onesrm_http_requests_total`, `onesrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
 | Sync | `onesrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
-| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
+| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — the SDK adapter records ok or transport_error per operation. Transport errors include HTTP faults, network errors and unusable replies |
 | Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds`, `onesrm_push_tick_last_invocation_timestamp_seconds`, `onesrm_push_tick_items{state}`, `onesrm_push_reminders_claimed_total`, `onesrm_push_mode{mode}`, `onesrm_push_expected_mode{mode}`, `onesrm_push_mode_mismatch`, `onesrm_push_configured`, `onesrm_push_ready` |
 | Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
-| Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
-| Tabs | `onesrm_events_total{event="tab_view"}`, `onesrm_tab_render_duration_seconds` — tabs switch client-side, so this comes from a beacon (`POST /api/track/tab`), not a page load |
+| Usage | `onesrm_events_total{event,target}` — no account or device identifier in any label, raw or hashed. `event` is a closed ten-value vocabulary (`_USAGE_EVENTS`) and `target` is a tab name, an item name or a panel route name, all closed. See **Product analytics: what stopped** below |
+| Navigations | `onesrm_events_total{event="page_view",target="<panel>"}` — ONE row per navigation the user made. A document load is counted by the route handler; a soft navigation (the bundle swaps the region in place) reports itself through the `POST /api/track/tab` beacon. Hydration, panel feeds, feed retries, hover prefetches and the offline snapshot warm are all excluded by an `Accept` marker, so they add nothing |
 | Sync cost | `onesrm_sync_phase_duration_seconds` (phase=portal|scope|persist), `onesrm_sync_phase_ops_total` — one sync split by data source |
 | Wait time | `onesrm_operation_duration_seconds{operation="login",outcome}` (a cold first login, split by how it ended: `ok` / `bad_credentials` / `upstream_reject` = the portal answered and refused / `transport_failure` = it never answered / `local_refusal` / `unexpected` / `unclassified`) and `{operation="refresh",outcome}` (fresh / cached / partial / refused / failed; `refresh_auto` is the background stale-refresh) — a first login and a cache-hit refresh are different experiences, so they are never averaged together. `onesrm_refresh_cache_age_seconds` is how old the served data was and `onesrm_refresh_lock_wait_seconds` is the wait for another sync of the same account; neither is folded into work time |
 | SCOPE per op | `onesrm_scope_op_duration_seconds{op}`, `onesrm_scope_op_total{op,outcome}` — which SCOPE operation owns the seconds, and how each one ended |
 | Product | `onesrm_users_total`, `_users_synced_total`, `_users_active_{24h,7d}`, `_users_new_{24h,7d}`, `_users_returning_24h`, `_auth_sessions_active` — read from `usage_events`/`users`/`cookies` at scrape time, so they survive a redeploy (a counter would reset to 0 and lie for the rest of the day) |
-| Visits & items | `onesrm_user_session_span_seconds` (a visit is activity with no 30-min gap; closed by the next tick or by the scrape sweep), `onesrm_item_views_total{item,tab}` — from the same `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values |
+| Controls | `onesrm_item_views_total{item,tab}` and `onesrm_events_total{event="item_view"}` — one row per tracked control the user pressed, from the `POST /api/track/tab` beacon, against a closed vocabulary (`_ITEM_NAMES`) so a stale attribute cannot mint label values. A control is never counted as a tab switch or a navigation |
 | Storage & freshness | `onesrm_user_db_bytes` (a HISTOGRAM of per-account storage, never a per-user label — a per-account size in a public dashboard is the same leak as a netid), `onesrm_last_sync_age_seconds`, `onesrm_last_usage_event_age_seconds` |
 | Served freshness | `onesrm_feature_responses_total{feature,freshness}` (fresh / stale / missing / valid_empty / unknown) and `onesrm_fallback_served_total{feature,source}` (portal / scope) — one pair per feature per render, dated by the payload's own clock (`feature_clocks_json`, `scope_json[op].ts`, `tt_fetched_at`), so a sync that KEEPS stored data cannot green it. `valid_empty` is a recognized zero that is still young; once it ages past the TTL it reports `stale` |
 | SCOPE runs | `onesrm_scope_result_total{result}` (committed / partial / cache / disabled / aborted / auth / transport / decode — one per run, at the blob write) and `onesrm_scope_breakup_result_total{result}` for the mark-breakup pass, which is never folded into the run |
@@ -411,6 +411,83 @@ Two design notes worth knowing before adding a series:
 - **Gauges run at render time** (~once per 30s scrape). The DB gauges open
   their own short-lived connection rather than using `db()`, so a scrape can
   never join an in-flight transaction or block a writer.
+
+### Product analytics: what stopped, and what replaces it
+
+The usage counter used to carry a `uid` label: `u` + `sha256(netid)[:10]`. A
+hash is not a privacy measure once it is stable — the same account kept the same
+handle across every scrape and every deploy, so `count by (uid)` counted
+returning people and "how many users" was really "how many distinct hashes ever
+seen", a number that only climbs. The label is gone. No account or device
+identifier is exported now, raw or hashed, and `test_metrics` proves it by
+rendering the exposition after two different accounts and asserting one series
+set.
+
+**Stopped series** (they will go stale in Prometheus, then age out with the
+retention window — nothing needs deleting):
+
+| Series | Why it stopped | Replacement |
+|---|---|---|
+| `onesrm_events_total{...uid}` | the handle itself | `onesrm_events_total{event,target}` — same counts, one series per event/target instead of one per account per event |
+| `onesrm_active_users_total{uid}` | per-account counter; reset on every deploy and double-counted an event per user | `onesrm_users_active_24h` and `_users_active_7d` (from `usage_events`) |
+| `onesrm_user_session_span_seconds` | labelled a visit but measured the gap between two *interaction* ticks — a tab left open four hours read as a four-hour visit | none: the interaction stream has no visibility or heartbeat signal, so no honest duration exists. Use `onesrm_users_active_24h` for reach and `onesrm_activity_by_hour` for when |
+| `onesrm_tab_render_duration_seconds` | observed on a POST beacon for "time from tab request to first byte"; the beacon renders nothing | `onesrm_http_request_duration_seconds{route="/marks"}` and the other panel routes |
+| `onesrm_events_total{event="tab_view"}` | tabs are real `<a href>` navigations here, so a switch never reached the beacon; the only producer was `bindItemBeacon`, which always sends an item, so one control click also recorded a "switched tab" | `onesrm_events_total{event="page_view",target="<panel>"}` — which page was opened — plus `item_view` for the control |
+
+**Replacement queries** for the four questions the removed panels asked:
+
+```promql
+# how many people used it (24h / 7d) — the denominator is the retained window
+onesrm_users_active_24h
+onesrm_users_active_7d
+
+# growth: first observed inside the retained window, not all time
+onesrm_users_new_24h      # + _new_7d
+onesrm_users_returning_24h
+
+# which pages get opened, per day
+sum by (target) (increase(onesrm_events_total{event="page_view"}[24h]))
+
+# which controls get pressed, per page
+sum by (item, tab) (increase(onesrm_item_views_total[24h]))
+
+# when in the day people use it (7-day mean, server-local hour)
+onesrm_activity_by_hour
+```
+
+**Definitions** (the ones the numbers above mean):
+
+- **active** — one or more `usage_events` rows in the window, from a signed-in
+  session. Bots, healthchecks and logged-out traffic are not events at all, so
+  they cannot inflate it.
+- **new** — the account's FIRST row falls inside the window. "First" means first
+  *observed*, and the observation window is the retained one
+  (`USAGE_EVENTS_RETENTION_DAYS`, 365 by default): once a returning account's
+  older rows are pruned it reads as new. That is deliberate and pinned by
+  `test_product_analytics`, so a future SQL change has to argue with a test.
+- **returning** — first row older than 24 h (or 7 d) AND a row inside the
+  window. `new + returning = active` for the same window.
+- **denominator** — accounts with at least one row in the window. It is not the
+  user table, so somebody who signed up and never loaded a page is not counted
+  as an inactive user.
+- **timezone** — `ts` is a Unix epoch (UTC). `day` is `strftime("%Y-%m-%d")` in
+  the server's local timezone, so a day bucket follows the host clock;
+  `onesrm_activity_by_hour` is the host's local hour for the same reason.
+- **navigation** — one page the user actually moved to. A document load counts
+  once; a soft navigation counts once; a reload counts once (the user waited
+  twice). Hydration, panel feeds, feed retries, hover prefetches, the offline
+  snapshot warm and panel-data API calls count zero, and are excluded by an
+  `Accept` marker rather than by a timing heuristic.
+
+**Retained history needs an operator decision, not a code change.** Prometheus
+here has its own retention and no admin API on the scrape path, so the old
+per-account series cannot be deleted by this app. They stop being written at the
+deploy that ships this change and then age out. If the same exposition is being
+scraped into a LONGER-lived store elsewhere (a remote-write target, a hosted
+Prometheus, a Grafana Cloud free tier), that store still holds a year of
+per-account handles and **only its operator can delete them** — use its own
+`delete_series` / retention tooling. Nothing in this repo reaches it, and this
+change deliberately does not try.
 
 ## CAPTCHA dataset capture (off by default)
 
@@ -940,80 +1017,43 @@ depends on the rollback order.
 
 ### What each panel means
 
-The dashboard (`onesrm-observability` uid, folder OneSRM) is 53 panels
-organised as eight collapsible subsystem **rows**. Collapse the rows you are not
-looking at; a row expands only when that subsystem is in question.
+The OneSRM dashboard (UID `onesrm-observability`, folder OneSRM) opens on
+the last hour with a 30-second refresh. Panels use the provisioned Prometheus
+datasource (UID `prometheus`) and the production app scrape.
 
-**Liveness** — six stat panels, the first things to read when something is
-wrong:
-- **Scrape up** — `up{job="onesrm"}`: 1 = the endpoint answered. 0 = app
-  down, restarting, or the token file stopped matching `METRICS_SECRET` (secret
-  rotated on one side only).
-- **Push tick age** — seconds since the last successful
-  `POST /internal/push/tick`; the dead-man switch. Healthy ≈ 0–120s, alerts
-  past 300s.
-- **Portal cooldown** — live cooldown armed after 3 consecutive portal
-  failures (5min doubling, capped 30min). Sustained >0 = retries keep failing.
-- **Process RSS / Threads** — memory and thread count. RSS that only climbs
-  across days is a leak; threads pinned at the gunicorn `--threads` ceiling
-  means requests are queuing.
-- **DB size** — `srm.db` on disk.
+- **App scrape** distinguishes a successful scrape, a failed scrape,
+  a sample more than 90 seconds old, and a missing target. Use the corresponding
+  panel link when the scrape fails. **Observer rule** shows the local Watchdog
+  evaluation. Check the [off-box probe and heartbeat receiver](#independent-checks-off-box-probe-and-watchdog)
+  for public reachability and observer-host or delivery failures.
+- **Login outcomes** and **Manual refresh outcomes** show counts over rolling
+  15-minute windows. Flat zero on a previously observed outcome means no
+  events in that window. An absent series can mean the outcome has yet to
+  occur since startup or the target is unavailable. Use **App scrape**
+  to tell those apart. Newly seen counters need two samples.
+- **Served freshness by feature** uses each rendered payload's clock. A young
+  recognized empty result is `valid_empty`. Expired data is `stale`, absent
+  data is `missing`, and data without a usable clock is `unknown`.
+- **Push tick age** measures the last completed scheduler call. Compare it
+  with **Push invocation age** and **Push delivery**. Delivery readiness
+  requires live mode and configured VAPID keys. Provider outcomes show
+  acceptance by the push service.
+- **User wait and served cache** separates the time to a login or manual
+  refresh outcome, cache-hit payload age, and lock wait. **Background work and
+  portal parsing** shows automatic refresh outcomes, sync phase latency and
+  parser outcomes. Typed portal outcomes cover fees today. Older parse-empty
+  counters cover other pages and include some legitimate empty responses.
+- **HTTP and dependencies** shows user traffic and 5xx errors without health
+  and internal probes, plus SCOPE status. **Collector and resources** shows
+  the DB sampler's verdict and last good sample age. DB and WAL size stay
+  blank once that snapshot is more than ten minutes old.
 
-**HTTP requests**
-- **Requests/min by status class** — throughput split 2xx/3xx/4xx/5xx. A 5xx
-  bump is the fastest signal that a deploy broke a handler.
-- **Latency p50/p95/p99 across all routes** — server-side duration.
-- **Top routes by request rate** / **by p95 latency** — where the traffic and
-  the slowness are. Cardinality is bounded by the route table.
-- **Errors by route (5xx only)** — 4xx is excluded deliberately: bad logins and
-  bot 404s would drown the signal.
-- **Unmatched requests (24h)** — paths no route handles. A jump usually means a
-  deploy removed a route that clients still call.
-
-**Portal syncs**
-- **Syncs/min by pipeline and outcome** — `ok` vs `error` per pipeline (http /
-  playwright). Playwright is archived behind a flag, so flat zero is correct.
-- **Error classes (1h)** — failing syncs by the typed `error=` label
-  (bad_credentials, rate_limited, portal_cooldown, busy, portal_down,
-  markup_changed, internal, auth, captcha, other).
-- **Sync duration p50/p95** — buckets top at 150s = the pipeline deadline.
-- **Cache hits vs joined vs real syncs** — how refreshes resolved: cached,
-  joined an in-flight sync, or a real portal scrape. cached+joined should dwarf
-  real syncs; if not, every user pays full scrape cost.
-- **Parse-empty by page (24h)** — zero-row parses = markup drift. Alive-empty is
-  legitimate for seasonal pages; a normally-populated page going empty is the
-  earliest drift signal.
-- **Scrape-lock rejections** — syncs refused while the lock was held.
-- **Captcha attempts per login** — OCR health; creeping up = changed captcha.
-- **Preflight fates** — ready / consumed / wasted / busy / failed in the
-  captcha pre-warm path. High `wasted` = pre-warming sessions nobody uses.
-
-**SCOPE backend** (second data source; failures surface as empty tabs)
-- **Calls/min by operation** and **Outcome split** — ok / http_error /
-  transport_error. `transport_error` = host unreachable or timed out;
-  `http_error` = it answered with a fault.
-- **Latency p50/p95 by operation** — client timeout is 15s; approaching it
-  means imminent failures.
-- **Fault rate by operation** — a single op high here points at a contract
-  change on that op.
-
-**Push notifications**
-- **Delivery outcomes (1h)** — ok / retryable / dead / deadline / error.
-  `dead` is a 404/410 (subscription deleted); `deadline` means the tick ran out
-  of time and deferred the send.
-- **Send latency p50/p95** — per-send timeout is 5s.
-- **Delivery success rate** and **Push tick throughput**.
-
-**Database**
-- **Query rate by verb** — statements/min by leading SQL verb. A SELECT rate
-  climbing without traffic is an N+1 or a polling loop.
-- **Query latency p50/p95/p99** — reads should sit in single-digit ms; rising
-  write p95 means lock contention.
-- **DB and WAL size** — a WAL that only grows means checkpoints are not
-  completing.
-- **Row counts** — users = adoption; push_subscriptions growing without users =
-  dead devices; push_sent_log / usage_events are retention-managed, so growth
-  there means pruning broke.
+Use the dashboard links to [verify the deployed revision](#verify-a-release)
+and [check backup status](#daily-off-host-encrypted-backup). Delivery verifies
+the running OCI revision, and the backup job writes its publication status on
+the lab host. Grafana needs a scraped running-image identity and a lab-host
+backup exporter to display those values. The off-box probe and missed-ping
+receiver also have no status feed into this Prometheus.
 
 ### What each alert means (thresholds are STARTING POINTS)
 

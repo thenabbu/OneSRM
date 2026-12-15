@@ -17,9 +17,11 @@ from flask import request
 
 from . import db as dbmod
 from . import metrics
+from .config import _flag
 from .db import ping
 from .faculty import store as faculty_store
 from .logging_setup import log_with_kv
+from .state import _rate_lock
 
 log_http = logging.getLogger("onesrm.http")
 
@@ -303,10 +305,6 @@ def _sampler_loop():
     # series at all (quiet boot — no false page), then data lands within 20s.
     while True:
         time.sleep(COLLECTOR_INTERVAL_S)
-        try:
-            sweep_idle_visits()    # 30-min idle threshold, sampled every 20s
-        except Exception:
-            pass
         sample_now()
 
 
@@ -472,10 +470,10 @@ metrics.gauge("onesrm_process_threads", _proc_threads)
 # this process, so they are read fresh on every scrape.
 #
 # All of them are plain numbers with NO per-user label, so none of them can
-# leak a netid into a LAN-served dashboard (see the `uid` rule in
-# app/metrics.py). Per-user breakdowns that Grafana cannot hold here without
-# exploding cardinality are served as a distribution instead — see
-# onesrm_user_db_bytes_bucket below.
+# leak a netid — or a hash of one, which identifies the same returning account
+# across scrapes — into a LAN-served dashboard. Per-user breakdowns that
+# Grafana cannot hold here without exploding cardinality are served as a
+# distribution instead — see onesrm_user_db_bytes_bucket below.
 
 
 def _distinct_users(c):
@@ -496,10 +494,11 @@ def _now_sql():
 def _active_users_24h(c, now_sql=None):
     """Distinct people who did ANYTHING in the last 24h.
 
-    The live counter onesrm_active_users_total{uid} answers "who is on right
-    now" but resets on every deploy and double-counts an event per user, so it
-    cannot answer "how many people used the app today". This reads usage_events
-    directly: one row per event, one user column, a 24h floor on ts.
+    The only person-counting signal left, by design: a per-account counter
+    would need an account handle in a label, and a truncated sha256 is still a
+    stable handle. This reads usage_events directly — one row per event, one
+    user column, a 24h floor on ts — so the count is one aggregate and nothing
+    per-account is exported.
     """
     now_sql = now_sql or _now_sql()
     return c.execute("SELECT COUNT(DISTINCT user) FROM usage_events "
@@ -630,79 +629,6 @@ def _user_db_bytes_buckets():
 
 
 
-# ── Visit span: how long one sitting actually lasts ───────────────────────
-# Lives here, not in app.py, because app.py is line-ratcheted (see
-# scripts/check_architecture.py) and this is self-contained telemetry.
-# usage_events already stores one row per page view / tab view, so per-VIEW
-# duration is derivable later; what it cannot say is "how long was someone
-# here". A visit is a run of activity with no gap longer than SESSION_GAP_S.
-# Tracking it in memory is enough: the span is only recorded when a visit
-# ENDS (a gap is observed), so nothing is lost on restart except the visit in
-# flight, which the restart would have truncated anyway.
-SESSION_GAP_S = 1800          # 30 min idle ends a visit
-VISIT_MAP_CAP = 4096          # bound on the per-netid maps, same idea as VISIT_MAP_CAP
-_visit_start = {}             # netid -> monotonic ts of the first activity
-_visit_last = {}              # netid -> monotonic ts of the latest activity
-
-# usage_events already stores one row per page view / tab view, so per-VIEW
-# duration is derivable later; what it cannot say is "how long was someone
-# here". A visit is a run of activity with no gap longer than SESSION_GAP_S.
-# Tracking it in memory is enough: the span is only recorded when a visit
-# ENDS (a gap is observed), so nothing is lost on restart except the visit in
-# flight, which would have been truncated by the restart anyway.
-
-
-def track_session_activity(netid, now=None):
-    """Fold one activity tick into the caller's current visit.
-
-    Says nothing to Prometheus until the visit closes; closing emits the span
-    into onesrm_user_session_span_seconds. Cheap: two dict reads/writes.
-    """
-    try:
-        now = time.monotonic() if now is None else now
-        last = _visit_last.get(netid)
-        if last is None or now - last > SESSION_GAP_S:
-            # a previous visit ended exactly here — record its span first
-            if last is not None:
-                start = _visit_start.get(netid, last)
-                _emit_session_span(last - start)
-            _visit_start[netid] = now
-        # bound the maps like every other per-user limiter in this module
-        if len(_visit_last) > VISIT_MAP_CAP:
-            _visit_start.clear()
-            _visit_last.clear()
-            _visit_start[netid] = now
-        _visit_last[netid] = now
-    except Exception:
-        pass
-
-
-def _emit_session_span(seconds):
-    try:
-        metrics.observe("onesrm_user_session_span_seconds", max(0.0, seconds))
-    except Exception:
-        pass
-
-
-def sweep_idle_visits(now=None):
-    """Close visits that have gone quiet but never produced a new tick.
-
-    Without this, the LAST visit of every sitting is never recorded — someone
-    opens the app, reads for 4 minutes, and leaves, and nothing fires because
-    a gap is only noticed on the NEXT visit. Called from the metrics render
-    path (once per scrape), which is cheap and needs no scheduler.
-    """
-    try:
-        now = time.monotonic() if now is None else now
-        for netid in list(_visit_last.keys()):
-            last = _visit_last[netid]
-            if now - last > SESSION_GAP_S:
-                start = _visit_start.get(netid, last)
-                _emit_session_span(last - start)
-                _visit_start.pop(netid, None)
-                _visit_last.pop(netid, None)
-    except Exception:
-        pass
 
 # ── Per-user storage histogram ────────────────────────────────────────────
 # Rendered as a proper Prometheus histogram: the bucket boundaries are fixed
@@ -749,3 +675,103 @@ for _name, _fn in _DB_GAUGES:
 # counter-based "when are people using it" panel, which could only ever return
 # the all-time uid-series count. See _activity_by_hour.
 metrics.gauge_family("onesrm_activity_by_hour", _snap_family)
+
+
+# ── Browser health samples ───────────────────────────────────────────
+# THE QUESTION this stream answers, and the only one: is a real student's
+# browser failing to BOOT this bundle, or failing to take a service-worker
+# update? CI runs one Chromium against a seeded server, so it can never observe
+# an engine that cannot parse the shipped bundle, a hydration that throws on
+# real data, or a worker update that fails on a real device.
+#
+# THE MEASUREMENT POINT is the boot outcome boundary in web/src/main.ts: the
+# page-load IIFE reports once, after `hydrateAll` either resolved or threw. That
+# is the earliest moment the answer is known and the latest moment the page is
+# still alive to say it.
+#
+# SILENCE IS NOT HEALTH, and this is the caveat an operator reads first. A
+# bundle that never executes, a first load that dies before the script runs, and
+# an offline device all emit NOTHING. They are unknown, never "ok". So read the
+# stream as a RATIO OF SAMPLES, and check a collapse in sample volume before
+# reading any outcome value.
+#
+# No identifier of any kind: no netid, no IP, no cookie, no fingerprint, no raw
+# URL, no stack text, no portal content. The payload is two closed-vocabulary
+# slugs, and the rate limit is GLOBAL because a per-user bucket would need the
+# very identifier this contract bans.
+#
+# Deliberately written nowhere but Prometheus: no `usage_events` row and no
+# `_track()` call, so a health sample can never inflate a product count. Bounded
+# by payload shape, one global rate window, and the scrape's own retention.
+_HEALTH_OUTCOMES = frozenset({"ok", "boot-failed", "sw-update-failed", "offline"})
+# Two slugs, nothing else. App-wide MAX_CONTENT_LENGTH (16 KiB) already caps the
+# body; this is the shape assertion on top of it.
+_MAX_HEALTH_BODY = 256
+_HEALTH_WINDOW_S = 1.0
+_HEALTH_PER_WINDOW = 20      # samples per second across ALL users — global
+_health_window = [0.0, 0]    # [window_start, count], one global bucket
+
+
+def _health_enabled():
+    """BROWSER_HEALTH_SAMPLES, read per call so ops flips it without a reboot.
+
+    Not an AppConfig boot knob on purpose: config.py keeps request-time switches
+    env-per-call, so enabling collection never needs a restart.
+    """
+    return _flag(os.environ.get("BROWSER_HEALTH_SAMPLES"), False)
+
+
+def _health_rate_ok():
+    """One global window, under the shared rate lock.
+
+    No key, because there is no identity to key on. AGENTS.md puts every rate
+    limit in app/state.py behind ONE lock; `_rate_lock` is that lock, exported
+    for exactly this cross-structure case, so this adds no second structure.
+    """
+    now = time.monotonic()
+    with _rate_lock:
+        if now - _health_window[0] >= _HEALTH_WINDOW_S:
+            _health_window[0], _health_window[1] = now, 0
+        if _health_window[1] >= _HEALTH_PER_WINDOW:
+            return False
+        _health_window[1] += 1
+        return True
+
+
+def track_health():
+    """POST /api/health/sample  {"route": "<tab>", "outcome": "<slug>"} -> 204 always.
+
+    The third closed piece is the ROUTE vocabulary: `route` is the server's own
+    `active_tab`, echoed back from <body data-health-route>, so the browser can
+    never name a route the server did not render.
+    """
+    try:
+        if not _health_enabled():
+            return "", 204      # shipped OFF: no metric, and no drop to count
+        # Call-time import: app.app imports THIS module for healthz and
+        # internal_metrics, so a module-level import would be a cycle. Same
+        # deferred back-edge as _db_path() above.
+        from .app import _TAB_NAMES, get_current_user
+        if not get_current_user():
+            return "", 204      # same access control as /api/track/tab
+        if (request.content_length or 0) > _MAX_HEALTH_BODY:
+            metrics.inc("onesrm_browser_health_dropped_total", reason="size")
+            return "", 204
+        if not _health_rate_ok():
+            metrics.inc("onesrm_browser_health_dropped_total", reason="rate")
+            return "", 204
+        d = request.get_json(silent=True)
+        route = d.get("route") if isinstance(d, dict) else None
+        outcome = d.get("outcome") if isinstance(d, dict) else None
+        # Both vocabularies are module-level frozensets, so a client cannot mint
+        # a label value and blow up Prometheus cardinality.
+        if not (isinstance(outcome, str) and outcome in _HEALTH_OUTCOMES):
+            metrics.inc("onesrm_browser_health_dropped_total", reason="outcome")
+            return "", 204
+        if not (isinstance(route, str) and route in _TAB_NAMES):
+            metrics.inc("onesrm_browser_health_dropped_total", reason="route")
+            return "", 204
+        metrics.inc("onesrm_browser_health_total", route=route, outcome=outcome)
+    except Exception:
+        pass   # telemetry must never break the UI
+    return "", 204

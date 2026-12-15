@@ -20,7 +20,7 @@ Two rules shape everything here:
 | `cookies` | Your login sessions *here* (this app, not the portal). Since v1.22.1 each token is stored only as a SHA-256 digest, so a copied database cannot be replayed as a live session. |
 | `portal_sessions` | The server's cached SRM portal session (its cookies, encrypted at rest) so syncing doesn't log in again every time. |
 | `push_subscriptions`, `push_sent_log`, `push_events` | Notification setup: one row per registered device, the log of reminders sent, and delivery receipts. |
-| `usage_events` | Anonymous daily usage counts (which feature, which day). Your NetID sits in the `user` column. Default retention is 365 days (`USAGE_EVENTS_RETENTION_DAYS`), pruned automatically. |
+| `usage_events` | Anonymous daily usage counts (which feature, which day). Your NetID sits in the `user` column. Default retention is 365 days (`USAGE_EVENTS_RETENTION_DAYS`), pruned automatically. The counters the metrics endpoint exports carry no account handle at all — not your NetID, and not a hash of it, because a stable hash still identifies one returning account. |
 | `timetable_groups`, `timetable_slots`, `timetable_subjects` | The shared class timetable — no student identity in it. |
 | `timetable_edit_log` | Who edited the shared timetable, when, and what changed (`editor_netid` = your NetID, `editor_name` = your name). |
 | `component_tags` | Class-wide exam-component confirmations (IE-1/IE-2). The key is class-scoped; `confirmed_by` records which student confirmed it. An incomplete profile falls back to a per-student `net:<netid>|…` key. |
@@ -35,6 +35,13 @@ cookies, notification endpoints, request bodies — is dropped and counted as
 not source text or locals. Logs rotate daily and keep 14 days; they are
 operational data, not a profile, and are not rewritten when an account is
 deleted.
+
+One optional stream leaves the browser. While `BROWSER_HEALTH_SAMPLES` is on,
+a page reports whether it finished starting up. The sample is a route name
+from a fixed list plus one of four fixed outcomes. It never carries your
+account, your IP, the URL, the page's content or any error text, and it
+updates a counter rather than storing a row. It is off unless the operator
+turns it on.
 
 ## What "Delete my data" erases
 

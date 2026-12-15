@@ -1,17 +1,21 @@
 """The "when are people using it" number must count PEOPLE, per HOUR, not series.
 
 The bug this pins: the panel used
-`count(count by (uid) (rate(onesrm_active_users_total[1h])))`, which is a
+`count(count by (uid) (rate(onesrm_active_users_total[1h])))`, which was a
 Prometheus mistake with two separate halves.
 
-1. `count by (uid)` COUNTS SERIES inside each uid group. There is one series
-   per uid, so every group value is exactly 1 — never an event count.
-2. `count(...)` of those groups is then "how many uid series exist", i.e. the
-   all-time signup count. It only climbs: a deploy or a new user adds a series
-   and nothing ever removes one.
+1. `count by (uid)` COUNTS SERIES inside each uid group. There was one series
+   per uid, so every group value was exactly 1 — never an event count.
+2. `count(...)` of those groups was then "how many uid series exist", i.e. the
+   all-time signup count. It only climbed: a deploy or a new user added a series
+   and nothing ever removed one.
 
 Measured on prod: the panel read 11 while 1 person had been active in the last
 5 minutes and 3 in the last hour.
+
+Both inputs are now gone: the counter and its `uid` label were deleted, so the
+same question is answered by this table-derived gauge instead of by correcting
+the PromQL. The history above is why it is table-derived.
 
 The replacement metric is built from usage_events instead of a counter, so these
 tests attack the query and the render path directly.

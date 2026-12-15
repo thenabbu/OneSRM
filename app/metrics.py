@@ -67,9 +67,6 @@ _BUCKET_SETS = {
     # parse/persist. Answers "who is the sync actually waiting on".
     "onesrm_sync_phase_duration_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2,
                                             5, 10, 20, 30, 60, 90, 150),
-    # time from page request to first byte, per tab
-    "onesrm_tab_render_duration_seconds": (0.005, 0.01, 0.025, 0.05, 0.1,
-                                            0.25, 0.5, 1, 2.5, 5),
     # per-op SCOPE cost. Same scale as the whole-run set but finer at the
     # top: five ops legitimately take 5.6-13s each while the rest are sub-800ms,
     # and one bucket layout has to distinguish those two populations.
@@ -88,11 +85,6 @@ _BUCKET_SETS = {
     # wait for an in-flight sync of the same account, BEFORE any work starts
     "onesrm_refresh_lock_wait_seconds": (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5,
                                          10, 30, 60),
-    # Total span of one visit: first request of a session to the last one
-    # before the gap exceeds SESSION_GAP_S. Open-ended at the top because a
-    # tab left open all afternoon is real, not an error.
-    "onesrm_user_session_span_seconds": (60, 120, 300, 600, 900, 1800, 3600,
-                                          7200, 14400, 28800),
     # rendering GET /internal/metrics itself: a cached snapshot render is
     # milliseconds; anything near a second means the scrape left the cache.
     "onesrm_scrape_duration_seconds": (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
@@ -101,9 +93,10 @@ _BUCKET_SETS = {
 # HELP for every series. A name with no entry falls back to its own name — the
 # test probes register one-off series and must not need an entry here.
 _HELP = {
-    "onesrm_active_users_total": "Page-relevant events per opaque user handle.",
+    "onesrm_browser_health_dropped_total": "Browser health samples refused, by reason.",
+    "onesrm_browser_health_total": "Browser boot samples by route and outcome.",
     "onesrm_db_queries_total": "SQLite statements by leading verb.",
-    "onesrm_events_total": "Tracker events recorded, by event/target/uid.",
+    "onesrm_events_total": "Tracker events recorded, by event and target.",
     "onesrm_helper_zip_total": "Helper ZIP archives finished, by class and provider scope.",
     "onesrm_http_requests_total": "HTTP responses by route template, method and status class.",
     "onesrm_item_views_total": "In-tab item interactions by item and tab.",
@@ -136,8 +129,6 @@ _HELP = {
     "onesrm_scope_op_duration_seconds": "Per-operation SCOPE latency inside a sync.",
     "onesrm_sync_duration_seconds": "Whole sync wall time by pipeline.",
     "onesrm_sync_phase_duration_seconds": "Sync time split by phase (portal/scope/persist).",
-    "onesrm_tab_render_duration_seconds": "Time from tab request to first byte, by tab.",
-    "onesrm_user_session_span_seconds": "Span of one visit, from first to last activity.",
     "onesrm_scrape_duration_seconds": "Time to render GET /internal/metrics (last scrape).",
     "onesrm_scrape_size_bytes": "Body size of the last GET /internal/metrics render.",
     "onesrm_process_rss_bytes": "Resident set size of the app process.",
