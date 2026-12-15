@@ -34,6 +34,12 @@ scrape_configs:
       - targets: ["onesrm:8080"]
         labels:
           service: onesrm
+          # Scope is explicit so a rule can never page for a target it was not
+          # meant to watch. Every rule selects env="prod". Staging is NOT
+          # scraped today (see docs/runbook.md#alert-coverage); a target added
+          # later must be labelled env="staging", and the availability rules
+          # ignore it — absence of an ephemeral staging target is not an outage.
+          env: prod
     # /internal/metrics demands X-Metrics-Token (hmac compare, bare 401 on
     # mismatch). Prometheus >= 2.55 sends custom headers and reads the
     # value from a file, so the token lives only in the mounted secret

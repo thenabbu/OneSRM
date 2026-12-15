@@ -1,0 +1,6 @@
+# Fallback for hosts without systemd timers. Install as
+# /etc/cron.d/onesrm-public-probe (mode 644, root:root).
+# Run EITHER this or the timer, never both.
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+* * * * * root /usr/local/bin/onesrm-public-probe.sh >/dev/null 2>&1

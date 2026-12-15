@@ -380,6 +380,56 @@ def run(ctx, pw):
               not page_errors, "; ".join(page_errors[:2]))
         page_errors.clear()
 
+    # ══ LEG A8 — reconnect: the cut ends and the page must be LIVE again ═════
+    section("A8. reconnect: the network returns and the page is live again")
+    # The cached document is the pre-cut page, so a value that CHANGED while the
+    # device was offline is the only proof that the reconnected load came from
+    # the server and not from the snapshot cache (the bytes look identical).
+    ONLINE_MARK = "21ZZR001J"
+    page.goto(BASE + "/attendance", wait_until="domcontentloaded")
+    wait_settled(page)
+    page.evaluate("() => localStorage.setItem('attView', 'table')")
+    page.reload(wait_until="domcontentloaded")
+    wait_settled(page)
+    check("A8a: the attendance page was warmed before the cut", wait_snapshot(page),
+          "owner record + /__snap/<netid>/attendance present")
+    ctx.set_offline(True)
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_timeout(700)
+    off_text = page.inner_text("body")
+    ctx.set_offline(False)
+    check("A8b: offline serves the warmed page (the pre-cut copy)", A_MARK in off_text,
+          "positive control for the reconnect below")
+    check("A8c: and it cannot carry a value that only exists online yet",
+          ONLINE_MARK not in off_text, "no server-only row in the cached copy")
+
+    from app import app as A
+    c = A.db()
+    att = json.loads(c.execute(
+        "SELECT attendance_json FROM users WHERE netid='zz9999'").fetchone()[0])
+    att["courses"].insert(0, {"code": ONLINE_MARK, "description": "RECONNECT ONLY SUBJECT",
+                             "max_hours": "10", "attended": "9", "absent": "1"})
+    c.execute("UPDATE users SET attendance_json=? WHERE netid='zz9999'", (json.dumps(att),))
+    c.commit()
+    c.close()
+
+    resp = page.reload(wait_until="domcontentloaded")
+    wait_settled(page)
+    live_text = page.inner_text("body")
+    n_live = rows(page, "#tab-attendance .att-table tbody tr", tries=20)
+    check("A8d: after reconnect the load is served by the live origin again",
+          resp is not None and resp.status == 200 and ONLINE_MARK in live_text,
+          f"status={getattr(resp, 'status', None)} server-only row present="
+          f"{ONLINE_MARK in live_text}")
+    check("A8e: and the warmed page's own rows are still there",
+          A_MARK in live_text and n_live > 0, f"{n_live} rows")
+    # seed_rich() writes the users row with INSERT OR REPLACE, so it drops every
+    # column it does not name — scope_json included. Re-inject the blob or the
+    # three data-gated panels 404 for the rest of this run (measured: D0b saw 5
+    # of 9 snapshots).
+    seed_mod.seed_rich()
+    assert scope_fixture.inject(DATA) > 0, "scope blob lost after the leg-A8 restore"
+
     # ══ LEG B — two students, one device ═══════════════════════════════════
     section("B. second-student isolation on the same device")
     # The attendance panel's default view is the GRAPH, which draws no course

@@ -157,72 +157,32 @@ that catch people out first:
 
 ## CI/CD
 
-- **Lint** — ruff (`app/` only) + `uv lock --check` on every push and PR.
-- **Tests** (`.github/workflows/tests.yml`) — three jobs:
-  - `unit` — every suite that needs no server or network, one step each,
-    fresh `DATA_DIR` per step.
-  - `docker` — builds the image without pushing, boots it on an empty
-    volume, then seeds a fabricated user and asserts an *authenticated*
-    `GET /` renders it (`/login` alone only proves the shell boots).
-  - `e2e` — the Playwright suites against one gunicorn
-    (`scripts/ci_e2e_http.sh`) plus the self-booting DUTs.
-  - `test_login_guide_server` is deliberately **not** in CI — it performs
-    7 real portal logins per run and the portal caps 10/hour per IP.
-    `test_login_guide_check` **is** in CI: it mocks `/api/login` in the
-    browser, so nothing reaches the portal.
-- **Build** — on push to `main`: the image is built every time but pushed to
-  `ghcr.io/thenabbu/onesrm` as `:latest` + `:<VERSION>` only when that push
-  moved `VERSION` (a manually dispatched run builds without publishing unless
-  `republish` is set), gated on the `tests` job through `build`'s `needs: [meta, meta-dev]`, so a red suite never publishes
-  `:latest`. The shipped image omits the browser fallback; build with
-  `--build-arg WITH_PLAYWRIGHT=1` to include it. Rollback pins
-  `ONESRM_TAG` (see AGENTS.md "Prod deploy").
+Open a PR against `dev`. GitHub runs lint, lockfile checks, Python suites,
+browser and accessibility tests, web type checking, and dependency and secret
+scans. Docker smoke and Trivy share the same PR image. Run
+`uv run --locked python scripts/ci_unit.py` for local unit and static repro, or
+`bash scripts/gates.sh --watch` for the required checks on the current PR head.
 
-- **Scans** — gitleaks / pip-audit / trivy in
-  `.github/workflows/scans.yml`, **blocking**. A leaked secret, a vulnerable
-  dependency or a fixable HIGH/CRITICAL CVE fails the run.
-  [docs/SCANS.md](docs/SCANS.md) covers what each gates and why there is no
-  `.trivyignore`-style escape hatch.
-- **Deploy (oclab VPS, the only path)** — **automatic**:
-  `cd-production.yml` deploys `srm.200871.xyz` (production) after a green **Build & Push** on
-  `main`. It never builds, it pulls the published `:<VERSION>` image, and it
-  runs `scripts/deploy_gated.sh`, so a bad deploy still rolls itself back. The
-  key it uses exists only on the VPS and can run five verbs (`status`,
-  `verify`, `tenants`, `deploy <version>`, `deploy-dev <sha>`). The job runs in
-  the `production` environment, which restricts the job to `main`. There is no
-  reviewer gate: a promotion merged from `dev` is the approval. After a deploy
-  the job checks the running tag
-  and the image's revision label against the commit it built. After a skip, when
-  the box already ran that tag, it checks the tag only: that image came from an
-  earlier commit, so the revision cannot match this one.
-- **Deploy (lab prod)** — **retired**: on 2026-11-18 the database, the two keys
-  and the hostname `srm.200871.xyz` moved to the oclab box. The lab container is
-  stopped with `restart=no`, and its volume is kept for rollback only. There is no
-  lab workflow and no watcher. The `production` environment belongs to the
-  oclab deploy; do not add a lab path back.
-  To roll back, point the `srm` record at the lab tunnel, start the container, and
-  copy back any rows oclab accepted. See [docs/runbook.md](docs/runbook.md).
+Promote the canonical `dev` branch to `main` with a merge commit. A
+same-repository `hotfix/<slug>` can also target `main`. For a release, update
+`VERSION`, `pyproject.toml`, and `uv.lock` in the same commit:
 
-### Branches and environments
+```bash
+uv version --bump patch --short --no-sync > VERSION
+uv lock
+```
 
-`dev` is the integration branch; `main` is production. Feature work branches off
-`origin/dev` and PRs into `dev`. `main` receives only a promotion from `dev`, a
-`hotfix/<slug>`, or release tooling, and `promotion-guard` enforces that by check
-name. Promotion is a merge commit, then `dev` fast-forwards onto `main`
-(`git checkout -B dev origin/main && git push origin dev`); never delete `dev`,
-because doing so re-targets every open PR at `main`.
+Choose minor for a new capability and major for a breaking change. The
+promotion check requires the version to advance when runtime inputs change.
+After promotion, merge `main` back into `dev` through a PR if it is behind.
 
-A green `dev` push publishes `:dev-<shortsha>` and `:dev`, then
-`cd-development.yml` deploys `srm-dev.200871.xyz` through the box's
-`deploy-dev <sha>` verb. That verb recreates only `onesrm-dev` with
-`--no-deps`; prod and staging share one compose file and one `.env`, so a bare
-`docker compose up -d` would recreate production. The verb then proves the
-deploy the same way prod does: `/healthz` 200, `/login` 200 and HSTS present on
-`srm-dev`. Both deploy workflows share the `deploy` concurrency group, so
-production and staging never overlap on the host that runs both; a superseded
-staging run is dropped while pending, never by cancelling a running deploy.
-`exp/<slug>` branches are
-created only by a human, and `exp-guard` fails a promotion carrying one.
+Delivery builds native amd64 and arm64 candidates. It tests and scans the
+published platform digests before composing their OCI index. A green `dev`
+candidate deploys to staging. A versioned `main` candidate goes through
+staging, then production. Only after the host verifies production does the
+workflow publish the versioned GHCR alias, GitHub Release with `release.json`,
+and `latest` alias. The GitHub Release holds release notes. Operator commands,
+recovery, and initial provisioning are in [the runbook](docs/runbook.md).
 
 ## Portal rate limits
 

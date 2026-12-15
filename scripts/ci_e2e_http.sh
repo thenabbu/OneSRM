@@ -10,6 +10,20 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 V=${VENV:-.venv}
 PORT=${PORT:-18177}
+if [[ "${1:-}" == --list || $# -eq 0 ]]; then
+  mapfile -t suites < tests/e2e/http_suites.txt
+  if [[ "${1:-}" == --list ]]; then
+    printf '%s\n' "${suites[@]}"
+    exit 0
+  fi
+  set -- "${suites[@]}"
+fi
+for suite in "$@"; do
+  [[ "$suite" =~ ^test_[a-z0-9_]+$ && -f "tests/e2e/$suite.py" ]] || {
+    printf 'Unknown HTTP suite: %s\n' "$suite" >&2
+    exit 2
+  }
+done
 DATA_DIR=${DATA_DIR:-$(mktemp -d)}
 export DATA_DIR
 

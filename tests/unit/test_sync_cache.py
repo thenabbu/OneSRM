@@ -128,9 +128,9 @@ def t_cached_answer_inside_interval():
         f"cached answer must bump onesrm_sync_cached_total: {M.get('onesrm_sync_cached_total')}"
     kv_hits = [getattr(x, "kv", {}) for x in cap.records
                if x.getMessage() == "sync cached"]
-    assert any(h.get("netid") == "zz9999" and h.get("window_s") == 600
+    assert any(h.get("netid") is None and h.get("window_s") == 600
                and isinstance(h.get("age_s"), int) for h in kv_hits), \
-        f"cached answer must log one key=value line (netid/age_s/window_s), got: {kv_hits}"
+        f"cached answer must log one key=value line (age_s/window_s, no netid), got: {kv_hits}"
     c = A.db()
     n = c.execute("SELECT COUNT(*) FROM usage_events WHERE user='zz9999' "
                   "AND event='sync_cached'").fetchone()[0]

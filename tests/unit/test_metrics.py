@@ -223,7 +223,10 @@ def t_parse_empty():
         assert got == 1, f"marks parse-empty must be counted, got {got}"
 
         # fees: a recognised no-dues page IS [] and must not page anyone; a
-        # header-less page is None -> preserve what we stored and count it
+        # header-less page is None -> preserve what we stored and count it.
+        # Counters are reset between the two so the parse outcome is exact:
+        # `valid_empty` must never be counted as a parser failure (plan 4.2).
+        M.reset()
         no_dues = ("<table><thead><th>Fee Type</th><th>Year / Month</th>"
                    "<th>Amount To Pay (&#8377;)</th></thead><tbody><tr>"
                    "<td colspan=14>No fee Due Raised</td></tr></tbody></table>")
@@ -232,13 +235,24 @@ def t_parse_empty():
         assert H.fetch("zz9994", "pw", helpers, cold=True).get("ok") is True
         got = M.get("onesrm_parse_empty_total", page="fees", pipeline="http")
         assert got == 0, f"zero dues is not drift — must not be counted, got {got}"
+        assert M.get("onesrm_parse_total", source="portal", feature="fees",
+                     outcome="valid_empty") == 1, \
+            "a recognised no-dues page is valid_empty, not a failure"
+        assert M.get("onesrm_parse_total", source="portal", feature="fees",
+                     outcome="failed") == 0
 
+        M.reset()
         H._jsp_post = lambda o, b, x, p, fid: (
             fid, "<table><tbody><tr><td>Exam Fees</td><td>3150.00</td></tr></tbody></table>"
             if fid == "72" else "<html>%s</html>" % fid)
         assert H.fetch("zz9994", "pw", helpers, cold=True).get("ok") is True
         got = M.get("onesrm_parse_empty_total", page="fees", pipeline="http")
         assert got == 1, f"an unreadable fees page must be counted, got {got}"
+        assert M.get("onesrm_parse_total", source="portal", feature="fees",
+                     outcome="failed") == 1, \
+            "a header-less fees page is a parser failure, never an empty answer"
+        assert M.get("onesrm_parse_total", source="portal", feature="fees",
+                     outcome="valid_empty") == 0
     finally:
         for k, v in saved.items():
             setattr(H, k, v)

@@ -137,16 +137,16 @@ def t_probe_demoted_to_debug():
 
     recs = _with_http_records(hit)
     probe_reqs = [r for r in recs if r.getMessage() == "request"
-                  and getattr(r, "kv", {}).get("path") == "/healthz"]
+                  and getattr(r, "kv", {}).get("route") == "/healthz"]
     assert probe_reqs, f"no onesrm.http record for /healthz: {[r.getMessage() for r in recs]}"
     assert all(r.levelno == logging.DEBUG for r in probe_reqs), \
         f"/healthz must log at DEBUG (30s poll would fill the log otherwise): " \
         f"{[(r.levelno, r.getMessage()) for r in probe_reqs]}"
     # a non-probe request at the same level is NOT demoted — the gate is the path
     other = [r for r in recs if r.getMessage() == "request"
-             and getattr(r, "kv", {}).get("path") != "/healthz"]
+             and getattr(r, "kv", {}).get("route") != "/healthz"]
     assert other and any(r.levelno >= logging.INFO for r in other), \
-        f"the demotion must be path-scoped, not global: {[getattr(r, 'kv', {}) for r in other]}"
+        f"the demotion must be route-scoped, not global: {[getattr(r, 'kv', {}) for r in other]}"
 
 
 def t_healthz_5xx_still_errors():

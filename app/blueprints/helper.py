@@ -137,7 +137,9 @@ def download_helper_zip():
     src = (request.args.get("src") or "").strip().lower()
     src = src if src in service.SOURCES else None
     group = (request.args.get("group") or "").strip() or None
-    entries = service.bundle(subject, source=src, group_key=group) if subject else []
+    stale = []
+    entries = (service.bundle(subject, source=src, group_key=group, stale=stale)
+               if subject else [])
     if not entries:
         return _no_store(Response("Nothing to download yet — open the subject "
                                   "once so its files are cached.", status=404,
@@ -145,9 +147,17 @@ def download_helper_zip():
     label = "-".join(x for x in ((subject.get("code") or subject.get("name") or ""),
                                  (group or "")) if x)
     label = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-")[:60] or "helper"
-    resp = Response(service.zip_iter(entries), mimetype="application/zip")
+    job = service.ZipJob(src, stale=bool(stale))
+    # A HEAD has no body, so it must not start the archive: starting the pump
+    # would pull up to eight files nobody asked for.
+    body = b"" if request.method == "HEAD" else service.zip_iter(entries, job)
+    resp = Response(body, mimetype="application/zip")
     resp.headers["Content-Disposition"] = f'attachment; filename="{label}.zip"'
     resp.headers["Cache-Control"] = "no-store"
+    # The WSGI server closes the response when the client disconnects — even
+    # before the first byte — and that close is the only reliable cancel signal
+    # for a generator that never started.
+    resp.call_on_close(job.cancel)
     return resp
 
 

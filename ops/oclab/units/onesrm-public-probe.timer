@@ -1,0 +1,14 @@
+# OneSRM public service probe schedule. 60s is the floor the plan asks for;
+# Persistent=false because a missed tick during downtime is covered by the
+# next tick, not by an immediate catch-up run.
+[Unit]
+Description=Run the OneSRM public probe every 60s
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
