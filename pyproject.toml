@@ -1,6 +1,6 @@
 [project]
 name = "onesrm"
-version = "3.4.0"
+version = "3.5.0"
 description = "Self-hosted attendance dashboard for the SRM Student Portal"
 readme = "README.md"
 license = "MIT"
