@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.request import urlopen
 
 IMAGE = "ghcr.io/thenabbu/onesrm"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -124,11 +123,19 @@ class Deployment:
 
     def edge(self):
         for route in ("/healthz", "/login"):
-            with urlopen(self.config["url"] + route, timeout=12) as response:
-                if response.status != 200 or response.url != self.config["url"] + route:
-                    raise RuntimeError(f"{route} did not return 200 directly")
-                if route == "/login" and not response.headers.get("Strict-Transport-Security"):
-                    raise RuntimeError("Missing HSTS at the public edge")
+            result = command(
+                "curl", "--silent", "--show-error", "--max-time", "12",
+                "--output", "/dev/null", "--dump-header", "-", "--write-out", "%{http_code}",
+                self.config["url"] + route, capture=True, timeout=15,
+            )
+            headers, _, status = result.rpartition("\n")
+            if status != "200":
+                raise RuntimeError(f"{route} did not return 200 directly")
+            if route == "/login" and not any(
+                line.lower().startswith("strict-transport-security:")
+                for line in headers.splitlines()
+            ):
+                raise RuntimeError("Missing HSTS at the public edge")
 
     def verify(self, record, *, full):
         if self.inspect("{{.Image}}") != record["id"]:
