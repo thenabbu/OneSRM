@@ -944,7 +944,7 @@ The OneSRM dashboard (UID `onesrm-observability`, folder OneSRM) opens on
 the last hour with a 30-second refresh. Panels use the provisioned Prometheus
 datasource (UID `prometheus`) and the production app scrape.
 
-- **App metrics scrape** distinguishes a successful scrape, a failed scrape,
+- **App scrape** distinguishes a successful scrape, a failed scrape,
   a sample more than 90 seconds old, and a missing target. Use the corresponding
   panel link when the scrape fails. **Observer rule** shows the local Watchdog
   evaluation. Check the [off-box probe and heartbeat receiver](#independent-checks-off-box-probe-and-watchdog)
@@ -952,7 +952,7 @@ datasource (UID `prometheus`) and the production app scrape.
 - **Login outcomes** and **Manual refresh outcomes** show counts over rolling
   15-minute windows. Flat zero on a previously observed outcome means no
   events in that window. An absent series can mean the outcome has yet to
-  occur since startup or the target is unavailable. Use **App metrics scrape**
+  occur since startup or the target is unavailable. Use **App scrape**
   to tell those apart. Newly seen counters need two samples.
 - **Served freshness by feature** uses each rendered payload's clock. A young
   recognized empty result is `valid_empty`. Expired data is `stale`, absent

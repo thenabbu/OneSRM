@@ -281,6 +281,10 @@ def t_dashboard_valid():
     for p in dash["panels"]:
         if p["type"] not in ("stat", "gauge"):
             continue
+        baseline = p["fieldConfig"]["defaults"]["thresholds"]["steps"][0]
+        assert baseline == {"color": "gray", "value": None}, (
+            f"panel {p['id']} uses a status color for Grafana's no-data fallback"
+        )
         calcs = p["options"]["reduceOptions"]["calcs"]
         assert calcs, f"panel {p['id']} ({p['type']}) has no reduction calc"
         for c in calcs:
