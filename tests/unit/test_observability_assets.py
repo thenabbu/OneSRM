@@ -188,8 +188,8 @@ def t_dashboard_valid():
         f"panel budget is {budget} ({len(rows)} rows), found {len(dash['panels'])}"
     for p in dash["panels"]:
         for t in p.get("targets", []):
-            assert re.search(r"onesrm_[a-z0-9_]+|\bup\{", t["expr"]), \
-                f"panel {p['id']} expr references no onesrm_/up series: {t['expr']!r}"
+            assert re.search(r"onesrm_[a-z0-9_]+|\b(?:up|ALERTS)\{", t["expr"]), \
+                f"panel {p['id']} expr references no app, scrape or alert series: {t['expr']!r}"
     # Every LABEL a panel filters on must exist in the app's source. A panel
     # filtering `status=~"5.."` when the app publishes `status_class` is not an
     # error to Prometheus or Grafana — it simply matches nothing, and the panel
@@ -220,8 +220,9 @@ def t_dashboard_valid():
     # check and a naive `status=` grep stayed green with the bug re-injected.
     # Labels Prometheus attaches itself (job/instance) and histogram `le` are
     # not in the source at all, so they are excluded explicitly.
-    EXTERNAL = {"le", "job", "instance"}
-    emitted = set()
+    EXTERNAL = {"le", "job", "instance", "env", "alertname", "alertstate", "severity"}
+    # The DB sampler emits its label through a gauge-family provider.
+    emitted = {"collector"} if '((("collector", COLLECTOR),' in src else set()
     for call in re.finditer(r"metrics\.(?:inc|observe|get|hist_count)\(", src):
         # take the argument text up to the matching close paren
         depth, i = 1, call.end()
@@ -267,7 +268,7 @@ def t_dashboard_valid():
     tick = [p for p in dash["panels"] if p["title"] == "Push tick age"]
     assert tick, "the push-tick dead-man tile disappeared"
     expr = tick[0]["targets"][0]["expr"]
-    assert "onesrm_push_tick_last_success_timestamp_seconds > 0" in expr, \
+    assert re.search(r"onesrm_push_tick_last_success_timestamp_seconds\{[^}]+\} > 0", expr), \
         f"push-tick age must guard the never-ticked epoch-0 case: {expr!r}"
     for p in dash["panels"]:
         if p["type"] not in ("stat", "gauge"):
