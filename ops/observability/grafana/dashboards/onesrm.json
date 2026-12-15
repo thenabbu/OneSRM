@@ -1,27 +1,26 @@
 {
   "uid": "onesrm-observability",
   "title": "OneSRM",
-  "description": "Everything OneSRM measures, grouped by subsystem. Panels are generated from scripts/build_dashboard.py \u2014 edit that file, not this JSON.",
+  "description": "Production incident triage with the provisioned Prometheus datasource. Opens on the last hour with 30s refresh.",
   "tags": [
     "onesrm",
     "observability"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "graphTooltip": 1,
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
   "refresh": "30s",
   "panels": [
     {
-      "id": 1,
+      "id": 31,
       "type": "row",
-      "title": "Who uses it",
-      "description": "New vs returning vs total people, and how long a visit lasts. Read left to right: how many came, did they stay, what did they touch. People appear as a short hash \u2014 never a netid.",
+      "title": "Production \u00b7 Prometheus",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -32,10 +31,10 @@
       "panels": []
     },
     {
-      "id": 2,
+      "id": 32,
       "type": "stat",
-      "title": "How many new people?",
-      "description": "First-time users: accounts whose very first activity was in the last 24h and in the last 7 days. This is the growth number \u2014 a steady zero while total stays flat means nobody new is arriving.",
+      "title": "App scrape",
+      "description": "Current production /internal/metrics scrape. A failed scrape can mean app, transport or token failure. Stale means the last sample is more than 90 seconds old. A missing target needs a scrape configuration check.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -46,15 +45,65 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [
+        {
+          "title": "Failed scrape",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmappdown",
+          "targetBlank": true
+        },
+        {
+          "title": "Missing scrape target",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmapptargetmissing",
+          "targetBlank": true
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Scrape failed",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Scrape OK",
+                  "color": "green",
+                  "index": 1
+                },
+                "2": {
+                  "text": "Stale sample",
+                  "color": "orange",
+                  "index": 2
+                },
+                "3": {
+                  "text": "Target missing",
+                  "color": "red",
+                  "index": 3
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -66,27 +115,17 @@
           "fields": "",
           "values": false
         },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
         "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
+        "justifyMode": "center"
       },
       "targets": [
         {
-          "expr": "onesrm_users_new_24h",
-          "legendFormat": "in the last 24h",
+          "expr": "(up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) or ((time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) > 90) * 0 + 2) or (absent(up{job=\"onesrm\",env=\"prod\"}) + 2)",
+          "legendFormat": "Scrape",
           "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        },
-        {
-          "expr": "onesrm_users_new_7d",
-          "legendFormat": "in the last 7 days",
-          "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -97,10 +136,10 @@
       ]
     },
     {
-      "id": 3,
+      "id": 64,
       "type": "stat",
-      "title": "How many came back in 24h?",
-      "description": "People who used the app in the last 24h and are NOT first-timers. New + returning = everyone active in that window, so if the two do not add up to the active number, something is misclassified.",
+      "title": "Observer rule",
+      "description": "Fresh local Watchdog evaluation in Prometheus. Check the independent missed-ping receiver for Alertmanager delivery or observer-host loss, and the off-box probe for public availability.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -111,1487 +150,45 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [
+        {
+          "title": "Off-box probe and heartbeat receiver",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#independent-checks-off-box-probe-and-watchdog",
+          "targetBlank": true
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "onesrm_users_returning_24h",
-          "legendFormat": "returned (24h)",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 4,
-      "type": "stat",
-      "title": "How many accounts exist?",
-      "description": "Accounts, and how many of those have synced at least once. When they are EQUAL every account is working, which is the normal healthy state; when the synced count falls behind, those accounts signed up and never finished a first sync \u2014 the most expensive kind of dropout.",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "onesrm_users_total",
-          "legendFormat": "accounts",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        },
-        {
-          "expr": "onesrm_users_synced_total",
-          "legendFormat": "synced at least once",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 5,
-      "type": "stat",
-      "title": "How many are active?",
-      "description": "Distinct people in three windows. The sources differ on purpose: 'right now' is live in-process activity, while the 24h and 7d numbers are read from the event table. Right after a deploy the live count can briefly read lower than 'active in 24h' \u2014 that is a restart artefact, not a contradiction.",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "count((sum by (uid) (rate(onesrm_active_users_total{uid!=\"anonymous\"}[5m]))) > 0)",
-          "legendFormat": "active right now (5 min)",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        },
-        {
-          "expr": "onesrm_users_active_24h",
-          "legendFormat": "active in the last 24h",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        },
-        {
-          "expr": "onesrm_users_active_7d",
-          "legendFormat": "active in the last 7 days",
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 6,
-      "type": "barchart",
-      "title": "When are people using it?",
-      "description": "Distinct people active in each hour of the day, over the last 7 days, in IST. Read it as a clock face: the tall bars are when a sync, a push or a deploy costs the fewest people their time. Counted from the usage log, not the live counter \u2014 the counter resets on deploy and Prometheus keeps every user series forever, so counting series reported the all-time signup count instead of who was actually around.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 5
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 0,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "xField": "hour",
-        "orientation": "vertical",
-        "showValue": "auto",
-        "barWidth": 0.8,
-        "legend": {
-          "showLegend": false,
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": []
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "expr": "onesrm_activity_by_hour",
-          "legendFormat": "{{hour}}:00",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 7,
-      "type": "timeseries",
-      "title": "What are people doing?",
-      "description": "Every event the app records, split by type, named in plain words rather than by the internal event id.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 5
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(increase(onesrm_events_total{event=~\"page_view|tab_view|item_view|login_ok|login_fail|sync_ok|sync_fail|sync_cached|feedback_fill_ok|feedback_fill_fail\"}[1h]), \"event\", \"opened the app\", \"event\", \"page_view\"), \"event\", \"switched tab\", \"event\", \"tab_view\"), \"event\", \"clicked something\", \"event\", \"item_view\"), \"event\", \"logged in\", \"event\", \"login_ok\"), \"event\", \"login failed\", \"event\", \"login_fail\"), \"event\", \"synced fresh data\", \"event\", \"sync_ok\"), \"event\", \"sync failed\", \"event\", \"sync_fail\"), \"event\", \"refreshed from cache\", \"event\", \"sync_cached\"), \"event\", \"submitted feedback\", \"event\", \"feedback_fill_ok\"), \"event\", \"feedback failed\", \"event\", \"feedback_fill_fail\")",
-          "legendFormat": "{{event}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "How long does a visit last?",
-      "description": "From someone's first click to their last, with a 30-minute idle gap ending a visit. The median is a typical sitting; the 90th percentile is the long-visit tail \u2014 people keeping the app open, which is good provided the page is not slow.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 13
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_user_session_span_seconds_bucket[6h])))",
-          "legendFormat": "typical visit (median)",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.90, sum by (le) (rate(onesrm_user_session_span_seconds_bucket[6h])))",
-          "legendFormat": "long visit (90th percentile)",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(onesrm_user_session_span_seconds_bucket[6h])))",
-          "legendFormat": "very long (99th)",
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 9,
-      "type": "timeseries",
-      "title": "Which tabs do people open?",
-      "description": "Tab switches per hour, one line per tab \u2014 the legend names each tab. Tabs are a client-side switch, so this is the only evidence a tab is used at all; a tab that never appears here is dead weight in the navbar.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 13
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(9, sum by (target) (increase(onesrm_events_total{event=\"tab_view\"}[1h])))",
-          "legendFormat": "{{target}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 10,
-      "type": "timeseries",
-      "title": "What do people click inside a tab?",
-      "description": "Clicks on the real controls: expanding a marks component, opening a semester, hitting refresh. A control that never fires is either undiscoverable or unwanted \u2014 both are answers, and both are worth knowing before building more like it.",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 21
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(12, sum by (item) (increase(onesrm_item_views_total[24h])))",
-          "legendFormat": "{{item}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 11,
-      "type": "timeseries",
-      "title": "Is anyone using it far more than others?",
-      "description": "Events per person per hour, top 8. One person far above the rest is usually a stuck client reloading, not enthusiasm.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 21
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(8, sum by (uid) (rate(onesrm_events_total{uid!=\"anonymous\"}[1h]) * 3600))",
-          "legendFormat": "{{uid}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Logged-out traffic",
-      "description": "Events with no user attached: prefetches, bots, expired sessions. A jump here with real users flat means something is scanning the site.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 30
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(rate(onesrm_events_total{uid=\"anonymous\"}[1h])) * 3600",
-          "legendFormat": "anonymous/hour",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 13,
-      "type": "row",
-      "title": "How long people wait",
-      "description": "Two completely different waiting experiences live behind the word 'sync'. A first login fetches everything cold and is slow by nature; a refresh by someone already signed in should be near-instant (it is usually answered from the last sync). This row keeps them apart on purpose.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 38
-      },
-      "panels": []
-    },
-    {
-      "id": 14,
-      "type": "timeseries",
-      "title": "How long does a first login take?",
-      "description": "How long a fresh login takes, end to end, including the browser-driven portal fetch, split by how it ended. Only `outcome=\"ok\"` reached a session; the failure classes are the same wait with no dashboard behind it. This is the first impression \u2014 if the 95th percentile here is above about 30s, people are giving up.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 39
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
-          "legendFormat": "median",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(onesrm_operation_duration_seconds_bucket{operation=\"login\"}[6h])))",
-          "legendFormat": "95th percentile",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 15,
-      "type": "timeseries",
-      "title": "How long does a refresh take?",
-      "description": "Answered from the last sync (`outcome=\"cached\"`, milliseconds), or a real round trip. If the cache line is not the fastest, caching is not working. Background auto-refreshes are `operation=\"refresh_auto\"` and are excluded \u2014 nobody waits for them.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 39
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le, outcome) (rate(onesrm_operation_duration_seconds_bucket{operation=\"refresh\"}[6h])))",
-          "legendFormat": "{{outcome}} median",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 16,
-      "type": "timeseries",
-      "title": "How often is a refresh answered instantly?",
-      "description": "Refreshes by terminal outcome: `cached` cost the portal nothing, `fresh`/`partial` did the round trip, `refused` never left the app, `failed` broke. A drop in `cached` means the cache window is being missed by real traffic patterns.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 47
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (outcome) (increase(onesrm_operation_total{operation=\"refresh\"}[1h]))",
-          "legendFormat": "{{outcome}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 17,
-      "type": "row",
-      "title": "Where the sync time goes",
-      "description": "The portal (JSP pages over HTTP) and SCOPE (one REST endpoint) are separate upstreams with separate failure modes. Keeping them apart is what makes 'the sync is slow' answerable \u2014 it is nearly always ONE of them.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 55
-      },
-      "panels": []
-    },
-    {
-      "id": 18,
-      "type": "timeseries",
-      "title": "Which part of a sync is slow?",
-      "description": "Median seconds each part of a sync costs. The portal should dominate; writing to SQLite should be milliseconds. A persist line climbing means the disk is the problem, not the network.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 56
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le, phase) (rate(onesrm_sync_phase_duration_seconds_bucket[6h])))",
-          "legendFormat": "{{phase}} median",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 19,
-      "type": "timeseries",
-      "title": "Where does the wait come from?",
-      "description": "The same thing as a proportion: what fraction of a person's wait is the portal, SCOPE, and disk. Quote this number, not the total, when arguing about where to optimise.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 56
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (phase) (rate(onesrm_sync_phase_duration_seconds_sum[6h])) / clamp_min(sum(rate(onesrm_sync_phase_duration_seconds_sum[6h])), 0.0001)",
-          "legendFormat": "{{phase}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 20,
-      "type": "timeseries",
-      "title": "Which SCOPE operation is slowest?",
-      "description": "Every SCOPE operation by median cost. A few ops dominate a run (personal details, subjects, hourwise attendance, credit status, exam details) while the rest are sub-second \u2014 a new name appearing high on this list is upstream drift worth reacting to.",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 64
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(10, histogram_quantile(0.50, sum by (le, op) (rate(onesrm_scope_op_duration_seconds_bucket[6h]))))",
-          "legendFormat": "{{op}} median",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 21,
-      "type": "timeseries",
-      "title": "Do SCOPE operations succeed?",
-      "description": "ok vs error per operation. Errors clustered on ONE op is that endpoint misbehaving; errors across all of them is the session or the network.",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 64
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (op, outcome) (increase(onesrm_scope_op_total[6h]))",
-          "legendFormat": "{{op}} {{outcome}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 22,
-      "type": "timeseries",
-      "title": "SCOPE ops per sync",
-      "description": "How many SCOPE ops a run touched: none (everything fresh), 1-3, or 4+. High counts mean the cached SCOPE data keeps going stale.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 73
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (bucket) (increase(onesrm_sync_phase_ops_total{phase=\"scope\"}[24h]))",
-          "legendFormat": "{{bucket}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 23,
-      "type": "row",
-      "title": "Storage and freshness",
-      "description": "How much room the data takes, how big one person's footprint is, and how stale the freshest data in the system is. A frozen timestamp here explains every 'nothing is updating' report before you read a log.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 81
-      },
-      "panels": []
-    },
-    {
-      "id": 24,
-      "type": "timeseries",
-      "title": "How big is one person's data?",
-      "description": "The distribution of per-account storage (attendance, marks, subjects, SCOPE blobs and photo together). A synced student sits around 50-80KB today; an account far to the right is one whose SCOPE blob is bloated, and the 4MB bucket should stay empty.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 82
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "onesrm_user_db_bytes_bucket",
-          "legendFormat": "{{le}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 25,
-      "type": "timeseries",
-      "title": "How stale is the data?",
-      "description": "Seconds since the freshest data in the whole system. If sync age climbs past a day while the app looks healthy, nobody is syncing \u2014 that is the difference between a quiet product and a broken one.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 82
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "onesrm_last_sync_age_seconds",
-          "legendFormat": "since last sync",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "onesrm_last_usage_event_age_seconds",
-          "legendFormat": "since last recorded event",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 26,
-      "type": "timeseries",
-      "title": "Is the database growing?",
-      "description": "WAL size, event count and account count over time. The current file size is the 'DB size' tile in the infrastructure section; this shows the TREND. Usage events are retention-managed (365d): growth faster than adoption means pruning stopped.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 90
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "onesrm_db_wal_bytes",
-          "legendFormat": "wal",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "onesrm_rows_usage_events",
-          "legendFormat": "usage_events rows",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "onesrm_rows_users",
-          "legendFormat": "user rows",
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 27,
-      "type": "row",
-      "title": "Errors people hit",
-      "description": "Who is failing and on what. Broken down by the route rule (never the raw path \u2014 a path carries a netid) and by event type, so one person's broken login can be told apart from everyone's.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 98
-      },
-      "panels": []
-    },
-    {
-      "id": 28,
-      "type": "timeseries",
-      "title": "Who is hitting errors?",
-      "description": "Error events per person per hour. One name going up alone is that account's credentials; every name going up together is the portal or the network.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 99
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(8, sum by (uid) (rate(onesrm_events_total{event=~\"login_fail|sync_fail|feedback_fill_fail\"}[1h]) * 3600))",
-          "legendFormat": "{{uid}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 29,
-      "type": "timeseries",
-      "title": "Which pages fail?",
-      "description": "HTTP 5xx per route rule. The route name is the rule pattern (/api/login), never the URL, so this cannot leak who hit it.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 99
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(8, sum by (route) (rate(onesrm_http_requests_total{status_class=\"5xx\"}[1h]) * 3600))",
-          "legendFormat": "{{route}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 30,
-      "type": "timeseries",
-      "title": "Which pages are slow?",
-      "description": "95th-percentile latency per route. Sync routes legitimately run seconds; a static page in this list is a real problem.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 107
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(8, histogram_quantile(0.95, sum by (le, route) (rate(onesrm_http_request_duration_seconds_bucket[1h]))))",
-          "legendFormat": "{{route}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 31,
-      "type": "row",
-      "title": "Liveness",
-      "description": "Is the app answering, is the scheduler ticking, how big is the process.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 115
-      },
-      "panels": []
-    },
-    {
-      "id": 32,
-      "type": "stat",
-      "title": "Scrape up",
-      "description": "1 = Prometheus reached /internal/metrics. 0 means the app is down OR the metrics token no longer matches METRICS_SECRET \u2014 check the secret file before assuming a crash.",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 0,
-        "y": 116
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
+          "noValue": "No rule sample",
+          "color": {
+            "mode": "thresholds"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "gray",
                 "value": null
               },
               {
                 "color": "green",
-                "value": 1
+                "value": 0
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
-          }
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Watchdog firing",
+                  "color": "green",
+                  "index": 0
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -1603,15 +200,16 @@
           "fields": "",
           "values": false
         },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
         "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
+        "justifyMode": "center"
       },
       "targets": [
         {
-          "expr": "up{job=\"onesrm\"}",
-          "legendFormat": "up",
+          "expr": "ALERTS{alertname=\"Watchdog\",alertstate=\"firing\",severity=\"heartbeat\"} and (time() - timestamp(ALERTS{alertname=\"Watchdog\",alertstate=\"firing\",severity=\"heartbeat\"}) <= 90)",
+          "legendFormat": "Watchdog",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -1626,32 +224,46 @@
       "id": 33,
       "type": "stat",
       "title": "Push tick age",
-      "description": "Seconds since the every-minute tick last succeeded. >300s means the Hermes cron job is dead, disabled, or the host is gone.",
+      "description": "Time since the scheduler last completed a tick. It should call every minute. Over five minutes is stale. Never completed means the timestamp is still zero since app start.",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 4,
-        "y": 116
+        "w": 6,
+        "x": 12,
+        "y": 1
       },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [
+        {
+          "title": "Stale tick",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmpushtickstale",
+          "targetBlank": true
+        },
+        {
+          "title": "First tick missing",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmpushneverticked",
+          "targetBlank": true
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "gray",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -1663,9 +275,18 @@
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
-          }
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Never completed",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -1677,15 +298,16 @@
           "fields": "",
           "values": false
         },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
         "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
+        "justifyMode": "center"
       },
       "targets": [
         {
-          "expr": "(time() - onesrm_push_tick_last_success_timestamp_seconds) and (onesrm_push_tick_last_success_timestamp_seconds > 0)",
-          "legendFormat": "age",
+          "expr": "(((time() - onesrm_push_tick_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\"}) and (onesrm_push_tick_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\"} > 0)) or ((onesrm_push_tick_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\"} == 0) - 1)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Completed tick",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -1693,118 +315,1137 @@
           },
           "instant": true,
           "range": false
+        }
+      ]
+    },
+    {
+      "id": 65,
+      "type": "stat",
+      "title": "Push delivery",
+      "description": "Ready requires live mode and VAPID configuration. Check delivery outcomes for provider acceptance.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Delivery readiness",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmpushdeliverynotready",
+          "targetBlank": true
+        },
+        {
+          "title": "Unexpected push mode",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmpushmodemismatch",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Not ready",
+                  "color": "orange",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Ready",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "expr": "(onesrm_push_ready{job=\"onesrm\",env=\"prod\"}) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Delivery",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 66,
+      "type": "timeseries",
+      "title": "Login outcomes",
+      "description": "Terminal outcomes for accepted login attempts. Upstream rejection means the portal replied. Transport failure means it did not. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Portal cooldown",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#portal-cooldown-handling",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (outcome) (increase(onesrm_operation_total{job=\"onesrm\",env=\"prod\",operation=\"login\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 67,
+      "type": "timeseries",
+      "title": "Manual refresh outcomes",
+      "description": "Terminal outcomes of user-requested refreshes. Cached and partial explain a reply that reused stored data. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Sync failures",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmsyncfailureratiohigh",
+          "targetBlank": true
+        },
+        {
+          "title": "Concurrent refresh rejections",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmscrapelockrejectionsburst",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (outcome) (increase(onesrm_operation_total{job=\"onesrm\",env=\"prod\",operation=\"refresh\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 68,
+      "type": "timeseries",
+      "title": "Served freshness by feature",
+      "description": "Status of the payload actually rendered, by its own data clock. Valid empty is still within TTL. Unknown means no usable clock. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Served freshness metric",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#observability-canary-and-metrics",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ \u00b7 fresh$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ \u00b7 stale$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ \u00b7 missing$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ \u00b7 valid_empty$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ \u00b7 unknown$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (feature, freshness) (increase(onesrm_feature_responses_total{job=\"onesrm\",env=\"prod\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{feature}} \u00b7 {{freshness}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "User wait and served cache",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Login wait p95",
+      "description": "Wall time to the terminal result by outcome, including time spent waiting. Each point uses 15m of observations.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 20
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(histogram_quantile(0.95, sum by (le, outcome) (rate(onesrm_operation_duration_seconds_bucket{job=\"onesrm\",env=\"prod\",operation=\"login\"}[15m]))) and (sum by (outcome) (increase(onesrm_operation_duration_seconds_count{job=\"onesrm\",env=\"prod\",operation=\"login\"}[15m])) > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Manual refresh wait p95",
+      "description": "Wall time to the terminal result by outcome, including time spent waiting. Each point uses 15m of observations.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 20
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(histogram_quantile(0.95, sum by (le, outcome) (rate(onesrm_operation_duration_seconds_bucket{job=\"onesrm\",env=\"prod\",operation=\"refresh\"}[15m]))) and (sum by (outcome) (increase(onesrm_operation_duration_seconds_count{job=\"onesrm\",env=\"prod\",operation=\"refresh\"}[15m])) > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 69,
+      "type": "timeseries",
+      "title": "Served refresh cache age p95",
+      "description": "Age of the stored payload returned on cache-hit refreshes. Each point uses 15m of cache hits.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 27
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(onesrm_refresh_cache_age_seconds_bucket{job=\"onesrm\",env=\"prod\"}[15m]))) and (sum (increase(onesrm_refresh_cache_age_seconds_count{job=\"onesrm\",env=\"prod\"}[15m])) > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Cache age p95",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 70,
+      "type": "timeseries",
+      "title": "Refresh lock wait p95",
+      "description": "Time waiting for the in-flight refresh of the same account. Each point uses 15m of lock wait observations.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 27
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Concurrent refresh rejections",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmscrapelockrejectionsburst",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(onesrm_refresh_lock_wait_seconds_bucket{job=\"onesrm\",env=\"prod\"}[15m]))) and (sum (increase(onesrm_refresh_lock_wait_seconds_count{job=\"onesrm\",env=\"prod\"}[15m])) > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Lock wait p95",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "type": "row",
+      "title": "Background work and portal parsing",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "panels": []
+    },
+    {
+      "id": 71,
+      "type": "timeseries",
+      "title": "Automatic refresh outcomes",
+      "description": "Background stale-refresh attempts. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 35
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (outcome) (increase(onesrm_operation_total{job=\"onesrm\",env=\"prod\",operation=\"refresh_auto\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Sync phase duration p95",
+      "description": "Elapsed work in portal, SCOPE and persist phases. Each point uses 15m of observations.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 35
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Slow syncs",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmsyncp95tooslow",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(histogram_quantile(0.95, sum by (le, phase) (rate(onesrm_sync_phase_duration_seconds_bucket{job=\"onesrm\",env=\"prod\"}[15m]))) and (sum by (phase) (increase(onesrm_sync_phase_duration_seconds_count{job=\"onesrm\",env=\"prod\"}[15m])) > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{phase}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "type": "timeseries",
+      "title": "Sync error classes",
+      "description": "Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 42
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Sync failures",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmsyncfailureratiohigh",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (error) (increase(onesrm_sync_total{job=\"onesrm\",env=\"prod\",result=\"error\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{error}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
         }
       ]
     },
     {
       "id": 34,
       "type": "stat",
-      "title": "Portal cooldown",
-      "description": "Seconds the portal budget is still locked out. Non-zero means syncs are being refused for everyone right now.",
+      "title": "Portal cooldown remaining",
+      "description": "Time until the portal budget reopens. Zero means the gate is open.",
       "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 8,
-        "y": 116
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 42
       },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [
+        {
+          "title": "Portal cooldown response",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmportalcooldownactive",
+          "targetBlank": true
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "gray",
                 "value": null
               },
               {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "onesrm_portal_cooldown_seconds",
-          "legendFormat": "cooldown",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 35,
-      "type": "stat",
-      "title": "Process RSS",
-      "description": "Resident memory. A number that only climbs across days is a leak; the container limit is the ceiling to watch.",
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 12,
-        "y": 116
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
                 "color": "green",
-                "value": null
+                "value": 0
               },
               {
                 "color": "orange",
-                "value": 419430400
+                "value": 0.001
               }
             ]
-          },
-          "color": {
-            "mode": "thresholds"
           }
         },
         "overrides": []
@@ -1817,15 +1458,16 @@
           "fields": "",
           "values": false
         },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
         "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
+        "justifyMode": "center"
       },
       "targets": [
         {
-          "expr": "onesrm_process_rss_bytes",
-          "legendFormat": "rss",
+          "expr": "(onesrm_portal_cooldown_seconds{job=\"onesrm\",env=\"prod\"}) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Remaining",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -1837,28 +1479,513 @@
       ]
     },
     {
-      "id": 36,
-      "type": "stat",
-      "title": "Threads",
-      "description": "Gunicorn runs --threads 8; a number pinned at the ceiling means requests are queuing.",
+      "id": 50,
+      "type": "timeseries",
+      "title": "Portal parse-empty by page",
+      "description": "No usable records from a portal parse. Some pages can be legitimately empty. Repeated empties on a normally populated page warrant a parser check. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
       "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 16,
-        "y": 116
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 49
       },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [
+        {
+          "title": "Repeated empty parses",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmparseempty",
+          "targetBlank": true
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "noValue": "No data",
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
+            "lineWidth": 2,
             "fillOpacity": 8,
-            "showPoints": "never"
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (page, pipeline) (increase(onesrm_parse_empty_total{job=\"onesrm\",env=\"prod\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{page}} \u00b7 {{pipeline}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 72,
+      "type": "timeseries",
+      "title": "Typed portal parse outcomes",
+      "description": "The fee parser emits typed outcomes today. Valid empty means the markup confirmed zero dues. Failed means it did not produce a usable payload. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 49
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Portal parser investigation",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmparseempty",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (feature, outcome) (increase(onesrm_parse_total{job=\"onesrm\",env=\"prod\",source=\"portal\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{feature}} \u00b7 {{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "type": "row",
+      "title": "HTTP and dependencies",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 56
+      },
+      "panels": []
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "User HTTP requests / min",
+      "description": "Matched status class. Health checks and internal routes are excluded.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 57
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "User-facing HTTP errors",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmhttp5xxratiohigh",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (status_class) (rate(onesrm_http_requests_total{job=\"onesrm\",env=\"prod\",route!~\"/healthz|/internal/.*\"}[5m])) * 60) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{status_class}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "type": "timeseries",
+      "title": "User HTTP 5xx by route",
+      "description": "Matched route rule. Health checks and internal routes are excluded. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 57
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "User-facing HTTP errors",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmhttp5xxratiohigh",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (route) (increase(onesrm_http_requests_total{job=\"onesrm\",env=\"prod\",status_class=\"5xx\",route!~\"/healthz|/internal/.*\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{route}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "type": "timeseries",
+      "title": "SCOPE call outcomes",
+      "description": "The SDK reports HTTP failures, network failures and unusable replies as transport_error. Use the app logs to identify the cause. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 64
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (outcome) (increase(onesrm_scope_calls_total{job=\"onesrm\",env=\"prod\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "type": "timeseries",
+      "title": "SCOPE call latency p95",
+      "description": "Endpoint round-trip latency. Each point uses 15m of observations.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(onesrm_scope_call_duration_seconds_bucket{job=\"onesrm\",env=\"prod\"}[15m]))) and (sum (increase(onesrm_scope_call_duration_seconds_count{job=\"onesrm\",env=\"prod\"}[15m])) > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "SCOPE p95",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 59,
+      "type": "row",
+      "title": "Push scheduler and delivery",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 71
+      },
+      "panels": []
+    },
+    {
+      "id": 73,
+      "type": "stat",
+      "title": "Push invocation age",
+      "description": "Time since the last authenticated call reached the app. Compare with completed tick age.",
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 0,
+        "y": 72
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Scheduler and invocation",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmpushtickstale",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 120
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Never invoked",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "expr": "(((time() - onesrm_push_tick_last_invocation_timestamp_seconds{job=\"onesrm\",env=\"prod\"}) and (onesrm_push_tick_last_invocation_timestamp_seconds{job=\"onesrm\",env=\"prod\"} > 0)) or ((onesrm_push_tick_last_invocation_timestamp_seconds{job=\"onesrm\",env=\"prod\"} == 0) - 1)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Last invocation",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 74,
+      "type": "stat",
+      "title": "Push mode",
+      "description": "Current mode of the production app.",
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 72
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Expected mode",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmpushmodemismatch",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
           }
         },
         "overrides": []
@@ -1871,15 +1998,431 @@
           "fields": "",
           "values": false
         },
+        "textMode": "name",
+        "colorMode": "value",
+        "graphMode": "none",
         "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
+        "justifyMode": "center"
       },
       "targets": [
         {
-          "expr": "onesrm_process_threads",
-          "legendFormat": "threads",
+          "expr": "(onesrm_push_mode{job=\"onesrm\",env=\"prod\"}) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{mode}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 60,
+      "type": "timeseries",
+      "title": "Push provider outcomes",
+      "description": "Outcomes of send attempts. OK means provider acceptance. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 76
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (outcome) (increase(onesrm_push_send_total{job=\"onesrm\",env=\"prod\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "type": "timeseries",
+      "title": "Push tick outcomes",
+      "description": "Terminal outcomes of authenticated scheduler calls. Counts are rolling 15m estimates. A zero on a seen series means idle for that outcome. A new series needs two samples, so gaps also occur before the first observation.",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 76
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(ok|fresh|parsed|committed)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(bad_credentials|upstream_reject|transport_failure|unexpected|failed|error|aborted)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cached|valid_empty)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(local_refusal|refused|partial|unclassified)$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "(sum by (outcome) (increase(onesrm_push_tick_total{job=\"onesrm\",env=\"prod\"}[15m]))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "row",
+      "title": "Collector and resources",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 83
+      },
+      "panels": []
+    },
+    {
+      "id": 75,
+      "type": "stat",
+      "title": "DB collector result",
+      "description": "Verdict of the last DB sample. Compare with the age next to it. A failed collector can leave DB measurements absent.",
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 0,
+        "y": 84
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Failed sample",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmcollectorfailing",
+          "targetBlank": true
+        },
+        {
+          "title": "Collector never sampled",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmcollectorneversampled",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Sample failed",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Sample OK",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "expr": "(onesrm_collector_ok{job=\"onesrm\",env=\"prod\",collector=\"db\"}) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "DB collector",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 76,
+      "type": "stat",
+      "title": "DB collector sample age",
+      "description": "Time since the last successful DB sample. A successful verdict older than ten minutes indicates a stalled collector.",
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 84
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "links": [
+        {
+          "title": "Stalled sampler",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmcollectorstalled",
+          "targetBlank": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "gray",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 600
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "expr": "((time() - onesrm_collector_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\",collector=\"db\"}) and (onesrm_collector_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\",collector=\"db\"} > 0)) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Last OK sample",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -1892,291 +2435,109 @@
     },
     {
       "id": 37,
-      "type": "stat",
-      "title": "DB size",
-      "description": "srm.db on disk. Growth is fine, a step change means a retention path stopped pruning.",
+      "type": "timeseries",
+      "title": "DB and WAL size",
+      "description": "Stored SQLite pages and the write-ahead log. A zero WAL is a real measurement.",
       "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 20,
-        "y": 116
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 88
       },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [
+        {
+          "title": "WAL growth investigation",
+          "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#onesrmwalgrowing",
+          "targetBlank": true
+        }
+      ],
       "fieldConfig": {
         "defaults": {
           "unit": "bytes",
+          "noValue": "No data",
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
+            "lineWidth": 2,
             "fillOpacity": 8,
-            "showPoints": "never"
+            "showPoints": "never",
+            "spanNulls": false
           }
         },
         "overrides": []
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
         },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "expr": "onesrm_db_size_bytes",
-          "legendFormat": "db",
+          "expr": "(onesrm_db_size_bytes{job=\"onesrm\",env=\"prod\"} and on (job, env, instance) ((onesrm_collector_ok{job=\"onesrm\",env=\"prod\",collector=\"db\"} == 1) and (time() - onesrm_collector_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\",collector=\"db\"} <= 600))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "Database",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 38,
-      "type": "row",
-      "title": "HTTP requests",
-      "description": "Every request, by matched route. This is the view that answers \"what is the app actually being asked to do\".",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 120
-      },
-      "panels": []
-    },
-    {
-      "id": 39,
-      "type": "timeseries",
-      "title": "Requests per minute by status class",
-      "description": "Throughput split by 2xx/3xx/4xx/5xx. A 5xx bump here is the fastest signal that a deploy broke something.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 121
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 1,
-            "fillOpacity": 60,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (status_class) (rate(onesrm_http_requests_total[5m]) * 60)",
-          "legendFormat": "{{status_class}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 40,
-      "type": "timeseries",
-      "title": "Latency p50 / p95 / p99 across all routes",
-      "description": "Server-side request duration. The sync-bearing routes (/api/refresh, /api/login) legitimately run seconds; a jump on a static route is the interesting case.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 121
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_http_request_duration_seconds_bucket[1h])))",
-          "legendFormat": "p50",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
+          "instant": false,
+          "range": true
         },
         {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(onesrm_http_request_duration_seconds_bucket[1h])))",
-          "legendFormat": "p95",
+          "expr": "(onesrm_db_wal_bytes{job=\"onesrm\",env=\"prod\"} and on (job, env, instance) ((onesrm_collector_ok{job=\"onesrm\",env=\"prod\",collector=\"db\"} == 1) and (time() - onesrm_collector_last_success_timestamp_seconds{job=\"onesrm\",env=\"prod\",collector=\"db\"} <= 600))) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "WAL",
           "refId": "B",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(onesrm_http_request_duration_seconds_bucket[1h])))",
-          "legendFormat": "p99",
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
+          },
+          "instant": false,
+          "range": true
         }
       ]
     },
     {
-      "id": 41,
+      "id": 35,
       "type": "timeseries",
-      "title": "Top routes by request rate",
-      "description": "Which routes carry the traffic. Cardinality is bounded by the route table, so this cannot explode.",
+      "title": "Process RSS",
+      "description": "Resident memory of the application process.",
       "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 129
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(10, sum by (route) (rate(onesrm_http_requests_total{route!=\"<unmatched>\"}[5m]) * 60))",
-          "legendFormat": "{{route}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 42,
-      "type": "timeseries",
-      "title": "Top routes by p95 latency",
-      "description": "The slowest routes over the window. Expect the sync paths here; anything else is a regression.",
-      "gridPos": {
-        "h": 9,
+        "h": 7,
         "w": 12,
         "x": 12,
-        "y": 129
+        "y": 88
       },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "links": [],
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "bytes",
+          "noValue": "No data",
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
+            "lineWidth": 2,
             "fillOpacity": 8,
-            "showPoints": "never"
+            "showPoints": "never",
+            "spanNulls": false
           }
         },
         "overrides": []
       },
       "options": {
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
+          "calcs": []
         },
         "tooltip": {
           "mode": "multi",
@@ -2185,1078 +2546,37 @@
       },
       "targets": [
         {
-          "expr": "topk(10, histogram_quantile(0.95, sum by (le, route) (rate(onesrm_http_request_duration_seconds_bucket[1h]))))",
-          "legendFormat": "{{route}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 43,
-      "type": "timeseries",
-      "title": "Errors by route (5xx only)",
-      "description": "Only 5xx. 4xx is dominated by bad logins and bot 404s and would drown the signal.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 138
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "topk(10, sum by (route) (rate(onesrm_http_requests_total{status_class=\"5xx\"}[1h]) * 3600))",
-          "legendFormat": "{{route}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 44,
-      "type": "stat",
-      "title": "Unmatched requests (24h)",
-      "description": "Requests for paths no route handles \u2014 scanners, stale bookmarks, or a frontend calling a removed API. A sudden jump usually means a deploy removed a route that clients still call.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 138
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "background",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "sum(increase(onesrm_http_requests_total{route=\"<unmatched>\"}[24h]))",
-          "legendFormat": "unmatched",
+          "expr": "(onesrm_process_rss_bytes{job=\"onesrm\",env=\"prod\"}) and on () ((up{job=\"onesrm\",env=\"prod\"} and (time() - timestamp(up{job=\"onesrm\",env=\"prod\"}) <= 90)) == 1)",
+          "legendFormat": "RSS",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "id": 45,
-      "type": "row",
-      "title": "Portal syncs",
-      "description": "The scrape pipeline: outcomes, error taxonomy, duration, and the drift signals that mean the portal changed its markup.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 146
-      },
-      "panels": []
-    },
-    {
-      "id": 46,
-      "type": "timeseries",
-      "title": "Syncs per minute by pipeline and outcome",
-      "description": "ok vs error per pipeline (http / playwright). Playwright is archived behind a flag, so it should be flat zero.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 147
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 1,
-            "fillOpacity": 60,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (pipeline, result) (rate(onesrm_sync_total[5m]) * 60)",
-          "legendFormat": "{{pipeline}}/{{result}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 47,
-      "type": "timeseries",
-      "title": "Error classes (1h)",
-      "description": "The typed error vocabulary: bad_credentials, rate_limited, portal_cooldown, busy, portal_down, markup_changed, internal, auth, captcha, other. One class dominating names the cause.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 147
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (error) (increase(onesrm_sync_total{result=\"error\"}[1h]))",
-          "legendFormat": "{{error}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 48,
-      "type": "timeseries",
-      "title": "Sync duration p50 / p95",
-      "description": "End-to-end sync time. The pipeline deadline is 150s; p95 approaching it means users are timing out.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 155
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_sync_duration_seconds_bucket[1h])))",
-          "legendFormat": "p50",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(onesrm_sync_duration_seconds_bucket[1h])))",
-          "legendFormat": "p95",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 49,
-      "type": "timeseries",
-      "title": "Cache hits vs joined vs real syncs (1h)",
-      "description": "How much work single-flight and caching is saving. cached/joined should dwarf real syncs; if they do not, every user is paying full scrape cost.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 155
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(increase(onesrm_sync_cached_total[1h]))",
-          "legendFormat": "cached",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "sum(increase(onesrm_sync_joined_total[1h]))",
-          "legendFormat": "joined",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "sum(increase(onesrm_sync_total{result=\"ok\"}[1h]))",
-          "legendFormat": "real",
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 50,
-      "type": "timeseries",
-      "title": "Parse-empty by page (24h) \u2014 portal drift",
-      "description": "A page parsed to zero records. Alive-empty is legitimate for seasonal pages (exams outside their window); a page that is normally populated going empty is the earliest markup-drift signal.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 163
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (page) (increase(onesrm_parse_empty_total[24h]))",
-          "legendFormat": "{{page}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 51,
-      "type": "timeseries",
-      "title": "Scrape-lock rejections",
-      "description": "A second scrape for the same user while one is in flight. Sustained rejections mean users are double-tapping refresh or a client is retrying too aggressively.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 163
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (op) (rate(onesrm_scrape_lock_rejections_total[1h]) * 60)",
-          "legendFormat": "{{op}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 52,
-      "type": "timeseries",
-      "title": "Captcha attempts per login",
-      "description": "Average OCR attempts to clear the login captcha. A rising average means the captcha images are getting harder or the OCR model is degrading.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 171
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "rate(onesrm_captcha_attempts_per_login_sum[1h]) / clamp_min(rate(onesrm_captcha_attempts_per_login_count[1h]), 0.0005)",
-          "legendFormat": "avg attempts",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 53,
-      "type": "timeseries",
-      "title": "Preflight fates (1h)",
-      "description": "The captcha pre-warm pipeline: ready / consumed / wasted / busy / failed. A high 'wasted' share means we are pre-warming sessions nobody uses; 'failed' means the pre-warm is not landing.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 171
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (outcome) (increase(onesrm_preflight_total[1h]))",
-          "legendFormat": "{{outcome}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 54,
-      "type": "row",
-      "title": "SCOPE backend",
-      "description": "The SRMIST-SCOPE mobile API: per-operation call rate, outcomes and latency. Faults here never affect the portal pipeline, but they surface as empty tabs.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 179
-      },
-      "panels": []
-    },
-    {
-      "id": 55,
-      "type": "timeseries",
-      "title": "Calls per minute by operation",
-      "description": "Which SCOPE ops drive traffic. A single op jumping is usually a page retry loop.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 180
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (op) (rate(onesrm_scope_calls_total[5m]) * 60)",
-          "legendFormat": "{{op}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 56,
-      "type": "timeseries",
-      "title": "Outcome split (1h)",
-      "description": "ok / http_error / transport_error. transport_error means the SCOPE host was unreachable or timed out; http_error means it answered with a fault.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 180
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (outcome) (increase(onesrm_scope_calls_total[1h]))",
-          "legendFormat": "{{outcome}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 57,
-      "type": "timeseries",
-      "title": "Latency p50 / p95 by operation",
-      "description": "SCOPE round-trip time. The client timeout is 30s; anything near it is about to start failing.",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 188
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le, op) (rate(onesrm_scope_call_duration_seconds_bucket[1h])))",
-          "legendFormat": "p50 {{op}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (le, op) (rate(onesrm_scope_call_duration_seconds_bucket[1h])))",
-          "legendFormat": "p95 {{op}}",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 58,
-      "type": "timeseries",
-      "title": "Fault rate by operation",
-      "description": "Share of calls that were not ok. A single op at a high fault rate points at a contract change on that op.",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 188
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (op) (rate(onesrm_scope_calls_total{outcome!=\"ok\"}[1h])) / clamp_min(sum by (op) (rate(onesrm_scope_calls_total[1h])), 0.0001)",
-          "legendFormat": "{{op}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 59,
-      "type": "row",
-      "title": "Push notifications",
-      "description": "Delivery attempts against the browser push services. Dead subscriptions accumulate here before any user complains.",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 197
-      },
-      "panels": []
-    },
-    {
-      "id": 60,
-      "type": "timeseries",
-      "title": "Delivery outcomes (1h)",
-      "description": "ok / retryable / dead / deadline / error. 'dead' is a 404/410 \u2014 the subscription is gone and gets deleted. 'deadline' means the tick ran out of time and deferred the send.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 198
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (outcome) (increase(onesrm_push_send_total[1h]))",
-          "legendFormat": "{{outcome}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 61,
-      "type": "timeseries",
-      "title": "Send latency p50 / p95",
-      "description": "Time inside pywebpush. The per-send timeout is 5s, so p95 near 5 means the push services are hanging.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 198
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(onesrm_push_send_duration_seconds_bucket[1h])))",
-          "legendFormat": "p50",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(onesrm_push_send_duration_seconds_bucket[1h])))",
-          "legendFormat": "p95",
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 62,
-      "type": "timeseries",
-      "title": "Delivery success rate",
-      "description": "ok / all attempts. A drop here with a flat request rate means the push services changed behaviour.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 206
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum(rate(onesrm_push_send_total{outcome=\"ok\"}[1h])) / clamp_min(sum(rate(onesrm_push_send_total[1h])), 0.0001)",
-          "legendFormat": "success rate",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ]
-    },
-    {
-      "id": 63,
-      "type": "timeseries",
-      "title": "Push tick throughput (1h)",
-      "description": "Ticks that completed ok vs errored. One per minute is expected; a gap shows up as fewer 'ok' bars.",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 206
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "mean",
-            "max",
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "expr": "sum by (outcome) (increase(onesrm_push_tick_total[1h]))",
-          "legendFormat": "{{outcome}}",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
+          "instant": false,
+          "range": true
         }
       ]
     }
   ],
-  "links": []
+  "links": [
+    {
+      "type": "link",
+      "title": "Runbook",
+      "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#observability-stack-optional",
+      "targetBlank": true
+    },
+    {
+      "type": "link",
+      "title": "Verify deployed revision",
+      "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#verify-a-release",
+      "targetBlank": true
+    },
+    {
+      "type": "link",
+      "title": "Check off-host backup",
+      "url": "https://github.com/thenabbu/OneSRM/blob/main/docs/runbook.md#daily-off-host-encrypted-backup",
+      "targetBlank": true
+    }
+  ]
 }
