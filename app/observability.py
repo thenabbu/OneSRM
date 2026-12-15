@@ -17,9 +17,11 @@ from flask import request
 
 from . import db as dbmod
 from . import metrics
+from .config import _flag
 from .db import ping
 from .faculty import store as faculty_store
 from .logging_setup import log_with_kv
+from .state import _rate_lock
 
 log_http = logging.getLogger("onesrm.http")
 
@@ -749,3 +751,103 @@ for _name, _fn in _DB_GAUGES:
 # counter-based "when are people using it" panel, which could only ever return
 # the all-time uid-series count. See _activity_by_hour.
 metrics.gauge_family("onesrm_activity_by_hour", _snap_family)
+
+
+# ── Browser health samples ───────────────────────────────────────────
+# THE QUESTION this stream answers, and the only one: is a real student's
+# browser failing to BOOT this bundle, or failing to take a service-worker
+# update? CI runs one Chromium against a seeded server, so it can never observe
+# an engine that cannot parse the shipped bundle, a hydration that throws on
+# real data, or a worker update that fails on a real device.
+#
+# THE MEASUREMENT POINT is the boot outcome boundary in web/src/main.ts: the
+# page-load IIFE reports once, after `hydrateAll` either resolved or threw. That
+# is the earliest moment the answer is known and the latest moment the page is
+# still alive to say it.
+#
+# SILENCE IS NOT HEALTH, and this is the caveat an operator reads first. A
+# bundle that never executes, a first load that dies before the script runs, and
+# an offline device all emit NOTHING. They are unknown, never "ok". So read the
+# stream as a RATIO OF SAMPLES, and check a collapse in sample volume before
+# reading any outcome value.
+#
+# No identifier of any kind: no netid, no IP, no cookie, no fingerprint, no raw
+# URL, no stack text, no portal content. The payload is two closed-vocabulary
+# slugs, and the rate limit is GLOBAL because a per-user bucket would need the
+# very identifier this contract bans.
+#
+# Deliberately written nowhere but Prometheus: no `usage_events` row and no
+# `_track()` call, so a health sample can never inflate a product count. Bounded
+# by payload shape, one global rate window, and the scrape's own retention.
+_HEALTH_OUTCOMES = frozenset({"ok", "boot-failed", "sw-update-failed", "offline"})
+# Two slugs, nothing else. App-wide MAX_CONTENT_LENGTH (16 KiB) already caps the
+# body; this is the shape assertion on top of it.
+_MAX_HEALTH_BODY = 256
+_HEALTH_WINDOW_S = 1.0
+_HEALTH_PER_WINDOW = 20      # samples per second across ALL users — global
+_health_window = [0.0, 0]    # [window_start, count], one global bucket
+
+
+def _health_enabled():
+    """BROWSER_HEALTH_SAMPLES, read per call so ops flips it without a reboot.
+
+    Not an AppConfig boot knob on purpose: config.py keeps request-time switches
+    env-per-call, so enabling collection never needs a restart.
+    """
+    return _flag(os.environ.get("BROWSER_HEALTH_SAMPLES"), False)
+
+
+def _health_rate_ok():
+    """One global window, under the shared rate lock.
+
+    No key, because there is no identity to key on. AGENTS.md puts every rate
+    limit in app/state.py behind ONE lock; `_rate_lock` is that lock, exported
+    for exactly this cross-structure case, so this adds no second structure.
+    """
+    now = time.monotonic()
+    with _rate_lock:
+        if now - _health_window[0] >= _HEALTH_WINDOW_S:
+            _health_window[0], _health_window[1] = now, 0
+        if _health_window[1] >= _HEALTH_PER_WINDOW:
+            return False
+        _health_window[1] += 1
+        return True
+
+
+def track_health():
+    """POST /api/health/sample  {"route": "<tab>", "outcome": "<slug>"} -> 204 always.
+
+    The third closed piece is the ROUTE vocabulary: `route` is the server's own
+    `active_tab`, echoed back from <body data-health-route>, so the browser can
+    never name a route the server did not render.
+    """
+    try:
+        if not _health_enabled():
+            return "", 204      # shipped OFF: no metric, and no drop to count
+        # Call-time import: app.app imports THIS module for healthz and
+        # internal_metrics, so a module-level import would be a cycle. Same
+        # deferred back-edge as _db_path() above.
+        from .app import _TAB_NAMES, get_current_user
+        if not get_current_user():
+            return "", 204      # same access control as /api/track/tab
+        if (request.content_length or 0) > _MAX_HEALTH_BODY:
+            metrics.inc("onesrm_browser_health_dropped_total", reason="size")
+            return "", 204
+        if not _health_rate_ok():
+            metrics.inc("onesrm_browser_health_dropped_total", reason="rate")
+            return "", 204
+        d = request.get_json(silent=True)
+        route = d.get("route") if isinstance(d, dict) else None
+        outcome = d.get("outcome") if isinstance(d, dict) else None
+        # Both vocabularies are module-level frozensets, so a client cannot mint
+        # a label value and blow up Prometheus cardinality.
+        if not (isinstance(outcome, str) and outcome in _HEALTH_OUTCOMES):
+            metrics.inc("onesrm_browser_health_dropped_total", reason="outcome")
+            return "", 204
+        if not (isinstance(route, str) and route in _TAB_NAMES):
+            metrics.inc("onesrm_browser_health_dropped_total", reason="route")
+            return "", 204
+        metrics.inc("onesrm_browser_health_total", route=route, outcome=outcome)
+    except Exception:
+        pass   # telemetry must never break the UI
+    return "", 204

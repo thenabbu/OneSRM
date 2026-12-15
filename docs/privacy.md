@@ -36,6 +36,13 @@ not source text or locals. Logs rotate daily and keep 14 days; they are
 operational data, not a profile, and are not rewritten when an account is
 deleted.
 
+One optional stream leaves the browser. While `BROWSER_HEALTH_SAMPLES` is on,
+a page reports whether it finished starting up. The sample is a route name
+from a fixed list plus one of four fixed outcomes. It never carries your
+account, your IP, the URL, the page's content or any error text, and it
+updates a counter rather than storing a row. It is off unless the operator
+turns it on.
+
 ## What "Delete my data" erases
 
 `POST /api/account/delete` (Settings → **Delete my data** → confirm), in one

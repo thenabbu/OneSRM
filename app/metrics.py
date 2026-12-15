@@ -102,6 +102,8 @@ _BUCKET_SETS = {
 # test probes register one-off series and must not need an entry here.
 _HELP = {
     "onesrm_active_users_total": "Page-relevant events per opaque user handle.",
+    "onesrm_browser_health_dropped_total": "Browser health samples refused, by reason.",
+    "onesrm_browser_health_total": "Browser boot samples by route and outcome.",
     "onesrm_db_queries_total": "SQLite statements by leading verb.",
     "onesrm_events_total": "Tracker events recorded, by event/target/uid.",
     "onesrm_helper_zip_total": "Helper ZIP archives finished, by class and provider scope.",
