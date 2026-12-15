@@ -28,6 +28,7 @@ atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 from app import app as A           # noqa: E402
 from app import http_scraper as H  # noqa: E402
 from app import metrics as M       # noqa: E402
+from app import usage_metrics as _UM  # noqa: E402
 
 FAILS = []
 TOTAL = [0]
@@ -316,8 +317,8 @@ def t_usage_retention():
     cap = _Cap()
     logging.getLogger("onesrm").addHandler(cap)
     try:
-        A._usage_prune_last = 0.0
-        A._track("retention_probe")
+        _UM._usage_prune_last = 0.0
+        A._track("page_view", target="dashboard")
         c = A.db()
         rows = [r[0] for r in c.execute("SELECT event FROM usage_events").fetchall()]
         c.close()
@@ -332,13 +333,13 @@ def t_usage_retention():
         c.execute("INSERT INTO usage_events(ts, day, user, event) VALUES(?,?,?,?)",
                   (now - 400 * 86400, "2025-09-10", "", "ancient"))
         c.commit(); c.close()
-        A._track("retention_probe")
+        A._track("page_view", target="dashboard")
         c = A.db()
         rows = [r[0] for r in c.execute("SELECT event FROM usage_events").fetchall()]
         c.close()
         assert "ancient" in rows, f"second prune in the same day must be a no-op: {rows}"
-        A._usage_prune_last = 0.0     # next day: slot re-armed
-        A._track("retention_probe")
+        _UM._usage_prune_last = 0.0     # next day: slot re-armed
+        A._track("page_view", target="dashboard")
         c = A.db()
         rows = [r[0] for r in c.execute("SELECT event FROM usage_events").fetchall()]
         c.close()
@@ -353,8 +354,8 @@ def t_usage_retention():
         c.execute("INSERT INTO usage_events(ts, day, user, event) VALUES(?,?,?,?)",
                   (now - 10 * 86400, "ok", "", "under30"))
         c.commit(); c.close()
-        A._usage_prune_last = 0.0
-        A._track("retention_probe")
+        _UM._usage_prune_last = 0.0
+        A._track("page_view", target="dashboard")
         c = A.db()
         rows = [r[0] for r in c.execute("SELECT event FROM usage_events").fetchall()]
         c.close()
@@ -363,7 +364,7 @@ def t_usage_retention():
     finally:
         os.environ.pop("USAGE_EVENTS_RETENTION_DAYS", None)
         logging.getLogger("onesrm").removeHandler(cap)
-        A._usage_prune_last = 0.0
+        _UM._usage_prune_last = 0.0
 
 
 # ── every >=400 status line carries error= (the logging-gap rule) ────────
@@ -399,31 +400,62 @@ def t_status_line_reasons():
 
 
 # ── tab beacon + per-user labels ─────────────────────────────────────
-def _tab_count():
+def _event_count(event):
     with A.app.app_context():
         c = A.db()
         try:
-            return c.execute(
-                "SELECT COUNT(*) FROM usage_events WHERE event='tab_view'"
-            ).fetchone()[0]
+            return c.execute("SELECT COUNT(*) FROM usage_events WHERE event=?",
+                             (event,)).fetchone()[0]
         finally:
             c.close()
 
 
-def t_user_label_is_hashed():
-    """The metric label must never be the netid: this repo is public and its
-    dashboards are LAN-served. Proves the handle is stable, distinct, opaque."""
-    a = A._user_label("ng2776")
-    assert a == A._user_label("ng2776"), "label must be stable for one user"
-    assert a != A._user_label("ng2777"), "different users must not collide"
-    assert "ng2776" not in a, f"netid leaked into the label: {a}"
-    assert a.startswith("u") and len(a) == 11, f"unexpected label shape: {a}"
-    assert A._user_label("") == "anonymous", "logged-out traffic needs its own series"
+def _tab_count():
+    return _event_count("tab_view")
 
 
-def t_tab_beacon():
-    """POST /api/track/tab: allowlisted tabs record, junk does not, the
-    response is 204 on EVERY path, and the per-user floor suppresses floods."""
+def _item_count():
+    return _event_count("item_view")
+
+
+def t_no_identifier_label():
+    """No raw OR hashed account handle in the exposition.
+
+    A truncated sha256 was the previous answer and it was the defect: stable
+    across every scrape, so `count by (uid)` counted returning accounts and a
+    "how many users" panel was an all-time signup count. The rule is now
+    absolute — two different accounts must produce the SAME series set, which
+    is the only assertion a hash cannot satisfy.
+    """
+    assert not hasattr(A, "_user_label"), "_user_label is back — that is the handle this task removed"
+
+    def series_for(netid):
+        M.reset()
+        A._track("page_view", target="dashboard", user=netid)
+        # keys only: the db/query counters legitimately move between renders
+        return {ln.rsplit(" ", 1)[0] for ln in M.render().splitlines()
+                if ln and not ln.startswith("#")}
+
+    series_for("warmup")      # spends the once-a-day prune slot, so the DELETE
+    #                           verb series cannot appear on only one side
+    one, two = series_for("ng2776"), series_for("ng2777")
+    assert one, "the registry rendered nothing at all"
+    assert one == two, "two accounts exported different series — something identifies the account"
+    assert not any("uid=" in k for k in one), "a uid label is still exported"
+    assert not any("onesrm_active_users_total" in k for k in one), \
+        "the per-account counter is still exported"
+    # the counter itself must still be there, with only closed labels
+    assert 'onesrm_events_total{event="page_view",target="dashboard"}' in one, sorted(one)[:5]
+
+
+def t_item_beacon():
+    """POST /api/track/tab records ONE control click and nothing else.
+
+    It used to also record `tab_view` behind a per-user 2s floor, so one click
+    on one card counted as "switched tab" too. Tabs are real <a href>
+    navigations here, so a tab switch never reached this endpoint at all — the
+    event described the wrong thing and had no true producer.
+    """
     cl = A.app.test_client()
     # set_cookie, NOT a raw Cookie header: Werkzeug's test client does not
     # parse a hand-built header into request.cookies here, so the raw form
@@ -431,34 +463,30 @@ def t_tab_beacon():
     # the logged-out path instead of the one it names.
     cl.set_cookie("srm_session", A.make_session_token("zz9999"), domain="localhost")
 
-    A._tab_beacon_last.clear()
-    before = _tab_count()
-    r = cl.post("/api/track/tab", json={"tab": "marks"})
-    assert r.status_code == 204, f"valid tab must be 204, got {r.status_code}"
-    assert _tab_count() == before + 1, "valid tab must be recorded"
+    before, items_before = _tab_count(), _item_count()
+    r = cl.post("/api/track/tab", json={"tab": "marks", "item": "marks-component"})
+    assert r.status_code == 204, f"a valid item must be 204, got {r.status_code}"
+    assert _tab_count() == before, "a control click was ALSO recorded as a tab switch"
+    assert _item_count() == items_before + 1, "a valid control click must be recorded once"
 
-    # junk tab: still 204 (never an error to the UI) but NOT recorded
-    A._tab_beacon_last.clear()
-    mid = _tab_count()
-    r = cl.post("/api/track/tab", json={"tab": "<script>"})
-    assert r.status_code == 204, "junk tab must still answer 204"
-    assert _tab_count() == mid, "a non-allowlisted tab must not be recorded"
+    # junk item: still 204 (never an error to the UI) but NOT recorded
+    mid = _item_count()
+    r = cl.post("/api/track/tab", json={"tab": "marks", "item": "<script>"})
+    assert r.status_code == 204, "junk item must still answer 204"
+    assert _item_count() == mid, "a non-allowlisted item must not be recorded"
 
-    # flood floor: three rapid switches to another tab record at most once
-    A._tab_beacon_last.clear()
-    start = _tab_count()
-    for _ in range(3):
-        cl.post("/api/track/tab", json={"tab": "fees"})
-    assert _tab_count() - start <= 1, \
-        f"per-user 2s floor must suppress a burst, recorded {_tab_count() - start}"
+    # the legacy tab-only shape records nothing at all
+    tab_only = _tab_count()
+    r = cl.post("/api/track/tab", json={"tab": "fees"})
+    assert r.status_code == 204, "a tab-only beacon must still answer 204"
+    assert _tab_count() == tab_only, "a tab-only beacon must not invent a tab_view"
 
     # logged out: 204, nothing recorded
-    A._tab_beacon_last.clear()
-    out = _tab_count()
+    out = _item_count()
     fresh = A.app.test_client()          # a NEW client with no cookie = logged out
-    r = fresh.post("/api/track/tab", json={"tab": "attendance"})
+    r = fresh.post("/api/track/tab", json={"tab": "attendance", "item": "attendance-graph"})
     assert r.status_code == 204, "logged-out beacon must still be 204"
-    assert _tab_count() == out, "logged-out beacon must not record a tab"
+    assert _item_count() == out, "logged-out beacon must not record an item"
 
 
 for name, fn in [
@@ -472,8 +500,8 @@ for name, fn in [
     ("/internal/metrics auth: off/unset, bare 401, secret 200", t_metrics_auth),
     ("usage_events retention: 365d default, env, once-a-day, logged", t_usage_retention),
     ("every >=400 status line carries error=", t_status_line_reasons),
-    ("user metric label is hashed, never the netid", t_user_label_is_hashed),
-    ("tab beacon: allowlist, 204 always, per-user floor", t_tab_beacon),
+    ("no raw or hashed account handle in the exposition", t_no_identifier_label),
+    ("item beacon: one control click, 204 always, closed vocab", t_item_beacon),
 ]:
     check(name, fn)
 

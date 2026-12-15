@@ -23,6 +23,7 @@ test_login_guide_check
 test_fees_dut
 test_scope_profile_dut
 test_widget_parity_dut
+test_nav_counting_dut
 test_page_chrome_dut
 test_scope_first_paint
 test_island_api

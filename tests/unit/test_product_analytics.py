@@ -1,5 +1,14 @@
-"""Product-analytics observability suite — the gauges, the visit span, the
-item beacon, and the provider histogram that back the "Who uses it" row.
+"""Aggregate product-analytics suite — the gauges, the navigation count, the
+item beacon, and the provider histogram.
+
+Two things this file exists to stop from coming back:
+
+  * an account handle in a metric label. A truncated sha256 was stable across
+    scrapes, so a growth chart of "how many people" was really a chart of
+    distinct hashes. Two accounts must now produce the SAME series set.
+  * a navigation counted more than once. `page_view` used to be recorded from
+    panel_data(), which nine /api/<panel> feeds call, so one page load wrote up
+    to ten rows and hydration read as a visitor.
 
 Offline: no portal, no browser. Every check runs against a fresh temp DATA_DIR
 whose DB this file seeds itself, because the whole point of these metrics is
@@ -208,39 +217,6 @@ def t_provider_histogram_renders_and_hides_on_failure():
     M.reset()
 
 
-# ── visit span ────────────────────────────────���──────────────────────────
-def t_visit_span_closes_on_gap():
-    """Two ticks inside the gap are ONE visit; a tick past it closes the first
-    visit and opens the second."""
-    M.reset()
-    OBS._visit_start.clear()
-    OBS._visit_last.clear()
-    OBS.track_session_activity("zz1", now=1000.0)
-    OBS.track_session_activity("zz1", now=1100.0)     # same visit
-    assert M.hist_count("onesrm_user_session_span_seconds") == 0, "closed too early"
-    # the gap is measured from the LAST tick (1100), not the visit start —
-    # 10s past the threshold counted from 1000 is still inside the visit
-    OBS.track_session_activity("zz1", now=1100.0 + OBS.SESSION_GAP_S + 10)
-    n = M.hist_count("onesrm_user_session_span_seconds")
-    assert n == 1, f"expected 1 closed visit after the gap, got {n}"
-
-
-def t_visit_sweep_closes_idle_visits():
-    """A student who just stops has no next tick — the sweep must still record
-    their visit, or every last visit of a sitting is lost."""
-    M.reset()
-    OBS._visit_start.clear()
-    OBS._visit_last.clear()
-    OBS.track_session_activity("zz2", now=5000.0)
-    OBS.track_session_activity("zz2", now=5300.0)
-    assert M.hist_count("onesrm_user_session_span_seconds") == 0
-    OBS.sweep_idle_visits(now=5300.0 + OBS.SESSION_GAP_S + 1)
-    assert M.hist_count("onesrm_user_session_span_seconds") == 1, "sweep did not close the visit"
-    # a second sweep is a no-op: the visit is gone
-    OBS.sweep_idle_visits(now=5300.0 + 3 * OBS.SESSION_GAP_S)
-    assert M.hist_count("onesrm_user_session_span_seconds") == 1, "sweep double-counted"
-
-
 # ── the item beacon ──────────────────────────────────────────────────────
 def t_item_beacon_allowlist():
     """A valid item counts; a junk item is dropped and still answers 204."""
@@ -249,7 +225,6 @@ def t_item_beacon_allowlist():
     with A.app.app_context():
         tok = A.make_session_token("zz9999")
     cl.set_cookie("srm_session", tok, domain="localhost")
-    A._tab_beacon_last.clear()
     r = cl.post("/api/track/tab", json={"tab": "attendance", "item": "attendance-graph"})
     assert r.status_code == 204, r.status_code
     assert M.get("onesrm_item_views_total", item="attendance-graph",
@@ -278,15 +253,226 @@ def t_beacon_anonymous_is_204():
     assert M.get("onesrm_item_views_total", item="marks-component", tab="marks") == 0
 
 
+# ── the retained window is the denominator ───────────────────────────────
+def t_first_observed_is_within_the_retained_window():
+    """`new` means first OBSERVED inside the window, and the window is bounded
+    by USAGE_EVENTS_RETENTION_DAYS: prune a returning account's older rows and
+    it reads as new. That is the definition the runbook publishes, so pin it —
+    a future "fix" to the SQL has to argue with this test instead of silently
+    changing what the growth number means.
+    """
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            c.execute("DELETE FROM usage_events")
+            for ts, why in ((_ANCHOR - 400 * 86400, "outside retention"),
+                            (_ANCHOR, "today")):
+                c.execute("INSERT INTO usage_events (ts, day, user, event, target, detail) "
+                          "VALUES (?, date(?, 'unixepoch'), 'ghost', 'page_view', 'dashboard', '')",
+                          (ts, ts))
+            c.commit()
+            # with the old row still present the account is a RETURNING one
+            assert OBS._returning_users_24h(c, now_sql=_NOW_SQL) == 1
+            assert OBS._new_users_24h(c, now_sql=_NOW_SQL) == 0
+        finally:
+            c.close()
+
+    # the daily prune is self rate-limited in app.usage_metrics (NOT on the
+    # facade), so reset the slot in the module that owns it or this check is a
+    # no-op whenever an earlier request already claimed the day.
+    from app import usage_metrics as UM
+    UM._usage_prune_last = 0.0
+    first = UM._prune_usage_events(now=_ANCHOR)
+    assert first == 1, f"expected 1 row past the 365d window, pruned {first}"
+
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            assert OBS._returning_users_24h(c, now_sql=_NOW_SQL) == 0, \
+                "a pruned row still classified the account as returning"
+            assert OBS._new_users_24h(c, now_sql=_NOW_SQL) == 1, \
+                "first observed within the retained window must read as new"
+        finally:
+            c.close()
+    _seed()
+
+
+# ── ONE navigation, counted once ─────────────────────────────────────────
+def _page_views():
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            return c.execute("SELECT COUNT(*) FROM usage_events "
+                             "WHERE event='page_view'").fetchone()[0]
+        finally:
+            c.close()
+
+
+def t_one_navigation_counts_once():
+    """A page load is ONE row, however many feeds then hydrate it.
+
+    Failing before this change: `page_view` lived in panel_data(), which nine
+    /api/<panel> routes call plus /api/nav, so one load of / wrote up to eleven
+    rows. Hydration, an island fetch and a retried feed were all a visitor.
+    """
+    _seed()
+    cl = A.app.test_client()
+    with A.app.app_context():
+        tok = A.make_session_token("olduser")
+    cl.set_cookie("srm_session", tok, domain="localhost")
+
+    before = _page_views()
+    r = cl.get("/")
+    assert r.status_code in (200, 404), f"unexpected status {r.status_code}"
+    assert _page_views() == before + 1, \
+        f"one page load recorded {_page_views() - before} navigations"
+
+    # HYDRATION + PANEL FEEDS + RETRIES are not navigations
+    for feed in ("/api/dashboard", "/api/nav", "/api/attendance", "/api/dashboard"):
+        cl.get(feed)
+    assert _page_views() == before + 1, \
+        "a panel feed counted as a navigation (hydration is not a visit)"
+
+    # a document RELOAD is a second navigation: the user waited twice
+    cl.get("/")
+    assert _page_views() == before + 2
+
+    # the target is the panel route name, a closed set — never a free-form path
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            rows = [r[0] for r in c.execute(
+                "SELECT DISTINCT target FROM usage_events WHERE event='page_view'")]
+        finally:
+            c.close()
+    assert set(rows) <= set(A._TAB_NAMES), f"page_view target left the vocabulary: {rows}"
+
+
+def t_unknown_event_is_dropped():
+    """`event` is a Prometheus label value: an id outside the closed set would
+    mint a series. It must be dropped from BOTH sinks, or a test (or a reader)
+    sees an event the counter never recorded."""
+    _seed()
+    M.reset()
+    A._track("made_up_event", target="dashboard", user="olduser")
+    assert "made_up_event" not in M.render(), "an unknown event minted a series"
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            n = c.execute("SELECT COUNT(*) FROM usage_events "
+                          "WHERE event='made_up_event'").fetchone()[0]
+        finally:
+            c.close()
+    assert n == 0, "an unknown event was written to usage_events"
+
+
+# ── the series set cannot depend on how many accounts there are ──────────
+def _series_keys(body):
+    """(name{labels}) of every sample line, values dropped."""
+    return {ln.rsplit(" ", 1)[0] for ln in body.splitlines()
+            if ln and not ln.startswith("#")}
+
+
+def t_series_set_is_independent_of_account_count():
+    """50 synthetic accounts must export the SAME series set as one.
+
+    This is the whole acceptance condition in one assertion: with a `uid` label
+    the set grew by one series per account per event, so "how many people" was
+    answered by counting series (all-time, monotonically climbing). A hash does
+    not help — it is just as stable.
+    """
+    M.reset()
+    A._track("page_view", target="dashboard", user="solo-account")
+    one = _series_keys(M.render())
+    assert one, "the registry rendered nothing at all"
+
+    M.reset()
+    for i in range(50):
+        A._track("page_view", target="dashboard", user=f"bulk-account-{i:03d}")
+    many = _series_keys(M.render())
+
+    grew = many - one
+    assert not grew, f"{len(grew)} extra series appeared with 50 accounts: {sorted(grew)[:3]}"
+    assert "uid=" not in M.render(), "a uid label is back in the exposition"
+    for line in _series_keys(M.render()):
+        assert "netid" not in line and "user=" not in line, f"identifier label: {line}"
+
+
+# ── usage_events.detail is bounded ──────────────────────────────────────
+def t_detail_never_carries_raw_exception_text():
+    """`detail` is a 365-day column. The feedback failure path used to store
+    str(exc)[:60], and an HttpScraperError message can embed a nested repr with
+    a portal URL or query. Only the exception CLASS may reach it.
+
+    Fixture copied from test_feedback.py's CWE-209 case, which proves the same
+    string never reaches the response body — this asserts it never reaches the
+    database either.
+    """
+    import json as _json
+    from app import http_scraper as HS
+    from app.http_scraper import HttpScraperError
+
+    netid = "zz9998"
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            c.execute("INSERT OR REPLACE INTO users(netid, password, faculty_map_json) "
+                      "VALUES(?, 'unused-by-tests', ?)",
+                      (netid, _json.dumps({"DATA STRUCTURES AND ALGORITHMS":
+                                           {"subject_id": "90001",
+                                            "staff": [["50001", "Dr.Test One-Theory"]]}})))
+            c.execute("INSERT OR REPLACE INTO portal_sessions(netid, cookies_json, created) "
+                      "VALUES(?, ?, ?)",
+                      (netid, _json.dumps([{"name": "JSESSIONID", "value": "synthetic"}]),
+                       _ANCHOR))
+            c.commit()
+            c.execute("DELETE FROM usage_events WHERE event='feedback_fill_fail'")
+            c.commit()
+        finally:
+            c.close()
+
+    cl = A.app.test_client()
+    with A.app.app_context():
+        cl.set_cookie("srm_session", A.make_session_token(netid), domain="localhost")
+
+    original = HS.fill_feedback
+
+    def _raise(*a, **k):
+        raise HttpScraperError("secret-internal-detail-XYZ https://portal.example/x?q=1")
+
+    HS.fill_feedback = _raise
+    try:
+        r = cl.post("/api/feedback/fill")
+    finally:
+        HS.fill_feedback = original
+    assert r.status_code == 502, r.status_code
+
+    with A.app.app_context():
+        c = DB.connect()
+        try:
+            details = [row[0] for row in c.execute(
+                "SELECT detail FROM usage_events WHERE event='feedback_fill_fail'")]
+        finally:
+            c.close()
+    assert details, "the failure was not recorded at all"
+    for d in details:
+        assert "secret-internal-detail-XYZ" not in d, f"exception text persisted: {d!r}"
+        assert "portal.example" not in d, f"a URL reached the detail column: {d!r}"
+        assert d == "HttpScraperError", f"expected the class name only, got {d!r}"
+
+
 checks = [
+    ("first observed is within the retained window", t_first_observed_is_within_the_retained_window),
+    ("one navigation counts once (hydration/feeds/retries do not)", t_one_navigation_counts_once),
+    ("an event outside the closed vocabulary is dropped", t_unknown_event_is_dropped),
+    ("50 accounts export the same series set as one", t_series_set_is_independent_of_account_count),
+    ("usage_events.detail never carries raw exception text", t_detail_never_carries_raw_exception_text),
     ("active/new/returning counts: new + returning == active", t_active_and_new_counts),
     ("synced vs total accounts", t_synced_and_total),
     ("freshness ages are seconds, not the epoch", t_freshness_ages),
     ("empty DB yields 0 age, never 56 years", t_empty_db_ages_are_zero),
     ("per-user storage buckets are cumulative", t_user_db_bytes_buckets),
     ("provider histogram renders, hides on failure", t_provider_histogram_renders_and_hides_on_failure),
-    ("visit span closes on a gap", t_visit_span_closes_on_gap),
-    ("visit sweep closes idle visits once", t_visit_sweep_closes_idle_visits),
     ("item beacon allowlist + 204 contract", t_item_beacon_allowlist),
     ("item vocabulary is closed and slug-shaped", t_item_vocab_is_closed),
     ("anonymous beacon is 204 and records nothing", t_beacon_anonymous_is_204),

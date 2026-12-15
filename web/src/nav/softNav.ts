@@ -38,6 +38,33 @@ export function tabOf(url: URL): string {
   return path === '' ? 'dashboard' : path;
 }
 
+/** Where a route change is reported. Same endpoint as the item beacon: one
+ * bounded collector, one closed vocabulary, no second telemetry backend. */
+export const NAV_TRACK_URL = '/api/track/tab';
+
+/**
+ * One soft navigation, counted once.
+ *
+ * The server cannot count this one: a route swap issues no document request (and
+ * when it does fetch, that request is byte-identical to the hover prefetch that
+ * usually precedes it). So the swap reports itself, and the server only counts
+ * real document loads. A failed beacon is never a failed navigation.
+ */
+export function beaconNav(url: URL, doFetch: typeof fetch | undefined = typeof fetch === 'function' ? fetch : undefined): void {
+  try {
+    if (!doFetch) return;
+    void doFetch(NAV_TRACK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nav: tabOf(url) }),
+      keepalive: true,
+      credentials: 'same-origin',
+    }).catch(() => {});
+  } catch {
+    // a beacon failure is never a navigation failure
+  }
+}
+
 /**
  * The link half of the decision, with no event involved: the URL this anchor
  * navigates to, or null when the browser must handle it itself. Pure, so the
@@ -266,6 +293,10 @@ export function bindSoftNav(doc: Document, win: Window, opts: SoftNavOptions): v
       // re-arm on island mount alone never hear about it. Those binders listen
       // for this as well and are idempotent.
       doc.dispatchEvent(new CustomEvent('osrm:route-swapped', { detail: url.pathname }));
+      // A swap reached the screen: that is one navigation the user made. The
+      // fallback above (location.assign) returns early, so it is never counted
+      // here — the server counts that one as a real document load.
+      beaconNav(url);
     } finally {
       busy = false;
     }

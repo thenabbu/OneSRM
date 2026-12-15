@@ -73,6 +73,10 @@ with open(os.path.join(os.path.dirname(__file__), "..", "..", "VERSION")) as _vf
     APP_VERSION = _vf.read().strip()
 
 
+# Accept markers that mean "a document was rendered, but nobody navigated".
+_NAV_SKIP_MARKERS = ("text/x-soft-nav", "text/x-osrm-snapshot")
+
+
 @require_login
 def index(active_panel="dashboard"):
     netid = get_current_user()
@@ -80,6 +84,24 @@ def index(active_panel="dashboard"):
         # race: require_login validated, then the row vanished before this
         # re-read (logout in another tab mid-request) — redirect, not 500.
         return redirect("/login")
+    # ONE navigation, counted once — and only a real one. This is the only
+    # place that serves a document, and the ten wrappers above all come through
+    # it, so a page load is one row no matter how many /api/<panel> feeds then
+    # hydrate it. panel_data() used to carry this line and has 12 callers, nine
+    # of them JSON feeds, so one load recorded up to ten "opened the app" rows:
+    # hydration, an island fetch and a retried feed all counted as a visit.
+    #
+    # Two client fetches render a full document WITHOUT the user navigating, and
+    # both are marked in Accept so this line can tell them apart:
+    #   text/x-soft-nav      the bundle fetching a route to swap it in place (and
+    #                        the identical hover prefetch) — the swap reports
+    #                        itself through the beacon, see track_tab
+    #   text/x-osrm-snapshot the offline snapshot warm, which re-renders every
+    #                        panel 4 s after load to fill the device cache
+    # Neither is a navigation, so neither may add a row. `target` is the panel
+    # route name (a closed set: the ten wrappers below).
+    if not any(_NAV_SKIP in request.headers.get("Accept", "") for _NAV_SKIP in _NAV_SKIP_MARKERS):
+        _track("page_view", target=active_panel, user=netid)
     return presentation(panel_data(netid, active_panel))
 
 
@@ -430,7 +452,6 @@ def panel_data(netid, active_panel="dashboard", shell_mode=False):
     shows and the offline copy wants them for parity; they cost nothing.
     """
     row = user_dashboard(netid)
-    _track("page_view", target="dashboard", user=netid)
     data = _jload(row["attendance_json"] if row else None,
                   {"courses": [], "monthly": [], "period": None, "daily_absent": {}})
     last_epoch = row["last_fetch"] if row and row["last_fetch"] else 0
