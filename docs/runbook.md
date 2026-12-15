@@ -379,7 +379,7 @@ label reaches any observability asset):
 |---|---|
 | HTTP | `onesrm_http_requests_total`, `onesrm_http_request_duration_seconds` — labelled by the matched **route rule** (`/api/marks/<netid>`, not the raw path) so a netid can never become a series |
 | Sync | `onesrm_sync_total` / `_duration_seconds` (by pipeline, result, error class), `_sync_cached_total`, `_sync_joined_total`, `_parse_empty_total` (by page), `_scrape_lock_rejections_total`, `_preflight_total`, `_captcha_attempts_per_login`, `_portal_cooldown_seconds` |
-| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — per SCOPE operation, three literal outcomes (ok / http_error / transport_error) |
+| SCOPE | `onesrm_scope_calls_total`, `onesrm_scope_call_duration_seconds` — the SDK adapter records ok or transport_error per operation. Transport errors include HTTP faults, network errors and unusable replies |
 | Push | `onesrm_push_send_total`, `onesrm_push_send_duration_seconds` (ok / retryable / dead / deadline / error), `onesrm_push_tick_total`, `onesrm_push_tick_last_success_timestamp_seconds`, `onesrm_push_tick_last_invocation_timestamp_seconds`, `onesrm_push_tick_items{state}`, `onesrm_push_reminders_claimed_total`, `onesrm_push_mode{mode}`, `onesrm_push_expected_mode{mode}`, `onesrm_push_mode_mismatch`, `onesrm_push_configured`, `onesrm_push_ready` |
 | Database | `onesrm_db_queries_total`, `onesrm_db_query_duration_seconds` (by leading SQL verb), `onesrm_db_size_bytes`, `onesrm_db_wal_bytes`, `onesrm_rows_{users,push_subscriptions,push_sent_log,usage_events}` |
 | Users | `onesrm_events_total` (event, target, uid), `onesrm_active_users_total` (uid) — `uid` is `u` + sha256(netid)[:10], never the netid itself |
@@ -940,80 +940,43 @@ depends on the rollback order.
 
 ### What each panel means
 
-The dashboard (`onesrm-observability` uid, folder OneSRM) is 53 panels
-organised as eight collapsible subsystem **rows**. Collapse the rows you are not
-looking at; a row expands only when that subsystem is in question.
+The OneSRM dashboard (UID `onesrm-observability`, folder OneSRM) opens on
+the last hour with a 30-second refresh. Panels use the provisioned Prometheus
+datasource (UID `prometheus`) and the production app scrape.
 
-**Liveness** — six stat panels, the first things to read when something is
-wrong:
-- **Scrape up** — `up{job="onesrm"}`: 1 = the endpoint answered. 0 = app
-  down, restarting, or the token file stopped matching `METRICS_SECRET` (secret
-  rotated on one side only).
-- **Push tick age** — seconds since the last successful
-  `POST /internal/push/tick`; the dead-man switch. Healthy ≈ 0–120s, alerts
-  past 300s.
-- **Portal cooldown** — live cooldown armed after 3 consecutive portal
-  failures (5min doubling, capped 30min). Sustained >0 = retries keep failing.
-- **Process RSS / Threads** — memory and thread count. RSS that only climbs
-  across days is a leak; threads pinned at the gunicorn `--threads` ceiling
-  means requests are queuing.
-- **DB size** — `srm.db` on disk.
+- **App scrape** distinguishes a successful scrape, a failed scrape,
+  a sample more than 90 seconds old, and a missing target. Use the corresponding
+  panel link when the scrape fails. **Observer rule** shows the local Watchdog
+  evaluation. Check the [off-box probe and heartbeat receiver](#independent-checks-off-box-probe-and-watchdog)
+  for public reachability and observer-host or delivery failures.
+- **Login outcomes** and **Manual refresh outcomes** show counts over rolling
+  15-minute windows. Flat zero on a previously observed outcome means no
+  events in that window. An absent series can mean the outcome has yet to
+  occur since startup or the target is unavailable. Use **App scrape**
+  to tell those apart. Newly seen counters need two samples.
+- **Served freshness by feature** uses each rendered payload's clock. A young
+  recognized empty result is `valid_empty`. Expired data is `stale`, absent
+  data is `missing`, and data without a usable clock is `unknown`.
+- **Push tick age** measures the last completed scheduler call. Compare it
+  with **Push invocation age** and **Push delivery**. Delivery readiness
+  requires live mode and configured VAPID keys. Provider outcomes show
+  acceptance by the push service.
+- **User wait and served cache** separates the time to a login or manual
+  refresh outcome, cache-hit payload age, and lock wait. **Background work and
+  portal parsing** shows automatic refresh outcomes, sync phase latency and
+  parser outcomes. Typed portal outcomes cover fees today. Older parse-empty
+  counters cover other pages and include some legitimate empty responses.
+- **HTTP and dependencies** shows user traffic and 5xx errors without health
+  and internal probes, plus SCOPE status. **Collector and resources** shows
+  the DB sampler's verdict and last good sample age. DB and WAL size stay
+  blank once that snapshot is more than ten minutes old.
 
-**HTTP requests**
-- **Requests/min by status class** — throughput split 2xx/3xx/4xx/5xx. A 5xx
-  bump is the fastest signal that a deploy broke a handler.
-- **Latency p50/p95/p99 across all routes** — server-side duration.
-- **Top routes by request rate** / **by p95 latency** — where the traffic and
-  the slowness are. Cardinality is bounded by the route table.
-- **Errors by route (5xx only)** — 4xx is excluded deliberately: bad logins and
-  bot 404s would drown the signal.
-- **Unmatched requests (24h)** — paths no route handles. A jump usually means a
-  deploy removed a route that clients still call.
-
-**Portal syncs**
-- **Syncs/min by pipeline and outcome** — `ok` vs `error` per pipeline (http /
-  playwright). Playwright is archived behind a flag, so flat zero is correct.
-- **Error classes (1h)** — failing syncs by the typed `error=` label
-  (bad_credentials, rate_limited, portal_cooldown, busy, portal_down,
-  markup_changed, internal, auth, captcha, other).
-- **Sync duration p50/p95** — buckets top at 150s = the pipeline deadline.
-- **Cache hits vs joined vs real syncs** — how refreshes resolved: cached,
-  joined an in-flight sync, or a real portal scrape. cached+joined should dwarf
-  real syncs; if not, every user pays full scrape cost.
-- **Parse-empty by page (24h)** — zero-row parses = markup drift. Alive-empty is
-  legitimate for seasonal pages; a normally-populated page going empty is the
-  earliest drift signal.
-- **Scrape-lock rejections** — syncs refused while the lock was held.
-- **Captcha attempts per login** — OCR health; creeping up = changed captcha.
-- **Preflight fates** — ready / consumed / wasted / busy / failed in the
-  captcha pre-warm path. High `wasted` = pre-warming sessions nobody uses.
-
-**SCOPE backend** (second data source; failures surface as empty tabs)
-- **Calls/min by operation** and **Outcome split** — ok / http_error /
-  transport_error. `transport_error` = host unreachable or timed out;
-  `http_error` = it answered with a fault.
-- **Latency p50/p95 by operation** — client timeout is 15s; approaching it
-  means imminent failures.
-- **Fault rate by operation** — a single op high here points at a contract
-  change on that op.
-
-**Push notifications**
-- **Delivery outcomes (1h)** — ok / retryable / dead / deadline / error.
-  `dead` is a 404/410 (subscription deleted); `deadline` means the tick ran out
-  of time and deferred the send.
-- **Send latency p50/p95** — per-send timeout is 5s.
-- **Delivery success rate** and **Push tick throughput**.
-
-**Database**
-- **Query rate by verb** — statements/min by leading SQL verb. A SELECT rate
-  climbing without traffic is an N+1 or a polling loop.
-- **Query latency p50/p95/p99** — reads should sit in single-digit ms; rising
-  write p95 means lock contention.
-- **DB and WAL size** — a WAL that only grows means checkpoints are not
-  completing.
-- **Row counts** — users = adoption; push_subscriptions growing without users =
-  dead devices; push_sent_log / usage_events are retention-managed, so growth
-  there means pruning broke.
+Use the dashboard links to [verify the deployed revision](#verify-a-release)
+and [check backup status](#daily-off-host-encrypted-backup). Delivery verifies
+the running OCI revision, and the backup job writes its publication status on
+the lab host. Grafana needs a scraped running-image identity and a lab-host
+backup exporter to display those values. The off-box probe and missed-ping
+receiver also have no status feed into this Prometheus.
 
 ### What each alert means (thresholds are STARTING POINTS)
 
