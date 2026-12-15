@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  NAV_TRACK_URL,
   PREFETCH_TTL_MS,
   ROUTE_END,
   ROUTE_START,
+  beaconNav,
   bindSoftNav,
   resolveLink,
   shouldIntercept,
@@ -117,6 +119,39 @@ describe('syncChrome', () => {
   });
 });
 
+describe('beaconNav', () => {
+  // A soft navigation issues no document request, so the server never sees a
+  // page load; this beacon is the ONE row that navigation produces. If it is
+  // dropped, every route change after the first is invisible in the usage
+  // counter, and nothing else in the app would notice.
+  it('reports the route it landed on, once', () => {
+    const spy = vi.fn().mockResolvedValue({} as Response);
+    beaconNav(new URL('https://srm.example/marks'), spy as unknown as typeof fetch);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe(NAV_TRACK_URL);
+    expect(JSON.parse(init.body)).toEqual({ nav: 'marks' });
+    expect(init.keepalive).toBe(true);
+  });
+
+  it('names the root route "dashboard", not an empty target', () => {
+    const spy = vi.fn().mockResolvedValue({} as Response);
+    beaconNav(new URL('https://srm.example/'), spy as unknown as typeof fetch);
+    expect(JSON.parse(spy.mock.calls[0][1].body)).toEqual({ nav: 'dashboard' });
+  });
+
+  it('a failing beacon never throws into the navigation', () => {
+    const boom = vi.fn(() => {
+      throw new Error('offline');
+    });
+    expect(() => beaconNav(new URL('https://srm.example/fees'), boom as unknown as typeof fetch)).not.toThrow();
+    const rejecting = vi.fn().mockRejectedValue(new Error('offline'));
+    expect(() =>
+      beaconNav(new URL('https://srm.example/fees'), rejecting as unknown as typeof fetch),
+    ).not.toThrow();
+  });
+});
+
 describe('bindSoftNav', () => {
   it('swaps on a tab click, pushes history, and hydrates the new markup', async () => {
     const live = docWith('<main id="dash">dashboard</main>', { 'data-netid': 'zz9999' });
@@ -187,7 +222,10 @@ describe('bindSoftNav', () => {
     anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     await vi.waitFor(() => expect(live.querySelector('#marks')).not.toBeNull());
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);                // the prefetch was reused
+    // Count ROUTE fetches only: the swap now also posts its navigation beacon to
+    // /api/track/tab, and that is not a second download of the route.
+    const routeFetches = fetchSpy.mock.calls.filter(([u]) => !String(u).includes(NAV_TRACK_URL));
+    expect(routeFetches).toHaveLength(1);                     // the prefetch was reused
     expect(PREFETCH_TTL_MS).toBeGreaterThan(0);
     vi.unstubAllGlobals();
   });
