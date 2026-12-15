@@ -176,20 +176,48 @@ jobs:
 
   stage:
     needs: [plan, candidate]
-    uses: ./.github/workflows/deploy.yml
-    with:
-      target: development
-      digest: ${{ needs.candidate.outputs.digest }}
-      version: ${{ needs.plan.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: verified-deploy-development
+      queue: max
+    environment: development
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Deploy and verify on the target host
+        env:
+          HOST: ${{ secrets.ONESRM_DEPLOY_HOST }}
+          KEY: ${{ secrets.ONESRM_DEPLOY_KEY }}
+          HOST_KEY: ${{ secrets.ONESRM_DEPLOY_HOST_KEY }}
+          DIGEST: ${{ needs.candidate.outputs.digest }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET: development
+        run: bash scripts/deploy_verified.sh
 
   production:
     if: github.ref == 'refs/heads/main'
     needs: [plan, candidate, stage]
-    uses: ./.github/workflows/deploy.yml
-    with:
-      target: production
-      digest: ${{ needs.candidate.outputs.digest }}
-      version: ${{ needs.plan.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: verified-deploy-production
+      queue: max
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Deploy and verify on the target host
+        env:
+          HOST: ${{ secrets.ONESRM_DEPLOY_HOST }}
+          KEY: ${{ secrets.ONESRM_DEPLOY_KEY }}
+          HOST_KEY: ${{ secrets.ONESRM_DEPLOY_HOST_KEY }}
+          DIGEST: ${{ needs.candidate.outputs.digest }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET: production
+        run: bash scripts/deploy_verified.sh
 
   publish:
     if: github.ref == 'refs/heads/main'
