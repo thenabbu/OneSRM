@@ -354,6 +354,15 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: DATA_DIR="$(mktemp -d)" .venv/bin/python tests/e2e/test_dut_official_tt.py
 
+      # Self-booting like test_dash_fit: it needs TWO servers (the health flag
+      # off and on) because the collector reads BROWSER_HEALTH_SAMPLES per call
+      # in the server process, so it cannot ride the shared gunicorn above.
+      - name: test_browser_health_dut (browser health samples, self-booting)
+        if: matrix.leg == 'browser'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: .venv/bin/python tests/e2e/test_browser_health_dut.py
+
       # The timetable EDITOR, which nothing else covers: the suite boots its OWN
       # two servers with TIMETABLE_EDITOR pinned enabled then archived, so it
       # cannot ride the shared server above (ci_e2e_http.sh pins no such env and

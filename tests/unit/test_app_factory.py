@@ -119,6 +119,8 @@ EXPECTED = {
     "/api/push/unsubscribe", "/api/push/settings", "/api/push/test", "/api/push/receipt",
     "/api/account/delete", "/logout",
     "/api/track/tab",
+    # browser health: one bounded boot-outcome sample per page load
+    "/api/health/sample",
     # P50: the four read APIs behind the data-gated panels
     "/api/attendance", "/api/fees", "/api/campus", "/api/academics",
     # P7: island-shaped feeds for the panels whose legacy endpoints carry a
@@ -179,6 +181,7 @@ EXPECTED_EP = {
     "/api/push/test": {("push_test", "push_test")},
     "/api/push/receipt": {("push_receipt", "push_receipt")},
     "/api/track/tab": {("track_tab", "track_tab")},
+    "/api/health/sample": {("track_health", "track_health")},
     # P50: one endpoint per read API, views in app/blueprints/panels.py
     "/api/attendance": {("api_attendance", "api_attendance")},
     "/api/fees": {("api_fees", "api_fees")},
