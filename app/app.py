@@ -85,7 +85,7 @@ from .db import (  # noqa: F401 — db + SQLITE_TIMEOUT_SECS re-exported for scr
     weekly_slot_counts,  # noqa: F401 — re-exported from app.app
     write_user_sync,
 )
-from .logging_setup import log_with_kv, setup_logging
+from .logging_setup import clear_rid, log_with_kv, request_rid, setup_logging
 from .migrations import migrate_db
 from .portal.parsers.attendance import parse_attendance  # noqa: F401 — re-exported from app.app
 from .portal.parsers.common import (
@@ -519,6 +519,9 @@ from .views.attendance import (  # noqa: E402,F401 — re-exported
 
 def _log_request_start():
     request._start_time = time.monotonic()
+    # ephemeral correlation id: every line this request produces joins up
+    # (login -> sync -> push) without naming the account anywhere
+    request._rid = request_rid()
 
 def _route_label():
     """Bounded label for the request metric: the matched rule's pattern
@@ -553,8 +556,10 @@ def _log_request(resp):
     # A real fault still page: 5xx stays ERROR whatever the path or UA.
     probe = ua.startswith("Python-urllib") or request.path == "/healthz"
     if resp.status_code >= 400:
-        kv = dict(method=request.method, path=request.path,
-                  status=resp.status_code, duration_ms=duration_ms)
+        kv = dict(method=request.method, route=_route_label(),
+                  status=resp.status_code,
+                  status_class=f"{resp.status_code // 100}xx",
+                  duration_ms=duration_ms)
         body = resp.get_json(silent=True)
         err = (body or {}).get("error") if isinstance(body, dict) else None
         if not err:
@@ -573,8 +578,11 @@ def _log_request(resp):
     else:
         lvl = logging.DEBUG if probe else logging.INFO
         log_with_kv(log_http, lvl, "request",
-                    method=request.method, path=request.path,
-                    status=resp.status_code, duration_ms=duration_ms)
+                    method=request.method, route=_route_label(),
+                    status=resp.status_code,
+                    status_class=f"{resp.status_code // 100}xx",
+                    duration_ms=duration_ms)
+    clear_rid()
     return resp
 
 # ── Cross-site request guard + security headers ────────────────────
@@ -602,9 +610,13 @@ def _unhandled_error(e):
     parser crashes surfaced as a bare Flask 500 with no onesrm.* line)."""
     if isinstance(e, HTTPException):
         return e
-    # error=%r rides getMessage() — the ntfy alert carries only the message,
-    # so path/method alone told WHERE the crash was, never WHAT.
-    log.error("unhandled error path=%s method=%s error=%r", request.path, request.method, e,
+    # route template + exception class ride getMessage() — the ntfy alert
+    # carries the same line, so WHERE and WHAT survive; the raw path (which
+    # names the account on /api/marks/<netid>-style routes) and the exception
+    # message (upstream body, SQL with values) do not, and the bounded
+    # traceback keeps the class chain + locations without source text.
+    log.error("unhandled error route=%s method=%s error=%r",
+              _route_label(), request.method, type(e).__name__,
               exc_info=(type(e), e, e.__traceback__))
     # browsers navigating a page must not be handed a raw JSON body; fetch()
     # callers (Accept: application/json first) keep the JSON contract
@@ -727,8 +739,7 @@ def api_feedback_fill():
     # (a stale open flag would otherwise burn a session rebuild + login just
     # to be told "Service closed" by the portal).
     if row and row["fb_open"] is not None and not row["fb_open"]:
-        log_with_kv(log_portal, logging.INFO, "feedback fill refused (window closed)",
-                    netid=netid, error="fb_open=0")
+        log_with_kv(log_portal, logging.INFO, "feedback fill refused (window closed)", error="fb_open=0")
         return {"ok": False,
                 "error": "the semester feedback window is closed on the portal — nothing was submitted"}, 409
     fmap = _jload(row["faculty_map_json"] if row else None, {})
@@ -767,13 +778,13 @@ def api_feedback_fill():
             # py/stack-trace-exposure) — it can embed nested exception reprs.
             # audit run-1 (#17): reachable only from pre-loop failures now —
             # mid-loop failures return partial res via the success path below.
-            log_with_kv(log_portal, logging.WARNING, "feedback fill error", netid=netid, error=str(e)[:80])
+            log_with_kv(log_portal, logging.WARNING, "feedback fill error", error=str(e)[:80])
             _track("feedback_fill_fail", detail=str(e)[:60], user=netid)
             return {"ok": False, "error": "feedback submission failed — nothing was submitted"}, 502
         if "error" in res:
             # fill_feedback's own portal-state refusal: a literal it built
             # itself, so it is safe to hand to the student verbatim.
-            log_with_kv(log_portal, logging.WARNING, "feedback fill refused", netid=netid, error=res["error"][:80])
+            log_with_kv(log_portal, logging.WARNING, "feedback fill refused", error=res["error"][:80])
             _track("feedback_fill_fail", detail=res["error"][:60], user=netid)
             if res.get("closed"):
                 # self-heal (2026-10-20): the portal itself just confirmed the
@@ -784,16 +795,13 @@ def api_feedback_fill():
                 # flag also lets the island drop the button without a reload.
                 try:
                     set_fb_open(netid, 0)
-                    log_with_kv(log_portal, logging.INFO, "feedback CTA archived (portal-confirmed closed)",
-                                netid=netid)
+                    log_with_kv(log_portal, logging.INFO, "feedback CTA archived (portal-confirmed closed)")
                 except Exception as e:
-                    log_with_kv(log_portal, logging.WARNING, "fb_open self-heal write failed",
-                                netid=netid, error=str(e)[:80])
+                    log_with_kv(log_portal, logging.WARNING, "fb_open self-heal write failed", error=str(e)[:80])
                 return {"ok": False, "error": res["error"], "closed": True}, 409
             return {"ok": False, "error": res["error"]}, 502
         ms = int((time.monotonic() - t0) * 1000)
-        log_with_kv(log_portal, logging.INFO, "feedback fill done",
-                    netid=netid, filled=len(res.get("filled", [])), already=len(res.get("already", [])),
+        log_with_kv(log_portal, logging.INFO, "feedback fill done", filled=len(res.get("filled", [])), already=len(res.get("already", [])),
                     failed=len(res.get("failed", [])), total_ms=ms)
         _track("feedback_fill_ok", detail=f"{ms}ms", user=netid)
         return {"ok": True, **res}
@@ -1134,9 +1142,9 @@ def account_delete():
     if not _check_delete_rate(netid):
         return {"ok": False, "error": "too many delete attempts — try again later"}, 429
     counts = delete_account_rows(netid)
-    log_with_kv(log_auth, logging.INFO, "account delete ok", netid=netid,
-                ip=_client_ip(),
-                counts=",".join(f"{k}={v}" for k, v in counts.items()))
+    # per-table counts as numeric fields: numbers are safe by contract, and the
+    # table names are static; the account id and client IP are not emitted
+    log_with_kv(log_auth, logging.INFO, "account delete ok", **counts)
     resp = make_response({"ok": True})
     resp.delete_cookie("srm_session", secure=_cookie_secure(),
                        httponly=True, samesite="Lax")
@@ -1181,7 +1189,7 @@ def logout():
         netid = pop_cookie(digest)
     # incident logging: real logouts previously left no auth line at all —
     # attribution had to be reconstructed from HTTP 302s + cookie joins.
-    log_with_kv(log_auth, logging.INFO, "logout ok", netid=netid or "-",
+    log_with_kv(log_auth, logging.INFO, "logout ok",
                 ip=_client_ip())
     resp = make_response(redirect("/login"))
     # audit F2 fix: same flags on the clearing path — recon saw a bare

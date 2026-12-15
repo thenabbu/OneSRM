@@ -7,18 +7,31 @@ Every check here exercises a fix from the logging/telemetry audits:
   * rotation: TimedRotatingFileHandler configured
   * ntfy alerter: wired, rate-limited, best-effort
   * usage_events: migration + _track() writes, never breaks a request
+  * operational event contract: no identifier/credential/endpoint survives in
+    stderr, the rotated file or the ntfy body; bounded tracebacks; typed
+    helper failure stage; ephemeral request correlation
 
-Offline: no portal calls, no real network (ntfy posts are stubbed).
+Offline: no portal calls, no real network (ntfy posts go to a loopback stub,
+non-loopback connects are blocked).
 """
+import base64
+import contextlib
+import email.message
+import http.server
+import io
 import json
 import logging
 import os
+import socket
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO))
@@ -99,9 +112,13 @@ def t_rate_limit_logged():
     finally:
         A.fetch_attendance = orig
         logging.getLogger("onesrm.auth").removeHandler(cap)
-    hits = [r for r in records if getattr(r, "kv", {}).get("ip") is not None
-            and "ip limited" in r.getMessage()]
-    assert hits, "per-IP 429 must log a cause line with the ip"
+    # contract: the cause line survives, the client IP does not
+    hits = [r for r in records if "ip limited" in r.getMessage()]
+    assert hits, "per-IP 429 must log a cause line"
+    assert all("ip" not in getattr(r, "kv", {}) for r in hits), \
+        f"client IP must never be emitted: {[getattr(r, 'kv', {}) for r in hits]}"
+    assert any("rid=" in LS._Formatter().format(r) for r in hits), \
+        "the refusal must still carry a correlation id"
 
 
 # ── tick secret 401 ──────────────────────────────────────────────────
@@ -151,7 +168,7 @@ def t_ntfy():
 
     h = LS.NtfyHandler("http://127.0.0.1:1/nonexistent")
     rec = logging.LogRecord("onesrm.test", logging.ERROR, "x", 1, "request", None, None)
-    rec.kv = {"path": "/api/push/receipt", "status": 401, "error": "not logged in"}
+    rec.kv = {"route": "/api/push/receipt", "status": 401, "error": "not logged in"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
         h.emit(rec)
@@ -164,7 +181,7 @@ def t_ntfy():
     # alert-fatigue gate: a routine 4xx (WARNING, status<500) must NOT page
     h3 = LS.NtfyHandler("http://127.0.0.1:1/nonexistent")
     rec_w = logging.LogRecord("onesrm.test", logging.WARNING, "x", 1, "request", None, None)
-    rec_w.kv = {"path": "/login", "status": 401, "error": "invalid credentials"}
+    rec_w.kv = {"route": "/login", "status": 401, "error": "invalid credentials"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
         h3.emit(rec_w)
@@ -172,7 +189,7 @@ def t_ntfy():
     assert len(posts) == 1, f"routine 4xx WARNING must not page (got {len(posts)} posts)"
     # ...but the same WARNING with status=500 (access-log line) pages
     rec_5 = logging.LogRecord("onesrm.test", logging.WARNING, "x", 1, "request", None, None)
-    rec_5.kv = {"path": "/", "status": 500, "error": "boom"}
+    rec_5.kv = {"route": "/", "status": 500, "error": "boom"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
         h3.emit(rec_5)
@@ -222,7 +239,7 @@ def t_control_scrub():
     lg = logging.getLogger("onesrm.scrubtest")
     rec = lg.makeRecord(lg.name, logging.INFO, "x", 1,
                         "GET path=/%sFORGED", ("\n0a",), None)
-    rec.kv = {"path": "/api/x\r\x00\x07evil"}
+    rec.kv = {"error": "bad\r\x00\x07value"}
     line = LS._Formatter().format(rec)
     assert line.count("\n") == 0, f"one physical line required: {line!r}"
     assert "\\x0a" in line and "FORGED" in line, line
@@ -231,7 +248,7 @@ def t_control_scrub():
     posts = []
     h = LS.NtfyHandler("http://127.0.0.1:1/nonexistent")
     rec2 = logging.LogRecord("onesrm.test", logging.ERROR, "x", 1, "request", None, None)
-    rec2.kv = {"path": "/p\nFAKE status=200"}
+    rec2.kv = {"error": "bad\nFAKE status=200"}
     with mock.patch.object(urllib.request, "urlopen",
                            side_effect=lambda req, timeout=None: posts.append(req) or mock.Mock()):
         h.emit(rec2)
@@ -258,6 +275,240 @@ def t_tick_nonascii_header():
             os.environ["PUSH_TICK_SECRET"] = old
 
 
+# ── operational event contract: no identifier survives any sink ──────
+# Fixtures are assembled at runtime: a literal that reads like an API key in
+# the source trips the repo's gitleaks job, and these only need to be unique
+# for an absence assertion.
+def _fixture(tag, n):
+    return "-".join(("n0t", "a", "real", "value", tag, f"{n:04d}"))
+
+
+NETID = "zz9876"
+IP = "10.13.37.99"
+TOKEN = _fixture("tok", 3)
+PW = _fixture("pass", 7)
+COOKIE = _fixture("cook", 11)
+ENDPOINT = "https://fcm.googleapis.com/fcm/send/AAAA-secret-capability-9911"
+RAWPATH = f"/api/marks/{NETID}?token={TOKEN}"
+ENCPATH = f"/api/marks/{quote(NETID, safe='')}"          # %7A%7A9876
+ENCTOKEN=quote(TOKEN, safe="")                    # s3cr3t%2Dt0ken-…
+B64 = base64.b64encode(f"{COOKIE};{TOKEN}".encode()).decode()
+
+
+@contextlib.contextmanager
+def _no_egress():
+    """Fail any connect() that is not loopback — the fixtures stay offline."""
+    real = socket.socket.connect
+
+    def guard(sock, addr):
+        host = addr[0] if isinstance(addr, tuple) else str(addr)
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError(f"outbound traffic blocked by test: {host}")
+        return real(sock, addr)
+
+    with mock.patch.object(socket.socket, "connect", guard):
+        yield
+
+
+def _post_stub():
+    """A real loopback HTTP server standing in for ntfy."""
+    bodies = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            bodies.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format, *args):   # noqa: A002 — stdlib signature
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, bodies
+
+
+def _wait_posts(bodies, n, timeout=3.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and len(bodies) < n:
+        time.sleep(0.01)
+
+
+def _file_handlers():
+    from logging.handlers import TimedRotatingFileHandler
+    return [h for h in logging.getLogger().handlers
+            if isinstance(h, TimedRotatingFileHandler)]
+
+
+def t_contract_no_secret_any_sink():
+    """Fake identifiers/tokens/endpoints in every position a producer can put
+    them: formatted args, logger fields, exception text, an encoded path, an
+    upstream error. None may reach stderr, the rotated file or the ntfy POST."""
+    root = logging.getLogger()
+    buf = io.StringIO()
+    cap = logging.StreamHandler(buf)
+    cap.setFormatter(LS._Formatter())
+    root.addHandler(cap)
+    srv, bodies = _post_stub()
+    alert = LS.NtfyHandler(f"http://127.0.0.1:{srv.server_port}/alert")
+    lg = logging.getLogger("onesrm.contract")
+    lg.addHandler(alert)
+    try:
+        with _no_egress():
+            LS.log_with_kv(
+                lg, logging.ERROR, "login failed",
+                method="POST", route=RAWPATH, status=503, status_class="5xx",
+                duration_ms=1200, stage="portal_login", reason="invalid_captcha",
+                netid=NETID, ip=IP, path=RAWPATH, token=TOKEN, cookie=COOKIE,
+                endpoint=ENDPOINT, blob=B64, password=PW,
+                error=f"upstream said token={TOKEN} at {ENDPOINT}")
+            for fh in _file_handlers():
+                fh.doRollover()          # record #1 -> the rotated file
+            LS.log_with_kv(lg, logging.ERROR, "login failed", status=503,
+                           route="/api/login", error="invalid credentials")
+            try:
+                raise RuntimeError(f"cookie={COOKIE} path={ENCPATH} token={ENCTOKEN}")
+            except RuntimeError:
+                lg.error("scrape failed for %s at %s", NETID, ENCPATH, exc_info=True)
+            _wait_posts(bodies, 1)
+    finally:
+        root.removeHandler(cap)
+        lg.removeHandler(alert)
+        srv.shutdown()
+
+    live = Path(LS.LOG_FILE).read_text()
+    rotated = "".join(p.read_text() for p in sorted(Path(TMP).glob("onesrm.log.*")))
+    sinks = {"stderr": buf.getvalue(), "file": live, "rotated": rotated,
+             "ntfy": b"".join(bodies).decode()}
+    assert bodies, "the local POST stub received no alert"
+    assert rotated.strip(), "the rotated file captured nothing (rollover missing)"
+    for name, text in sinks.items():
+        assert text.strip(), f"{name} captured nothing"
+        for secret in (NETID, IP, TOKEN, ENCTOKEN, PW, COOKIE, B64, ENDPOINT,
+                       "AAAA-secret-capability", ENCPATH):
+            assert secret not in text, f"{name} leaked {secret!r}: {text!r}"
+    # ...and the incident is still readable after the redaction
+    for text in (sinks["stderr"], sinks["rotated"]):
+        assert "method=POST" in text and "route=/api/marks/<redacted>" in text, text
+        assert "status=503" in text and "status_class=5xx" in text, text
+        assert "duration_ms=1200" in text and "stage=portal_login" in text, text
+        assert "reason=invalid_captcha" in text and "redacted=" in text, text
+    assert "route=/api/login" in sinks["file"], sinks["file"]
+
+
+def t_bounded_traceback():
+    """Tracebacks keep the class chain + safe locations, never source or text."""
+    def inner():
+        raise KeyError(f"cookie={COOKIE}")
+
+    def outer():
+        try:
+            inner()
+        except KeyError as e:
+            raise RuntimeError(f"token={TOKEN} at {ENDPOINT}") from e
+
+    try:
+        outer()
+    except RuntimeError as e:
+        ei = (type(e), e, e.__traceback__)
+    tb = LS._bounded_traceback(ei)
+    assert "RuntimeError <- KeyError" in tb, tb
+    assert tb.startswith("Traceback (bounded"), tb
+    for secret in (TOKEN, COOKIE, ENDPOINT):
+        assert secret not in tb, tb
+    assert "raise " not in tb, f"source lines must not be emitted: {tb!r}"
+    assert "test_logging_telemetry.py:" in tb and " in outer" in tb, tb
+
+
+def t_helper_stage_distinction():
+    """A source outage and a client 4xx are different incidents: stage= says
+    which, and neither the URL nor the origin's error text is emitted."""
+    from app.helper import http as H
+    from app.helper import service as SVC
+    url = "https://thehelpers.tech/semesters/3?browse=1"
+
+    def fetch_error(code):
+        exc = urllib.error.HTTPError(url, code, "boom", email.message.Message(), None)
+        with mock.patch.object(H.urllib.request, "urlopen", side_effect=exc):
+            try:
+                H.fetch(url, retries=0)
+            except H.HelperError as e:
+                return e
+        raise AssertionError("fetch must raise HelperError")
+
+    outage, client = fetch_error(503), fetch_error(403)
+    assert (outage.stage, outage.status) == ("upstream", 503), vars(outage)
+    assert (client.stage, client.status) == ("client", 403), vars(client)
+
+    records = []
+
+    class Cap(logging.Handler):
+        def emit(self, r):
+            records.append(r)
+
+    cap = Cap()
+    logging.getLogger("onesrm.helper").addHandler(cap)
+    try:
+        with _no_egress():
+            for n, err in ((1, outage), (2, client)):
+                with mock.patch.object(SVC, "_lookup", side_effect=err):
+                    SVC._fetch_subject("thehelpers", {"code": f"CSEN200{n}", "name": "X"})
+    finally:
+        logging.getLogger("onesrm.helper").removeHandler(cap)
+    lines = [LS._Formatter().format(r) for r in records
+             if r.getMessage() == "helper fetch failed"]
+    assert any("stage=upstream" in l and "http=503" in l for l in lines), lines
+    assert any("stage=client" in l and "http=403" in l for l in lines), lines
+    assert all("error=HelperError" in l for l in lines), lines
+    assert all("thehelpers.tech" not in l and "browse=1" not in l for l in lines), lines
+
+
+def t_encoded_path_never_logged():
+    """A percent-encoded path decodes to the account id — neither form may
+    reach the request line; the route shape and status stay."""
+    records = []
+
+    class Cap(logging.Handler):
+        def emit(self, r):
+            records.append(r)
+
+    cap = Cap()
+    logging.getLogger("onesrm.http").addHandler(cap)
+    try:
+        with _no_egress():
+            r = A.app.test_client().get(ENCPATH)
+        assert r.status_code == 404, r.status_code
+    finally:
+        logging.getLogger("onesrm.http").removeHandler(cap)
+    lines = [LS._Formatter().format(x) for x in records if x.getMessage() == "request"]
+    assert lines, "an unmatched request must still log"
+    for line in lines:
+        assert NETID not in line and "%7A" not in line.upper(), line
+        assert "route=<unmatched>" in line and "status=404" in line, line
+
+
+def t_request_correlation_id():
+    """One ephemeral rid joins a request's lines; no account id is needed."""
+    records = []
+
+    class Cap(logging.Handler):
+        def emit(self, r):
+            records.append(r)
+
+    cap = Cap()
+    logging.getLogger("onesrm.http").addHandler(cap)
+    try:
+        with _no_egress():
+            A.app.test_client().get("/definitely-not-a-route")
+    finally:
+        logging.getLogger("onesrm.http").removeHandler(cap)
+    lines = [LS._Formatter().format(r) for r in records if r.getMessage() == "request"]
+    assert lines and all("rid=" in l for l in lines), lines
+    # cleared after the response: the next direct log carries no stale rid
+    assert "rid=" not in LS._Formatter().format(
+        logging.LogRecord("onesrm.test", logging.INFO, "x", 1, "plain", None, None))
+
+
 for name, fn in [
     ("access log: >=400 WARNING+error=, healthcheck suppressed at INFO", t_access_log),
     ("per-IP 429 logs a cause line", t_rate_limit_logged),
@@ -269,6 +520,13 @@ for name, fn in [
     ("compose: LOG_LEVEL INFO default + NTFY_ALERT_URL", t_usage_env_passthrough),
     ("control chars scrubbed from log lines + ntfy body", t_control_scrub),
     ("non-ASCII X-Push-Tick -> bare 401, never 500", t_tick_nonascii_header),
+    ("contract: no identifier/token/endpoint in stderr, file, rotated file, ntfy",
+     t_contract_no_secret_any_sink),
+    ("bounded traceback: class chain + locations, no source or exception text",
+     t_bounded_traceback),
+    ("helper failure stage: source outage vs client 4xx", t_helper_stage_distinction),
+    ("percent-encoded path never logged (either form)", t_encoded_path_never_logged),
+    ("ephemeral request correlation id, cleared afterwards", t_request_correlation_id),
 ]:
     check(name, fn)
 

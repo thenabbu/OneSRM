@@ -40,6 +40,14 @@ The deployer applies the environment's `active.compose.json` overlay.
 Use the deployer for application image changes. For observability operations
 explicitly name the observability services.
 
+`onesrm.log` lines are one bounded event each:
+`TIMESTAMP LEVEL logger event field=value … rid=<8 hex>`. Account ids, client
+IPs, raw paths/queries, bodies, credentials, tokens, cookies and notification
+endpoints are never emitted; the contract drops them and prints `redacted=N`.
+`rid` joins every line one request produced (grep it first when chasing an
+incident). Tracebacks are bounded to the exception class chain and
+repo-relative locations — no source lines, no locals, no exception text.
+
 ## Configuration reference
 
 Defaults are chosen for the live instance; every one is overridable.
