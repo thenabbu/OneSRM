@@ -27,3 +27,4 @@ test_page_chrome_dut
 test_scope_first_paint
 test_island_api
 test_faculty_nav
+test_seeded_journeys
