@@ -267,7 +267,10 @@ class Deployment:
         print(f"verified {self.target} {digest} {revision} {version}")
 
     def rollback(self):
-        current = self.current()
+        # An operator can recover a verified deployment that became unhealthy.
+        current = read_json(self.verified)
+        if not current or self.inspect("{{.Image}}") != current["id"]:
+            raise RuntimeError("Running container image does not match verified deployment state")
         previous = (read_json(self.history) or {}).get("previous")
         if not previous:
             raise RuntimeError("No previous image recorded")
