@@ -244,13 +244,23 @@ def main():
             # The swap is async (fetch → parse → replace the region), so wait for
             # the new panel instead of reading the old one.
             page.wait_for_url(f"**/{tab}")
-            page.wait_for_selector(f"[data-island={island}]", timeout=20000)
+            # attached, not visible: the attendance island's rows are hidden
+            # while the graph view is the active one, and the visible day panel
+            # is a per-day choice — the panel assertions below decide rendering.
+            page.wait_for_selector(f"[data-island={island}]", state="attached",
+                                   timeout=20000)
             if tab == "attendance":
                 page.wait_for_selector("#att-table", timeout=20000)
                 if page.evaluate("""() => { const t = document.getElementById('att-table');
                                              return !t || t.hasAttribute('hidden'); }"""):
                     page.click("#att-view-table")   # the view that prints the code
                 page.wait_for_timeout(400)
+            if tab == "timetable":
+                # The seed puts its only slot on Monday (tests/_seed.py), and the
+                # visible day panel is TODAY's — pick the seeded day so the
+                # verdict does not depend on the weekday the suite runs on.
+                page.click("label[for=day-Monday]")
+                page.wait_for_timeout(250)
             n = rows(page, sel)
             text = page.inner_text("main")
             dbg = page.evaluate("""() => {
