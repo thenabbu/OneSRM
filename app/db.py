@@ -32,6 +32,7 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from flask import current_app, g, has_app_context, has_request_context
 
@@ -49,6 +50,10 @@ if _journal_mode not in ("delete", "wal", "truncate", "persist", "off", "memory"
     _journal_mode = "delete"  # unknown value -> today's default, never fail boot
 
 _tx: contextvars.ContextVar = contextvars.ContextVar("onesrm_db_tx", default=None)
+# Collector reads (the metrics sampler) are not application traffic: their
+# statements must never enter onesrm_db_query_duration_seconds (plan 4.1).
+_no_query_metrics: contextvars.ContextVar = contextvars.ContextVar(
+    "onesrm_db_no_query_metrics", default=False)
 _sp = itertools.count()
 
 
@@ -100,7 +105,7 @@ class _TimedConnection(sqlite3.Connection):
 
 
 def _record_query(sql, seconds):
-    if not _track_queries:
+    if not _track_queries or _no_query_metrics.get():
         return
     from . import metrics
     verb = str(sql).lstrip().split(None, 1)[0].upper()[:12] or "other"
@@ -114,17 +119,21 @@ def _record_query(sql, seconds):
 _track_queries = True
 
 
-def connect():
+def connect(timeout=None):
     """A raw connection: A6 pragmas, sqlite3.Row rows, caller owns/closes it.
+
+    `timeout` overrides the 10s statement lock wait for a caller that must not
+    queue behind a busy writer (the metrics sampler passes 2s).
 
     The path resolves per app (see _db_path); app.app still carries the
     module-level DB_PATH default (env-driven DATA_DIR; tests repoint it
     there), imported per call — app.app imports this module at boot (same
     lazy-import rule push_store/http_scraper use to dodge the cycle)."""
-    c = sqlite3.connect(_db_path(), timeout=SQLITE_TIMEOUT_SECS,
+    wait = SQLITE_TIMEOUT_SECS if timeout is None else timeout
+    c = sqlite3.connect(_db_path(), timeout=wait,
                         factory=_TimedConnection)
     c.row_factory = sqlite3.Row
-    c.execute(f"PRAGMA busy_timeout={SQLITE_TIMEOUT_SECS * 1000}")
+    c.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
     # journal_mode persists in the DB file; set it explicitly on every
     # connect so an env flip (wal<->delete) takes effect on the next boot
     # without a manual sqlite3 shell session.
@@ -134,6 +143,28 @@ def connect():
                     _journal_mode, mode)
     if _journal_mode == "wal":
         c.execute("PRAGMA synchronous=NORMAL")  # WAL-safe durability trade
+    return c
+
+
+def connect_ro(path=None, timeout=None):
+    """A READ-ONLY connection: opens an existing file, never creates one, and
+    never sets journal mode — both of which connect() does on purpose.
+
+    The metrics sampler samples a LIVE DB, so `immutable=1` is wrong here: it
+    tells SQLite the file cannot change and hides every commit after the open.
+    `mode=ro` keeps the WAL contract instead — it joins the live -shm sidecar
+    and sees committed rows, never the writer's in-flight ones. It works in
+    every supported journal mode (delete/truncate/persist/wal).
+
+    A missing file raises OperationalError instead of being created, which is
+    the point: an empty DB would make /healthz answer 200 again and hide the
+    outage. `timeout` is the per-statement lock wait (the sampler passes 2s)."""
+    p = _db_path() if path is None else path
+    wait = SQLITE_TIMEOUT_SECS if timeout is None else timeout
+    c = sqlite3.connect(Path(os.path.abspath(p)).as_uri() + "?mode=ro",
+                        uri=True, timeout=wait, factory=_TimedConnection)
+    c.row_factory = sqlite3.Row
+    c.execute(f"PRAGMA busy_timeout={int(wait * 1000)}")
     return c
 
 
@@ -197,6 +228,20 @@ def transaction():
             c.close()
 
 
+@contextmanager
+def suppress_query_metrics():
+    """Run collector statements without recording them as app SQL latency.
+
+    A sample is not a request: mixing the two would put a scrape's 18 SELECTs
+    into the histogram students' page loads are judged by.
+    """
+    token = _no_query_metrics.set(True)
+    try:
+        yield
+    finally:
+        _no_query_metrics.reset(token)
+
+
 def ping():
     """healthz: one fresh connection, SELECT 1, closed — never the request's."""
     c = connect()
@@ -245,14 +290,15 @@ def user_dashboard(netid):
     query too (app/views/profile.py)."""
     return _read("SELECT attendance_json, last_fetch, personal_details_json, "
                  "exam_schedule_json, marks_json, faculty_map_json, fb_open, "
-                 "scope_json "
+                 "scope_json, feature_clocks_json "
                  "FROM users WHERE netid=?", (netid,), one=True)
 
 
 def user_sync_state(netid):
     """persist_sync's pre-merge read (the columns _merge_fetch_result keys)."""
     return _read("SELECT personal_details_json, subjects_json, exam_schedule_json, "
-                 "marks_json, faculty_map_json, fb_open, attendance_json, portal_fees_json "
+                 "marks_json, faculty_map_json, fb_open, attendance_json, "
+                 "portal_fees_json, feature_clocks_json "
                  "FROM users WHERE netid=?", (netid,), one=True)
 
 
@@ -263,10 +309,14 @@ def user_portal_fees(netid):
 
 def write_user_sync(netid, pw_blob, attendance_json, fetched, personal_json,
                     marks_json, subjects_json, exams_json, faculty_json, fb_open,
-                    portal_fees_json="[]"):
+                    portal_fees_json="[]", clocks_json=None):
     """The users upsert persist_sync runs: pw_blob None = refresh (UPDATE in
     place, stored password untouched); set = login (INSERT ... ON CONFLICT:
     first fetch creates the row, later logins rotate the stored password).
+
+    `clocks_json` is the per-feature materialization clock (m023). None means
+    "this write is not a sync, leave the clocks alone" - a seeded or
+    back-filled row keeps reporting `unknown` instead of inheriting a stamp.
 
     photo_b64 dropped: write-only since photo scraping was removed Sep 25 2026.
     audit run-1: attendance goes through the preserve merge (was
@@ -274,20 +324,35 @@ def write_user_sync(netid, pw_blob, attendance_json, fetched, personal_json,
     subjects_json was ALSO discarded here despite the merge (R1)."""
     with transaction() as c:
         if pw_blob is None:
-            c.execute("UPDATE users SET attendance_json=?, last_fetch=?, "
-                      "personal_details_json=?, marks_json=?, subjects_json=?, "
-                      "exam_schedule_json=?, faculty_map_json=?, fb_open=?, "
-                      "portal_fees_json=? WHERE netid=?",
-                      (attendance_json, fetched, personal_json, marks_json,
-                       subjects_json, exams_json, faculty_json, fb_open,
-                       portal_fees_json, netid))
+            sets = ("attendance_json=?, last_fetch=?, personal_details_json=?, "
+                    "marks_json=?, subjects_json=?, exam_schedule_json=?, "
+                    "faculty_map_json=?, fb_open=?, portal_fees_json=?")
+            vals = [attendance_json, fetched, personal_json, marks_json,
+                    subjects_json, exams_json, faculty_json, fb_open,
+                    portal_fees_json]
+            if clocks_json is not None:
+                sets += ", feature_clocks_json=?"
+                vals.append(clocks_json)
+            c.execute(f"UPDATE users SET {sets} WHERE netid=?", (*vals, netid))
         else:
-            c.execute("INSERT INTO users(netid,password,attendance_json,last_fetch,personal_details_json,marks_json,subjects_json,exam_schedule_json,faculty_map_json,fb_open,portal_fees_json) VALUES(?,?,?,?,?,?,?,?,?,?,?) "
-                      "ON CONFLICT(netid) DO UPDATE SET password=excluded.password, attendance_json=excluded.attendance_json, marks_json=excluded.marks_json, subjects_json=excluded.subjects_json, "
-                      "last_fetch=excluded.last_fetch, personal_details_json=excluded.personal_details_json, exam_schedule_json=excluded.exam_schedule_json, faculty_map_json=excluded.faculty_map_json, fb_open=excluded.fb_open, portal_fees_json=excluded.portal_fees_json",
-                      (netid, pw_blob, attendance_json, fetched, personal_json,
-                       marks_json, subjects_json, exams_json, faculty_json, fb_open,
-                       portal_fees_json))
+            cols = ("netid,password,attendance_json,last_fetch,personal_details_json,"
+                    "marks_json,subjects_json,exam_schedule_json,faculty_map_json,"
+                    "fb_open,portal_fees_json")
+            vals = [netid, pw_blob, attendance_json, fetched, personal_json,
+                    marks_json, subjects_json, exams_json, faculty_json, fb_open,
+                    portal_fees_json]
+            upd = ("password=excluded.password, attendance_json=excluded.attendance_json, "
+                   "marks_json=excluded.marks_json, subjects_json=excluded.subjects_json, "
+                   "last_fetch=excluded.last_fetch, personal_details_json=excluded.personal_details_json, "
+                   "exam_schedule_json=excluded.exam_schedule_json, faculty_map_json=excluded.faculty_map_json, "
+                   "fb_open=excluded.fb_open, portal_fees_json=excluded.portal_fees_json")
+            if clocks_json is not None:
+                cols += ",feature_clocks_json"
+                vals.append(clocks_json)
+                upd += ", feature_clocks_json=excluded.feature_clocks_json"
+            marks = ",".join("?" * len(vals))
+            c.execute(f"INSERT INTO users({cols}) VALUES({marks}) "
+                      f"ON CONFLICT(netid) DO UPDATE SET {upd}", vals)
 
 
 def ensure_user_row(netid, pw_blob):

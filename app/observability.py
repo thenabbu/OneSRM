@@ -10,6 +10,7 @@ feature — and a future metrics change should not touch push code.
 import hmac
 import logging
 import os
+import threading
 import time
 
 from flask import request
@@ -17,6 +18,7 @@ from flask import request
 from . import db as dbmod
 from . import metrics
 from .db import ping
+from .faculty import store as faculty_store
 from .logging_setup import log_with_kv
 
 log_http = logging.getLogger("onesrm.http")
@@ -27,7 +29,6 @@ def _db_path():
     read it from the facade at call time rather than importing a copy."""
     from .app import DB_PATH
     return DB_PATH
-from .reqctx import _client_ip
 from .views.attendance import _bare
 
 log_metrics = logging.getLogger("onesrm.metrics")
@@ -143,16 +144,18 @@ def internal_metrics():
     except UnicodeEncodeError:
         tok_ok = False
     if not secret or not tok_ok:
-        log_with_kv(log_metrics, logging.WARNING, "metrics auth failed", ip=_client_ip())
+        log_with_kv(log_metrics, logging.WARNING, "metrics auth failed")
         return _bare(401, "metrics auth failed — secret missing or wrong")
-    # Close visits that have gone idle so their span is counted even when the
-    # student simply stopped (no later tick to notice the gap). One scrape per
-    # 30s is exactly the right cadence for a 30-minute idle threshold.
-    try:
-        sweep_idle_visits()
-    except Exception:
-        pass
-    return metrics.render(), 200, {"Content-Type": "text/plain; version=0.0.4"}
+    # Render the LAST sampled snapshot only: no SQLite opens here, no sweep
+    # (that moved to the sampler's cadence). The plan's rule is that a scrape
+    # is a memory read of immutable data (4.1) — a DB outage must not fail it,
+    # and must not be papered over by it either.
+    _ensure_sampler()
+    t0 = time.monotonic()
+    body = metrics.render()
+    _LAST_SCRAPE["size"] = float(len(body))
+    metrics.observe("onesrm_scrape_duration_seconds", time.monotonic() - t0)
+    return body, 200, {"Content-Type": "text/plain; version=0.0.4"}
 
 
 # ── metric callbacks (moved from the push area: they measure the PROCESS
@@ -169,11 +172,196 @@ def _push_tick_last_ok_ts():
 metrics.gauge("onesrm_push_tick_last_success_timestamp_seconds", _push_tick_last_ok_ts)
 
 
+# ── push pipeline readiness / last-tick answers ───────────────────────────
+# The dead-man gauge above only says "a tick completed". These split the rest
+# of the questions an operator actually asks: did the scheduler CALL (auth
+# included)? is the configured mode the one ops expects? can delivery happen
+# at all? was anything due? what happened to it? Every series is derived from
+# env or from the last COMPLETED tick — no netid, host, endpoint or content.
+#
+# producers: the route handler stamps the invocation; _run_tick writes the
+# stats snapshot; push_send._record owns provider acceptance (send_total).
+_PUSH_TICK_LAST_INVOCATION = {"ts": 0.0}
+_PUSH_TICK_LAST = {"stats": {}}
+_PUSH_TICK_STATES = ("due", "claimed", "sent", "failed", "dead", "held",
+                     "audited", "skipped_deadline", "orphaned")
+
+
+def _push_tick_last_invocation_ts():
+    return _PUSH_TICK_LAST_INVOCATION["ts"]
+
+
+def _push_conf_now():
+    """The live push config, read at scrape time (late import avoids a cycle:
+    routes_push imports this module at load)."""
+    from .routes_push import _push_conf
+    return _push_conf()
+
+
+def _push_mode_now():
+    c = _push_conf_now()
+    return "off" if not c["enabled"] else ("dry-run" if c["dry_run"] else "live")
+
+
+def _push_tick_items():
+    st = _PUSH_TICK_LAST["stats"]
+    if not st:
+        return None      # no completed tick yet: no series, not a row of zeros
+    return [((("state", k),), st.get(k, 0)) for k in _PUSH_TICK_STATES]
+
+
+def _push_mode_series():
+    return [((("mode", _push_mode_now()),), 1)]
+
+
+def _push_expected_series():
+    from .routes_push import _expected_mode
+    want = _expected_mode()
+    return [((("mode", want),), 1)] if want else None
+
+
+def _push_mode_mismatch_series():
+    from .routes_push import _expected_mode
+    want = _expected_mode()
+    if not want:
+        return None      # nobody declared an intent: no match/mismatch claim
+    return [((), 0 if want == _push_mode_now() else 1)]
+
+
+def _push_configured():
+    return 1.0 if _push_conf_now()["configured"] else 0.0
+
+
+def _push_ready():
+    """Delivery is possible right now: live mode AND VAPID keys present."""
+    c = _push_conf_now()
+    return 1.0 if c["enabled"] and not c["dry_run"] and c["configured"] else 0.0
+
+
+metrics.gauge("onesrm_push_tick_last_invocation_timestamp_seconds", _push_tick_last_invocation_ts)
+metrics.gauge("onesrm_push_configured", _push_configured)
+metrics.gauge("onesrm_push_ready", _push_ready)
+metrics.gauge_family("onesrm_push_mode", _push_mode_series)
+metrics.gauge_family("onesrm_push_expected_mode", _push_expected_series)
+metrics.gauge_family("onesrm_push_mode_mismatch", _push_mode_mismatch_series)
+metrics.gauge_family("onesrm_push_tick_items", _push_tick_items)
+
+
+# ── DB collector: ONE sampled snapshot, rendered read-only ────────────────
+# GET /internal/metrics must not touch SQLite (plan 4.1): a scrape reads the
+# last snapshot this sampler produced. One short-lived connection per sample
+# with a 2s busy wait, so a busy writer delays ONE sample instead of a scrape.
+# `ok` and `last_success` are exported separately, and a failed sample renders
+# the DB series as ABSENT — never as 0, which reads like a measured zero. That
+# zero is exactly how a missing DB used to look healthy (`db_size_bytes 0.0`
+# and /healthz 200, because the gauge's connect() recreated an empty file).
+COLLECTOR_INTERVAL_S = 20.0
+COLLECTOR_TIMEOUT_S = 2
+COLLECTOR = "db"
+
+_state_lock = threading.Lock()
+_state = {"ok": None, "last_success": 0.0,
+          "values": None, "family": None, "hist": None}
+_sampler_started = False
+_LAST_SCRAPE = {"size": 0.0}
+
+
+def _sample_db():
+    """Every DB-derived value over ONE read-only connection. Raises when the DB
+    is unreadable."""
+    # connect() is for writers: it CREATES a missing file (which hides the
+    # outage this exporter exists to report) and sets journal_mode on every
+    # open. A sampler must do neither, so it opens read-only — that is what
+    # makes the vanished-before-open race safe, with no isfile() pre-check
+    # (checking then opening was itself the race).
+    with dbmod.suppress_query_metrics():
+        c = dbmod.connect_ro(timeout=COLLECTOR_TIMEOUT_S)
+        try:
+            values = {name: float(fn(c)) for name, fn in _DB_GAUGES}
+            family = _activity_by_hour(c)
+            hist = _user_db_bytes_counts(c)
+        finally:
+            c.close()
+    return {"values": values, "family": family, "hist": hist}
+
+
+def sample_now():
+    """Refresh the snapshot synchronously; returns a copy of it (test hook)."""
+    try:
+        snap = _sample_db()
+    except Exception:
+        with _state_lock:
+            _state.update(ok=False, values=None, family=None, hist=None)
+            return dict(_state)
+    with _state_lock:
+        _state.update(ok=True, last_success=time.time(), **snap)
+        return dict(_state)
+
+
+def _sampler_loop():
+    # Wait one interval FIRST: the first scrape after a boot renders no DB
+    # series at all (quiet boot — no false page), then data lands within 20s.
+    while True:
+        time.sleep(COLLECTOR_INTERVAL_S)
+        try:
+            sweep_idle_visits()    # 30-min idle threshold, sampled every 20s
+        except Exception:
+            pass
+        sample_now()
+
+
+def _ensure_sampler():
+    """Start the daemon sampler on first use; importing opens no connection."""
+    global _sampler_started
+    with _state_lock:
+        if _sampler_started:
+            return
+        _sampler_started = True
+    threading.Thread(target=_sampler_loop, name="onesrm-db-collector",
+                     daemon=True).start()
+
+
+def _snap_value(name):
+    with _state_lock:
+        values = _state["values"]
+    return None if values is None else values.get(name)
+
+
+def _snap_family():
+    with _state_lock:
+        return _state["family"]
+
+
+def _snap_hist():
+    with _state_lock:
+        return _state["hist"]
+
+
+def _collector_ok():
+    with _state_lock:
+        ok = _state["ok"]
+    return None if ok is None else [((("collector", COLLECTOR),), 1.0 if ok else 0.0)]
+
+
+def _collector_last_success():
+    with _state_lock:
+        ts = _state["last_success"]
+    return [((("collector", COLLECTOR),), ts)] if ts > 0 else None
+
+
+metrics.gauge_family("onesrm_collector_ok", _collector_ok)
+metrics.gauge_family("onesrm_collector_last_success_timestamp_seconds",
+                     _collector_last_success)
+metrics.gauge("onesrm_scrape_size_bytes", lambda: _LAST_SCRAPE["size"])
+
+
 # ── Process and storage gauges ────────────────────────────────────────────
 # Everything here is a RENDER-TIME callback (metrics.gauge runs it once per
 # scrape, ~1/30s), so it must stay cheap and never raise. The whole block
 # answers "is this process healthy and is the data growing" — the questions
-# the existing sync/push counters cannot see at all.
+# the existing sync/push counters cannot see at all. The DB-derived series
+# below are registered at the bottom of this file against the sampler's
+# snapshot, not against a live connection.
 
 def _proc_rss_bytes():
     """Resident set size from /proc/self/statm (pages * page_size).
@@ -213,22 +401,6 @@ def _db_stat(fn):
             c.close()
     except Exception:
         return 0.0
-
-
-def _db_fam(fn):
-    """Same private-connection contract as _db_stat, for a LABELLED family.
-
-    Returns None (renders nothing) where _db_stat returns 0.0 — for a 24-label
-    family a 0.0 fallback would draw a flat empty day and read as real data.
-    """
-    try:
-        c = dbmod.connect()
-        try:
-            return fn(c)
-        finally:
-            c.close()
-    except Exception:
-        return None
 
 
 def _activity_by_hour(c):
@@ -283,19 +455,9 @@ def _count(table):
 
 metrics.gauge("onesrm_process_rss_bytes", _proc_rss_bytes)
 metrics.gauge("onesrm_process_threads", _proc_threads)
-metrics.gauge("onesrm_db_size_bytes", lambda: _db_stat(_db_size_bytes))
-metrics.gauge("onesrm_db_wal_bytes", lambda: _db_stat(_db_wal_bytes))
 # Table sizes worth watching, registered explicitly rather than in a loop so
 # each series name is greppable as a literal in this file (the observability
 # asset guard asserts every series an asset references exists in app/).
-#   users              — growth = real adoption
-#   push_subscriptions — growth without users = dead devices accumulating
-#   push_sent_log      — retention-managed (30d); growth means pruning broke
-#   usage_events       — retention-managed (365d); same signal
-metrics.gauge("onesrm_rows_users", lambda: _db_stat(_count("users")))
-metrics.gauge("onesrm_rows_push_subscriptions", lambda: _db_stat(_count("push_subscriptions")))
-metrics.gauge("onesrm_rows_push_sent_log", lambda: _db_stat(_count("push_sent_log")))
-metrics.gauge("onesrm_rows_usage_events", lambda: _db_stat(_count("usage_events")))
 
 
 # ── Product analytics, derived from data SQLite already holds ─────────────
@@ -441,37 +603,30 @@ def _user_row_bytes_sql():
             "COALESCE(length(photo_b64),0) FROM users")
 
 
+def _user_db_bytes_counts(c):
+    """Cumulative counts at-or-below each _DB_SIZE_BUCKETS boundary."""
+    rows = [int(r[0] or 0) for r in c.execute(_user_row_bytes_sql())]
+    return [sum(1 for v in rows if v <= le) for le in _DB_SIZE_BUCKETS]
+
+
 def _user_db_bytes_buckets():
     """Cumulative count of users at-or-below each size bucket, or None.
 
-    One full scan of `users` (one row per student) per scrape is cheaper than
-    any index would be at this size, and it never touches the request path.
+    One full scan of `users` (one row per student) is cheaper than any index
+    would be at this size, and it never touches the request path. Kept
+    connection-owning for direct callers; the sampler passes its connection
+    to _user_db_bytes_counts instead.
     """
     try:
         c = dbmod.connect()
         try:
-            rows = [int(r[0] or 0) for r in c.execute(_user_row_bytes_sql())]
+            return _user_db_bytes_counts(c)
         finally:
             c.close()
-        return [sum(1 for v in rows if v <= le) for le in _DB_SIZE_BUCKETS]
     except Exception:
         return None
 
 
-metrics.gauge("onesrm_users_total", lambda: _db_stat(_distinct_users))
-metrics.gauge("onesrm_users_synced_total", lambda: _db_stat(_users_with_data))
-metrics.gauge("onesrm_auth_sessions_active", lambda: _db_stat(_sessions_open))
-metrics.gauge("onesrm_users_active_24h", lambda: _db_stat(_active_users_24h))
-metrics.gauge("onesrm_users_active_7d", lambda: _db_stat(_active_users_7d))
-metrics.gauge("onesrm_users_new_24h", lambda: _db_stat(_new_users_24h))
-metrics.gauge("onesrm_users_new_7d", lambda: _db_stat(_new_users_7d))
-metrics.gauge("onesrm_users_returning_24h", lambda: _db_stat(_returning_users_24h))
-# Labelled family: one series per hour of the day ("00".."23"). Replaces the
-# counter-based "when are people using it" panel, which could only ever return
-# the all-time uid-series count. See app/observability/_activity_by_hour.
-metrics.gauge_family("onesrm_activity_by_hour", lambda: _db_fam(_activity_by_hour))
-metrics.gauge("onesrm_last_sync_age_seconds", lambda: _db_stat(_last_sync_age_seconds))
-metrics.gauge("onesrm_last_usage_event_age_seconds", lambda: _db_stat(_last_usage_event_age))
 
 
 
@@ -550,8 +705,47 @@ def sweep_idle_visits(now=None):
         pass
 
 # ── Per-user storage histogram ────────────────────────────────────────────
-# Registered like a gauge but rendered as a proper Prometheus histogram: the
-# bucket boundaries are fixed at import, the cumulative counts are recomputed
-# per scrape from the live row sizes.
-metrics.histogram_provider("onesrm_user_db_bytes",
-                           _user_db_bytes_buckets, _DB_SIZE_BUCKETS)
+# Rendered as a proper Prometheus histogram: the bucket boundaries are fixed
+# at import, the cumulative counts come from the sampler's snapshot.
+metrics.histogram_provider("onesrm_user_db_bytes", _snap_hist, _DB_SIZE_BUCKETS)
+
+
+# ── DB-derived series: registered against the sampler's snapshot ─────────
+# Table sizes worth watching, registered explicitly rather than in a loop so
+# each series name is greppable as a literal in this file (the observability
+# asset guard asserts every series an asset references exists in app/):
+#   users              — growth = real adoption
+#   push_subscriptions — growth without users = dead devices accumulating
+#   push_sent_log      — retention-managed (30d); growth means pruning broke
+#   usage_events       — retention-managed (365d); same signal
+# Each callback returns None when the last sample failed, so the series is
+# absent rather than a zero the dashboard would read as measured data.
+_DB_GAUGES = (
+    ("onesrm_db_size_bytes", _db_size_bytes),
+    ("onesrm_db_wal_bytes", _db_wal_bytes),
+    ("onesrm_rows_users", _count("users")),
+    ("onesrm_rows_push_subscriptions", _count("push_subscriptions")),
+    ("onesrm_rows_push_sent_log", _count("push_sent_log")),
+    ("onesrm_rows_usage_events", _count("usage_events")),
+    ("onesrm_users_total", _distinct_users),
+    ("onesrm_users_synced_total", _users_with_data),
+    ("onesrm_auth_sessions_active", _sessions_open),
+    ("onesrm_users_active_24h", _active_users_24h),
+    ("onesrm_users_active_7d", _active_users_7d),
+    ("onesrm_users_new_24h", _new_users_24h),
+    ("onesrm_users_new_7d", _new_users_7d),
+    ("onesrm_users_returning_24h", _returning_users_24h),
+    ("onesrm_last_sync_age_seconds", _last_sync_age_seconds),
+    ("onesrm_last_usage_event_age_seconds", _last_usage_event_age),
+    # The shared faculty mirror is the one dataset that is NOT per-student, so
+    # its coverage answers a question no user table can: how much of the
+    # directory has a detail page behind it. No name, slug or phone leaves the
+    # DB — one ratio.
+    ("onesrm_faculty_detail_coverage_ratio", faculty_store.coverage),
+)
+for _name, _fn in _DB_GAUGES:
+    metrics.gauge(_name, lambda _n=_name: _snap_value(_n))
+# Labelled family: one series per hour of the day ("00".."23"). Replaces the
+# counter-based "when are people using it" panel, which could only ever return
+# the all-time uid-series count. See _activity_by_hour.
+metrics.gauge_family("onesrm_activity_by_hour", _snap_family)

@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, unquote, urlparse
 
+from ..logging_setup import log_with_kv
 from . import http
 from .base import group, item, result
 
@@ -150,7 +151,11 @@ def _listing(url, semester):
     try:
         page = http.fetch(url, referer=BASE + "/")
     except Exception as e:
-        log.warning("thehelpers listing %s failed: %s", url, e)
+        # source/stage/status only: the listing URL names a semester path and
+        # the origin's error text can echo the request
+        log_with_kv(log, logging.WARNING, "helper listing failed", source="thehelpers",
+                    stage=getattr(e, "stage", "internal"), http=getattr(e, "status", 0),
+                    error=type(e).__name__)
         return None
     return parse_listing(page, semester) if page else []
 
@@ -160,7 +165,9 @@ def _semesters():
     try:
         page = http.fetch(BASE + "/semesters", referer=BASE + "/")
     except Exception as e:
-        log.warning("thehelpers semester discovery failed: %s", e)
+        log_with_kv(log, logging.WARNING, "helper semester discovery failed", source="thehelpers",
+                    stage=getattr(e, "stage", "internal"), http=getattr(e, "status", 0),
+                    error=type(e).__name__)
         return [], False, True
     if not page:
         return [], False, True
@@ -209,7 +216,9 @@ def _folder_children(url):
     try:
         page = http.fetch(url, referer=BASE + "/")
     except Exception as e:
-        log.warning("thehelpers folder %s failed: %s", url, e)
+        log_with_kv(log, logging.WARNING, "helper folder failed", source="thehelpers",
+                    stage=getattr(e, "stage", "internal"), http=getattr(e, "status", 0),
+                    error=type(e).__name__)
         return None
     if not page:
         return []

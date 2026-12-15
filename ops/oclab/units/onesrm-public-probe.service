@@ -1,0 +1,20 @@
+# OneSRM public service probe — installed OFF the OneSRM host (the lab host),
+# never on oclab. Runs once per timer tick; state lives in /var/lib.
+[Unit]
+Description=OneSRM public service probe (independent of the OneSRM host)
+Documentation=https://github.com/thenabbu/OneSRM/blob/dev/docs/runbook.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Creates /var/lib/onesrm-public-probe (the probe's default --state dir) as
+# the service user, so no hand-made directory or chown is needed.
+StateDirectory=onesrm-public-probe
+# Optional: PROBE_BASE_URL=..., PROBE_NTFY_URL_FILE=...
+EnvironmentFile=-/etc/onesrm-public-probe/env
+ExecStart=/usr/local/bin/onesrm-public-probe.sh
+# Exit 1 is the confirmed-failing state and the alert has already been sent,
+# so an outage must not show up as a crashed unit. Only 2 (misconfigured)
+# should mark the unit failed.
+SuccessExitStatus=0 1

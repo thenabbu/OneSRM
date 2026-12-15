@@ -36,9 +36,8 @@ from .db import (
     users_group_keys,
 )
 from .logging_setup import log_with_kv
-from .observability import _PUSH_TICK_LAST_OK
+from .observability import _PUSH_TICK_LAST, _PUSH_TICK_LAST_INVOCATION, _PUSH_TICK_LAST_OK
 from .portal.parsers.common import _group_key
-from .reqctx import _client_ip
 from .views.attendance import _bare
 
 log = logging.getLogger("onesrm")
@@ -54,7 +53,20 @@ def _db_path():
 PUSH_TICK_HEADER = "X-Push-Tick"
 TICK_DEADLINE_S = 20.0       # the oclab cron caller gives up at 25s (curl -m 25); keep 5s margin
 STALE_CLAIM_S = 120          # claims older than this with no outcome -> orphaned
+PUSH_MODES = ("live", "dry-run", "off")   # delivery possible / audited / silent
 log_push = logging.getLogger("onesrm.push")
+
+
+def _expected_mode():
+    """The mode this deployment is SUPPOSED to run, from PUSH_EXPECTED_MODE.
+
+    Unset (or unrecognised) means "no claim": only the operator can say what a
+    deployment intends, so nothing is asserted and no mismatch is reported.
+    Read per call, like the rest of the push config, so an ops flip needs no
+    reboot.
+    """
+    want = os.environ.get("PUSH_EXPECTED_MODE", "").strip().lower()
+    return want if want in PUSH_MODES else None
 
 
 def _push_conf():
@@ -140,7 +152,9 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
     deadline = t0 + deadline_s
     local_date = now.strftime("%Y-%m-%d")
     mode = "off" if not conf["enabled"] else ("dry-run" if conf["dry_run"] else "live")
-    stats = {"mode": mode, "due": 0, "claimed": 0, "sent": 0, "failed": 0,
+    stats = {"mode": mode, "expected_mode": _expected_mode(),
+             "ready": mode == "live" and conf["configured"],
+             "due": 0, "claimed": 0, "sent": 0, "failed": 0,
              "dead": 0, "held": 0, "audited": 0, "skipped_deadline": 0, "orphaned": 0}
     # Crash recovery: a claim stuck without an outcome is finalized (never
     # retried — at-most-once). Fresh claims are inside their send window.
@@ -168,7 +182,7 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
             # the reminder the real send is still going to make)
             stats["audited"] += 1
             log_with_kv(log_push, logging.INFO, "push audit",
-                        mode=mode, netid=rem.sub.netid, code=rem.block.code,
+                        mode=mode, code=rem.block.code,
                         starts=rem.block.start.strftime("%H:%M"), retry=rem.retry)
             continue
         if not allowed:
@@ -184,6 +198,10 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
         else:
             if not push_store.claim_send(rem.sub.id, local_date, rem.block.start_epoch, rem.block.code):
                 continue  # concurrent tick claimed first
+            # One increment per reminder OCCURRENCE: the UNIQUE claim row means a
+            # retry (same row, claim_retry) and a losing overlapping tick never
+            # reach this line, so one due batch counts exactly once.
+            metrics.inc("onesrm_push_reminders_claimed_total")
             row_id = push_store.sent_row_id(rem.sub.id, local_date, rem.block.start_epoch, rem.block.code)
             if row_id is None:  # theoretical race with deletion
                 continue
@@ -215,8 +233,8 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
             push_store.record_subscription_result(sub_row["id"], False, oc.get("http_status"))
             stats["failed"] += 1
             status = final
-        log_with_kv(log_push, logging.INFO, "push send", netid=sub_row["netid"], host=host,
-                    endpoint=_endpoint_hash(sub_row["endpoint"]), http=oc.get("http_status"),
+        log_with_kv(log_push, logging.INFO, "push send",
+                    http=oc.get("http_status"),
                     status=status, code=rem.block.code, ttl=job["ttl"])
     stats.pop("due_pass", None)
     push_store.prune_events(int(time.time()) - 3 * 3600)   # keep the rate table tiny
@@ -235,6 +253,10 @@ def _run_tick(now=None, conf=None, send_batch=None, deadline_s=TICK_DEADLINE_S):
     except Exception as e:
         log_push.warning("log retention prune failed: %r", e)
     stats["took_ms"] = int((time.monotonic() - t0) * 1000)
+    # Snapshot for the render-time gauges: only a COMPLETED tick publishes its
+    # counts, so a raising tick leaves the last good numbers (and the stale
+    # last-success stamp) readable.
+    _PUSH_TICK_LAST["stats"] = stats
     log_with_kv(log_push, logging.INFO, "push tick", **stats)
     return {"ok": True, **stats}
 
@@ -257,10 +279,14 @@ def push_tick():
     except UnicodeEncodeError:
         tick_ok = False
     if not conf["tick_secret"] or not tick_ok:
-        log_with_kv(log_push, logging.WARNING, "tick auth failed", ip=_client_ip())
+        log_with_kv(log_push, logging.WARNING, "tick auth failed")
         return _bare(401, "push tick auth failed — secret missing or wrong")
     # auth-failed ticks deliberately do NOT touch the dead-man signal: an
     # unauthenticated prober must never be able to move a metric.
+    # Invocation != completion: this stamp proves the SCHEDULER called us with
+    # a valid secret, and is set before any work so a tick that hangs or raises
+    # still leaves "the caller is alive" readable next to a stale last-success.
+    _PUSH_TICK_LAST_INVOCATION["ts"] = time.time()
     try:
         res = _run_tick(conf=conf)
     except Exception:
@@ -418,9 +444,8 @@ def push_test():
         # audit 2026-10-07: the 3 prod push-test 502s (Oct 5 VAPID) and the
         # 410 row deletion left only "status=502 duration_ms=10" — the
         # outcome was never logged anywhere.
-        log_with_kv(log_push, logging.WARNING, "push test failed",
-                    netid=netid, http=oc.get("http_status"),
-                    dead=bool(oc.get("dead")), err=(oc.get("error") or "")[:120])
+        log_with_kv(log_push, logging.WARNING, "push test failed", http=oc.get("http_status"),
+                    dead=bool(oc.get("dead")), error=(oc.get("error") or "")[:120])
     if oc.get("ok"):
         return {"ok": True, "test_id": test_id}
     if oc.get("dead"):

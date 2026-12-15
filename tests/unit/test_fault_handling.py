@@ -249,12 +249,13 @@ def t_refresh_preserves_subjects():
     assert _stored_subjects() == STORED_SUBJ, (
         "empty-subjects refresh must NOT overwrite stored subjects_json "
         f"(R1 wipe): got {_stored_subjects()}")
-    # the keep must be visible in onesrm.auth: netid + which columns
+    # the keep must be visible in onesrm.auth: which columns, never the netid
     kv_hits = [getattr(x, "kv", {}) for x in records
                if x.getMessage() == "preserve kept stored data"]
-    assert any(h.get("netid") == "zz9999" and "subjects_json" in str(h.get("columns", ""))
-               for h in kv_hits), (
-        f"preserve must log netid+columns to onesrm.auth, got: {kv_hits}")
+    assert any("subjects_json" in str(h.get("columns", "")) for h in kv_hits), (
+        f"preserve must log the kept columns to onesrm.auth, got: {kv_hits}")
+    assert all(h.get("netid") is None for h in kv_hits), (
+        f"the account id must never be emitted, got: {kv_hits}")
 
 
 # ── audit run-1: attendance_json gets the same preserve contract (B6 twin) ──

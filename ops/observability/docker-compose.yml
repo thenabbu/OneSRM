@@ -20,6 +20,10 @@
 #   secrets/ntfy_url       600  single line: the ntfy topic URL WITH the
 #                               template query params (runbook has the exact
 #                               line; the topic name IS the secret)
+#   secrets/watchdog_url   600  OPTIONAL: the missed-ping (dead-man) URL the
+#                               Watchdog beats to. Absent = heartbeat off;
+#                               app alerts are unaffected (runbook says how to
+#                               tell which mode you are in)
 #   secrets/grafana_admin  600  single line: Grafana admin password
 
 services:
@@ -83,9 +87,11 @@ services:
     volumes:
       - alertmanager-data:/alertmanager
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      # the ntfy topic URL is a secret (the topic name is unguessable-by-
-      # design) -> url_file, never inline in the config
-      - ./secrets/ntfy_url:/etc/alertmanager/secrets/ntfy_url:ro
+      # The whole secrets DIRECTORY, not each file: Alertmanager reads its
+      # url_file paths here, and a per-file mount meant a new secret needed a
+      # compose edit to become visible — that is why watchdog_url was
+      # unreachable. Read-only, and every file stays 600 owned by uid 65534.
+      - ./secrets:/etc/alertmanager/secrets:ro
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager

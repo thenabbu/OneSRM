@@ -10,9 +10,11 @@ Contract:
   * every source renders through the same label/status/groups shape
   * the offline shell must blank the model (`helper` in _PII_KEYS)
 """
+import io
 import os
 import sys
 import tempfile
+import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="osrm-helper-view-"))
@@ -162,6 +164,80 @@ def t_shell_blanks_helper():
     assert '"helper"' in block, block
 
 
+def t_zip_route_headers_and_disconnect():
+    """The zip route keeps its headers; a client that leaves cancels the archive
+    through the response close, and one that reads it all keeps 'full'.
+
+    This is the only place the disconnect is proved against the REAL Flask
+    response: `call_on_close` is what fires when the WSGI server drops a stream
+    the browser abandoned, and it is the only cancel signal for a generator that
+    never started.
+    """
+    import app.app as A  # boots the factory; DATA_DIR is the temp dir above
+    from app.blueprints import helper as H
+    from app.helper import service as S
+
+    made = []
+
+    class RecordingJob(S.ZipJob):
+        def __init__(self, source=None, stale=False):
+            super().__init__(source, stale=stale)
+            made.append(self)
+
+    entries = [("a.pdf", "http://x/a.pdf")]
+    subject = {"code": "21CSC201J", "name": "", "semester": 3}
+
+    def fake_bundle(subject=None, source=None, group_key=None, stale=None):
+        if stale is not None:
+            stale.append("dspace")      # prove the view forwards this to ZipJob
+        return list(entries)
+    with A.app.test_request_context("/helper/zip?subject=21CSC201J&src=dspace"):
+        with mock.patch.object(H, "get_current_user", lambda: {"netid": "zz9999"}), \
+             mock.patch.object(H, "_resolve", lambda args: dict(subject)), \
+             mock.patch.object(S, "bundle", fake_bundle), \
+             mock.patch.object(S, "ZipJob", RecordingJob), \
+             mock.patch.object(S.http, "fetch", lambda url, **k: b"%PDF-1.4 A"):
+            # 1. the client disconnects before the first byte
+            resp = H.download_helper_zip()
+            assert resp.mimetype == "application/zip", resp.mimetype
+            assert resp.headers["Content-Disposition"] == \
+                'attachment; filename="21CSC201J.zip"', resp.headers["Content-Disposition"]
+            assert resp.headers["Cache-Control"] == "no-store", dict(resp.headers)
+            resp.close()
+            job = made[0]
+            assert job.cancelled.is_set(), "closing the response must cancel the archive"
+            assert job.done.wait(5), "the producer did not exit after the client left"
+            assert job.outcome() == "cancelled", job.outcome()
+
+            # 2. a response that IS read still streams a valid archive, and its
+            #    own teardown must not relabel a delivered archive as cancelled
+            made.clear()
+            resp = H.download_helper_zip()
+            body = b"".join(resp.response)
+            resp.close()
+            job = made[-1]
+            assert job.done.wait(5), "the producer did not exit after a full read"
+            assert job.outcome() == "full", job.outcome()
+            assert job.stale is True, "a stale payload must reach the job"
+    zf = zipfile.ZipFile(io.BytesIO(body))
+    assert zf.namelist() == ["a.pdf"], zf.namelist()
+    assert zf.read("a.pdf") == b"%PDF-1.4 A" and zf.testzip() is None
+
+    # 3. a HEAD has no body, and must not start a single download for one
+    calls = []
+    with A.app.test_request_context("/helper/zip?subject=21CSC201J&src=dspace",
+                                    method="HEAD"):
+        with mock.patch.object(H, "get_current_user", lambda: {"netid": "zz9999"}), \
+             mock.patch.object(H, "_resolve", lambda args: dict(subject)), \
+             mock.patch.object(S, "bundle", fake_bundle), \
+             mock.patch.object(S.http, "fetch", lambda url, **k: calls.append(url)):
+            head = H.download_helper_zip()
+            assert head.headers["Content-Disposition"] == \
+                'attachment; filename="21CSC201J.zip"', head.headers
+            assert head.get_data() == b"", head.get_data()
+    assert calls == [], f"a HEAD started {len(calls)} download(s)"
+
+
 def test_helper_view_suite():
     assert not FAILS, FAILS
 
@@ -178,6 +254,8 @@ for name, fn in [
     ("_title: title-cases ALL-CAPS names only", t_title_case_only_touches_upper_names),
     ("helper_view: catalogue pending + subject rows", t_view_shape_and_polls),
     ("helper_view: the offline shell blanks the model", t_shell_blanks_helper),
+    ("/helper/zip keeps its headers, and a disconnect cancels the archive",
+     t_zip_route_headers_and_disconnect),
 ]:
     check(name, fn)
 

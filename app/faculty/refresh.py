@@ -15,6 +15,7 @@ import logging
 import threading
 import time
 
+from .. import metrics
 from ..db import connect, db, transaction
 from . import contract, fetch, merge, search, store
 
@@ -35,7 +36,18 @@ CHUNK = 40                      # rows per commit: never hold the write lock for
 # sweep means nobody gets marked absent from a bad payload.
 MIN_LIST_ROWS = 50
 
-_RUNNING = threading.Lock()
+_RUNNING = threading.Lock()     # one sweep at a time, list AND detail slice
+
+# Closed vocabularies: an out-of-vocabulary argument is dropped rather than
+# minting a series, the same rule app/feature_freshness.py follows. No label
+# here ever carries a name, slug, netid or upstream URL.
+OUTCOMES = {"list": ("attempt", "rejected", "committed", "failed"),
+            "detail": ("attempt", "committed", "failed")}
+
+
+def _record(stage, outcome):
+    if outcome in OUTCOMES.get(stage, ()):
+        metrics.inc("onesrm_faculty_refresh_total", stage=stage, outcome=outcome)
 
 
 def _supplied(rec, raw):
@@ -53,6 +65,7 @@ def _supplied(rec, raw):
 def refresh_list(now=None):
     """Upsert every directory row, then mark the ones srmup dropped."""
     now = int(now or time.time())
+    _record("list", "attempt")
     raw = fetch.fetch_list()
     recs = []
     for row in raw:
@@ -64,6 +77,10 @@ def refresh_list(now=None):
     # all. Committing in chunks makes "undo it later" impossible, so refuse
     # first.
     if len(raw) < MIN_LIST_ROWS or len(recs) < MIN_LIST_ROWS:
+        # A refusal is neither the success nor the attempt, and it writes
+        # NOTHING to the table: no success stamp moves, nobody is marked
+        # absent. The scheduler stamps `list_rejected_at` from the return value.
+        _record("list", "rejected")
         log.warning("faculty list looked truncated (%d raw, %d normalised) — kept the old table",
                     len(raw), len(recs))
         return {"rows": len(raw), "skipped": True}
@@ -83,6 +100,7 @@ def refresh_list(now=None):
         conn = db()
         gone = merge.mark_absent(conn, seen, "srmup-list", now)
         store.meta_set(conn, "list_refreshed_at", now)
+    _record("list", "committed")
     log.info("faculty list: %d rows, %d new, %d changed, %d gone",
              len(raw), new, changed, len(gone))
     return {"rows": len(raw), "new": new, "changed": changed, "gone": len(gone)}
@@ -139,14 +157,35 @@ def ensure_feedback_roster(now=None):
 
 
 def refresh_details(limit=DETAIL_BUDGET, now=None):
-    """Fetch up to `limit` stale/missing profile pages, oldest first."""
+    """Fetch up to `limit` stale/missing profile pages, oldest first.
+
+    Two per-row clocks, deliberately separate:
+
+      * `profile_fetched_at` — the last SUCCESSFUL materialization. Only a
+        stored profile advances it, so the age the page renders is the age of
+        the data a reader actually sees.
+      * `profile_attempt_at` — the retry throttle. A failed fetch stamps this
+        and nothing else, so "we tried and it 404'd" cannot pass for "this CV
+        is 30 days old today". Same one-request-per-TTL bound as before.
+
+    A row is due when BOTH clocks have aged past `DETAIL_TTL_S`; ordering uses
+    the newer of the two, so one dead page drops to the back of the queue
+    instead of sitting at the front of every slice for ever.
+    """
     now = int(now or time.time())
+    _record("detail", "attempt")
+    with transaction():
+        # Stamped up front: a slice where every fetch fails must still buy the
+        # kick its DETAIL_KICK_S quiet window, or the next page view re-fires
+        # it. `detail_refreshed_at` stays untouched — it is the last good slice.
+        store.meta_set(db(), "detail_attempt_at", now)
     conn = db()
     due = conn.execute(
         "SELECT id, employee_id, slug, detail_url FROM faculty"
         " WHERE srmup_present=1 AND (slug IS NOT NULL OR detail_url<>'')"
-        "   AND profile_fetched_at < ? ORDER BY profile_fetched_at, id LIMIT ?",
-        (now - DETAIL_TTL_S, limit)).fetchall()
+        "   AND profile_fetched_at < ? AND profile_attempt_at < ?"
+        " ORDER BY MAX(profile_fetched_at, profile_attempt_at), id LIMIT ?",
+        (now - DETAIL_TTL_S, now - DETAIL_TTL_S, limit)).fetchall()
     # 151 of 259 rows carry a slug but no URL, because the list endpoint does not
     # publish one. `srmup.in/faculty/<slug>` 404s for all of them: the detail page
     # lives at `/academics/departments/<dept>/faculty/<slug>`, and only the
@@ -164,12 +203,19 @@ def refresh_details(limit=DETAIL_BUDGET, now=None):
         try:
             profile = fetch.fetch_profile(url)
         except Exception as e:                  # one dead page must not stop the slice
-            log.warning("faculty detail failed for %s: %s", url, str(e)[:120])
-            # Push the retry a whole TTL out: a slug that 404s on the rebuilt
-            # path (the sitemap is the authority, the short form is not) would
-            # otherwise be re-requested on every run, for ever.
+            # Neither the URL nor the message reaches telemetry: a requests error
+            # spells the full detail URL, which carries the department and the
+            # person's slug. The row id finds it in the DB, and the class is the
+            # actionable split (404 vs timeout vs bad JSON).
+            log.warning("faculty detail failed id=%s error=%s", row["id"], type(e).__name__)
+            _record("detail", "failed")
+            # Push the retry a whole TTL out through the ATTEMPT clock: a slug
+            # that 404s on the rebuilt path (the sitemap is the authority, the
+            # short form is not) would otherwise be re-requested on every run,
+            # for ever — while the last-good clock keeps saying when real data
+            # actually landed.
             with transaction():
-                db().execute("UPDATE faculty SET profile_fetched_at=? WHERE id=?", (now, row["id"]))
+                db().execute("UPDATE faculty SET profile_attempt_at=? WHERE id=?", (now, row["id"]))
             continue
         # `__url` is the name the contract maps detail_url and slug from: passing
         # `detail_url` alone stored nothing, so 151 rows kept re-resolving their
@@ -188,8 +234,11 @@ def refresh_details(limit=DETAIL_BUDGET, now=None):
                 # the result or the profile we just spent a request on is
                 # written to a row that no longer exists.
                 fid = merge.apply(tx, _supplied(rec, payload), "srmup-detail", now)["faculty_id"]
-            merge.apply_profile(tx, fid, profile, "srmup-detail", now)
-        done += 1
+            wrote = merge.apply_profile(tx, fid, profile, "srmup-detail", now)
+            tx.execute("UPDATE faculty SET profile_attempt_at=? WHERE id=?", (now, fid))
+        if wrote:                               # only a stored profile is a success
+            done += 1
+            _record("detail", "committed")
     if done:
         with transaction():
             store.meta_set(db(), "detail_refreshed_at", now)
@@ -236,12 +285,17 @@ def _detail_budget(conn):
 
 
 def _due(conn, now=None):
-    """(list sweep owed, detail slice owed). The list also honours the failure backoff."""
+    """(list sweep owed, detail slice owed). Both honour their failure backoff."""
     now = now or time.time()
     stamp = _int(store.meta_get(conn, "list_refreshed_at"))
     attempt = _int(store.meta_get(conn, "list_attempt_at"))
     want_list = now - stamp >= LIST_TTL_S and now - attempt >= RETRY_BACKOFF_S
-    want_details = now - _int(store.meta_get(conn, "detail_refreshed_at")) >= DETAIL_KICK_S
+    # The newer of "last good" and "last tried": a slice where the whole
+    # directory 404'd must not be re-fired on the next page view, and a slice
+    # that stored nothing must not read as a successful refresh either.
+    detail = max(_int(store.meta_get(conn, "detail_refreshed_at")),
+                 _int(store.meta_get(conn, "detail_attempt_at")))
+    want_details = now - detail >= DETAIL_KICK_S
     return want_list, want_details
 
 
@@ -258,6 +312,12 @@ def kick_if_stale(conn):
     A failed attempt is stamped and backs off, because a fresh install starts
     with `list_refreshed_at = 0`: without this every page view re-fired a sweep
     that could not succeed, which is what "stuck on 6h ago" and the lag were.
+
+    One lock covers the list sweep AND the detail slice, released only when the
+    thread's last stage has finished. It used to release after the list, so the
+    next page view could start a second detail slice while 260 profile requests
+    were still in flight — two slices spending the same requests and racing the
+    same rows.
     """
     want_list, want_details = _due(conn)
     if not want_list and not want_details:
@@ -268,22 +328,28 @@ def kick_if_stale(conn):
     def run():
         try:
             if want_list:
-                with transaction():          # stamp the attempt first: a failure must back off
-                    store.meta_set(db(), "list_attempt_at", int(time.time()))
-                refresh_list()
-                ensure_feedback_roster()
-        except Exception as e:
-            log.warning("faculty background refresh failed: %s", str(e)[:160])
+                try:
+                    with transaction():      # stamp the attempt first: a failure must back off
+                        store.meta_set(db(), "list_attempt_at", int(time.time()))
+                    if refresh_list().get("skipped"):
+                        # A truncated payload is refused, not failed: same quiet
+                        # window, different evidence, and no success stamp.
+                        with transaction():
+                            store.meta_set(db(), "list_rejected_at", int(time.time()))
+                    ensure_feedback_roster()
+                except Exception as e:
+                    _record("list", "failed")
+                    log.warning("faculty background refresh failed: %s", str(e)[:160])
+            # Then spend one bounded slice of detail pages. Without this the tab
+            # would render a directory whose profiles have no About, education or
+            # publications until somebody ran the CLI — the list endpoint carries
+            # none of that.
+            try:
+                refresh_details(limit=_detail_budget(db()))
+            except Exception as e:
+                log.warning("faculty detail slice failed: %s", str(e)[:160])
         finally:
             _RUNNING.release()
-        # Then spend one bounded slice of detail pages. Without this the tab
-        # would render a directory whose profiles have no About, education or
-        # publications until somebody ran the CLI — the list endpoint carries
-        # none of that.
-        try:
-            refresh_details(limit=_detail_budget(db()))
-        except Exception as e:
-            log.warning("faculty detail slice failed: %s", str(e)[:160])
 
     try:
         threading.Thread(target=run, daemon=True, name="faculty-refresh").start()
@@ -294,6 +360,17 @@ def kick_if_stale(conn):
 
 
 def main(argv=None):
+    """Operator path: run the sweep by hand, or load the October dumps.
+
+    This runs in its own process, so it cannot see `_RUNNING` — the lock is
+    in-process, not a DB claim. A manual run may therefore overlap a web kick,
+    and the coordination is deliberately "at most duplicated work, never lost
+    data": the list upsert is idempotent per person, the detail slice is
+    committed per row, and both stages re-read the clocks they write. The one
+    thing the CLI DOES share with the background path is those clocks —
+    `refresh_details` stamps `detail_attempt_at`, so a manual slice also buys
+    the kick its quiet window instead of the two chasing each other.
+    """
     ap = argparse.ArgumentParser(description="Refresh the shared faculty mirror")
     ap.add_argument("--seed", metavar="DIR", help="load the October 2026 dumps first")
     ap.add_argument("--details", type=int, default=0, help="detail pages to refresh")

@@ -40,6 +40,7 @@ import datetime
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -129,37 +130,20 @@ def j_e1(wt, ctx):
 
 
 def j_e2(wt, ctx):
-    """gates.sh exits 0 on a FRESH CLONE.
-
-    A worktree is not a clone: `.venv` and `web/node_modules` are absent, so the
-    suite would report 'no Chromium found' for reasons that have nothing to do
-    with the branch. The judge therefore (a) proves the branch is committed and
-    pushable, then (b) runs the static tier, which needs no venv, and reports the
-    browser tier as deferred rather than silently skipping it.
-    """
-    rc_st, out_st = run("git status --porcelain", wt, timeout=60)
-    if rc_st != 0 or out_st.strip():
-        return "FAIL", [f"tree not clean, cannot be a fresh clone: {out_st.strip()[:300]}"], \
-            "uncommitted changes"
-    # A worktree carries no .venv, so gates.sh --fast cannot run the python
-    # tier there. Borrow THIS checkout's interpreter and site-packages via
-    # VIRTUAL_ENV/PATH rather than declaring the branch broken - the absence of
-    # a venv in a worktree is a property of worktrees, not of the deliverable.
-    # If no interpreter is available at all, say so as ERROR: a judge that
-    # cannot run is not a verdict on the work.
-    if not pathlib.Path(PY).exists():
-        return "ERROR", [f"no python at {PY}; cannot run the static tier in a worktree"], \
-            "environment missing (no venv)"
-    venv = str(pathlib.Path(PY).parent.parent)
-    env = f'VIRTUAL_ENV="{venv}" PATH="{venv}/bin:$PATH" '
-    rc, out = run(env + "bash scripts/gates.sh --fast", wt, timeout=900)
-    tail = "\n".join([l for l in out.strip().splitlines() if l.strip()][-6:])
-    if rc == 3:
-        return "ERROR", [tail], "gates.sh could not run here (exit 3 = environment, not failure)"
-    if rc != 0:
-        return "FAIL", [tail], f"gates.sh --fast rc={rc}"
-    return "PASS", [tail, "static tier green; browser tier is E8's judge, not duplicated here"], \
-        "gates.sh --fast green on a clean tree"
+    """Confirm that the hosted gate can verify this clean checkout's PR head."""
+    env = {"GH_REPO": ctx["repo"]}
+    rc, number = run("gh pr view --json number --jq .number " + shlex.quote(ctx["branch"]),
+                     wt, timeout=60, env=env)
+    if rc != 0 or not number.strip().isdigit():
+        return "ERROR", [number.strip()[:500]], "no PR for this checkout"
+    gate = shlex.quote(str(REPO / "scripts/hosted_gates.py"))
+    rc, out = run(f"python3 {gate} {number.strip()}", wt, timeout=120, env=env)
+    tail = out.strip().splitlines()[-12:]
+    if rc == 0:
+        return "PASS", tail, "required hosted checks passed for this checkout"
+    if rc == 1:
+        return "FAIL", tail, "a required hosted check failed"
+    return "ERROR", tail, f"hosted gate unavailable or pending (exit {rc})"
 
 
 def j_e3(wt, ctx):
