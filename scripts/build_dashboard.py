@@ -18,7 +18,8 @@ SCRAPE_AGE = f"time() - timestamp({UP})"
 # return an old sample as an instant value after ingestion stops.
 RECENT_UP = f"({UP} and ({SCRAPE_AGE} <= 90))"
 SCRAPING = f"({RECENT_UP} == 1)"
-GREEN = [{"color": "green", "value": None}]
+# Grafana uses the baseline color when a stat has no samples.
+STAT_THRESHOLDS = [{"color": "gray", "value": None}, {"color": "green", "value": 0}]
 
 panels = []
 x = y = line_height = 0
@@ -49,7 +50,7 @@ def add(panel_id, title, description, targets, *, kind="timeseries", width=12,
     overrides = []
     if instant:
         defaults["color"] = {"mode": "thresholds"}
-        defaults["thresholds"] = {"mode": "absolute", "steps": thresholds or GREEN}
+        defaults["thresholds"] = {"mode": "absolute", "steps": thresholds or STAT_THRESHOLDS}
         if values:
             defaults["mappings"] = [{"type": "value", "options": {
                 str(value): {"text": label, "color": color, "index": index}
@@ -131,7 +132,7 @@ OUTCOMES = {"/^(ok|fresh|parsed|committed)$/": "green",
             "/^(local_refusal|refused|partial|unclassified)$/": "orange"}
 
 row(31, "Production · Prometheus")
-add(32, "App metrics scrape",
+add(32, "App scrape",
     "Current production /internal/metrics scrape. A failed scrape can mean app, transport or token failure. "
     "Stale means the last sample is more than 90 seconds old. A missing target needs a scrape configuration check.",
     [(f"{RECENT_UP} or (({SCRAPE_AGE} > 90) * 0 + 2) or (absent({UP}) + 2)", "Scrape")],
@@ -153,7 +154,7 @@ add(33, "Push tick age",
     [(age("push_tick_last_success_timestamp_seconds", never=True), "Completed tick")],
     kind="stat", width=6, height=4, unit="s",
     values={-1: ("Never completed", "orange")},
-    thresholds=[*GREEN, {"color": "orange", "value": 120}, {"color": "red", "value": 300}],
+    thresholds=[*STAT_THRESHOLDS, {"color": "orange", "value": 120}, {"color": "red", "value": 300}],
     links=[link("Stale tick", "onesrmpushtickstale"), link("First tick missing", "onesrmpushneverticked")])
 add(65, "Push delivery",
     "Ready requires live mode and VAPID configuration. Check delivery outcomes for provider acceptance.",
@@ -204,7 +205,7 @@ add(47, "Sync error classes", COUNTS,
     links=[link("Sync failures", "onesrmsyncfailureratiohigh")])
 add(34, "Portal cooldown remaining", "Time until the portal budget reopens. Zero means the gate is open.",
     [(current(metric("portal_cooldown_seconds")), "Remaining")], kind="stat", unit="s",
-    thresholds=[*GREEN, {"color": "orange", "value": 0.001}],
+    thresholds=[*STAT_THRESHOLDS, {"color": "orange", "value": 0.001}],
     links=[link("Portal cooldown response", "onesrmportalcooldownactive")])
 add(50, "Portal parse-empty by page", "No usable records from a portal parse. Some pages can be "
     "legitimately empty. Repeated empties on a normally populated page warrant a parser check. " + COUNTS,
@@ -233,7 +234,7 @@ add(73, "Push invocation age", "Time since the last authenticated call reached t
     [(age("push_tick_last_invocation_timestamp_seconds", never=True), "Last invocation")],
     kind="stat", height=4, unit="s",
     values={-1: ("Never invoked", "orange")},
-    thresholds=[*GREEN, {"color": "orange", "value": 120}, {"color": "red", "value": 300}],
+    thresholds=[*STAT_THRESHOLDS, {"color": "orange", "value": 120}, {"color": "red", "value": 300}],
     links=[link("Scheduler and invocation", "onesrmpushtickstale")])
 add(74, "Push mode", "Current mode of the production app.",
     [(current(metric("push_mode")), "{{mode}}")], kind="stat", height=4, mode="name",
@@ -254,7 +255,7 @@ add(76, "DB collector sample age", "Time since the last successful DB sample. "
     "A successful verdict older than ten minutes indicates a stalled collector.",
     [(age("collector_last_success_timestamp_seconds", 'collector="db"'), "Last OK sample")],
     kind="stat", height=4, unit="s",
-    thresholds=[*GREEN, {"color": "red", "value": 600}],
+    thresholds=[*STAT_THRESHOLDS, {"color": "red", "value": 600}],
     links=[link("Stalled sampler", "onesrmcollectorstalled")])
 # The sampler can stop while its last successful snapshot remains exposed.
 collector_time = metric("collector_last_success_timestamp_seconds", 'collector="db"')
