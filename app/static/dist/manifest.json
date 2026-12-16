@@ -3,15 +3,15 @@
     "file": "assets/design-m1uS3-4X.js",
     "name": "design"
   },
-  "_jsxRuntime.module-MEYJcDcP.js": {
-    "file": "assets/jsxRuntime.module-MEYJcDcP.js",
-    "name": "jsxRuntime.module",
+  "_jsxRuntime-Dzk_67fo.js": {
+    "file": "assets/jsxRuntime-Dzk_67fo.js",
+    "name": "jsxRuntime",
     "imports": [
       "src/main.ts"
     ]
   },
   "src/islands/sync-age.tsx": {
-    "file": "assets/sync-age-D6GKTbWZ.js",
+    "file": "assets/sync-age-DBQogZWV.js",
     "name": "sync-age",
     "src": "src/islands/sync-age.tsx",
     "isDynamicEntry": true,
@@ -20,7 +20,7 @@
     ]
   },
   "src/main.ts": {
-    "file": "assets/app-Bgn91DO-.js",
+    "file": "assets/app-C8-HgANG.js",
     "name": "app",
     "src": "src/main.ts",
     "isEntry": true,
@@ -40,89 +40,89 @@
     ]
   },
   "src/panels/academics/AcademicsPanel.tsx": {
-    "file": "assets/AcademicsPanel-BFTrCC0R.js",
+    "file": "assets/AcademicsPanel-DwRGxKpx.js",
     "name": "AcademicsPanel",
     "src": "src/panels/academics/AcademicsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   },
   "src/panels/attendance/AttendancePanel.tsx": {
-    "file": "assets/AttendancePanel-CKwbax2t.js",
+    "file": "assets/AttendancePanel-CHxP6JAC.js",
     "name": "AttendancePanel",
     "src": "src/panels/attendance/AttendancePanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   },
   "src/panels/campus/CampusPanel.tsx": {
-    "file": "assets/CampusPanel-DX7pEOOy.js",
+    "file": "assets/CampusPanel-CCLHMH5B.js",
     "name": "CampusPanel",
     "src": "src/panels/campus/CampusPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   },
   "src/panels/dashboard/DashboardPanel.tsx": {
-    "file": "assets/DashboardPanel-Cimmcp3g.js",
+    "file": "assets/DashboardPanel-BFW21Ywg.js",
     "name": "DashboardPanel",
     "src": "src/panels/dashboard/DashboardPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js",
+      "_jsxRuntime-Dzk_67fo.js",
       "_design-m1uS3-4X.js"
     ]
   },
   "src/panels/fees/FeesPanel.tsx": {
-    "file": "assets/FeesPanel-CdHvsr3Y.js",
+    "file": "assets/FeesPanel-DhqpVihX.js",
     "name": "FeesPanel",
     "src": "src/panels/fees/FeesPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   },
   "src/panels/marks/MarksPanel.tsx": {
-    "file": "assets/MarksPanel-PuldFpGU.js",
+    "file": "assets/MarksPanel-BTEVKlpJ.js",
     "name": "MarksPanel",
     "src": "src/panels/marks/MarksPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   },
   "src/panels/settings/SettingsPanel.tsx": {
-    "file": "assets/SettingsPanel-B1VGT_27.js",
+    "file": "assets/SettingsPanel-1FgQB4kA.js",
     "name": "SettingsPanel",
     "src": "src/panels/settings/SettingsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_design-m1uS3-4X.js",
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   },
   "src/panels/timetable/TimetablePanel.tsx": {
-    "file": "assets/TimetablePanel-JKRgPzZa.js",
+    "file": "assets/TimetablePanel-BrLhU47B.js",
     "name": "TimetablePanel",
     "src": "src/panels/timetable/TimetablePanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "src/main.ts",
-      "_jsxRuntime.module-MEYJcDcP.js"
+      "_jsxRuntime-Dzk_67fo.js"
     ]
   }
 }
