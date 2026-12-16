@@ -155,15 +155,17 @@ The host deployer writes an integrity-checked SQLite snapshot under the
 environment state directory before each switch. These are
 rollback points **on** the box — they die with the box, so they are not backups.
 
-The off-host copy is a separate, encrypted job (below). Its 04:15 slot already
-exists: Hermes cron job `13d03e073334` (`onesrm-db-backup`, `15 4 * * *`,
-Asia/Kolkata) runs the pre-v2 `/opt/data/scripts/onesrm-db-backup.sh`, which
-publishes plaintext `srm-<TS>.db` files under `/opt/data/backups/srm`. Read that
-job with `hermes cron list` (or `$HERMES_HOME/cron/jobs.json`). Jobs run inside
-the Hermes container, where `/opt/data` is the host's `/home/nabbu/.hermes`. The
-cutover replaces that one job's script. It must not add a second 04:15 writer.
-The operator steps are in `ops/oclab/README.md`. No systemd timer runs the
-backup, and `systemctl list-timers --all` is the check.
+The off-host copy is a separate, encrypted job (below). Its 04:15 slot is
+Hermes cron job `13d03e073334` (`onesrm-db-backup`, `15 4 * * *`, Asia/Kolkata).
+The job was cut over to the v3 script and runs
+`/opt/data/scripts/onesrm-db-backup-v3.sh` (the deployed copy of
+`ops/oclab/onesrm-db-backup.sh`), which publishes encrypted `srm-<TS>.db.age`
+artifacts under `/opt/data/backups/srm`; plaintext `srm-*.db` files are
+pre-cutover only. Read that job with `hermes cron list` (or
+`$HERMES_HOME/cron/jobs.json`). Jobs run inside the Hermes container, where
+`/opt/data` is the host's `/home/nabbu/.hermes`. Never add a second 04:15
+writer. The operator steps are in `ops/oclab/README.md`. No systemd timer runs
+the backup, and `systemctl list-timers --all` is the check.
 `homelab-backup.timer` is still enabled (daily 03:00,
 `/usr/local/bin/homelab-backup.sh`), but that script backs up Immich, Paperless
 and Docker configs only. It contains no `onesrm` reference, and
@@ -187,13 +189,17 @@ plaintext snapshot exists only in the container's `/tmp` for the duration of a
 run, and the exit trap deletes it on success and failure. The age identity
 never exists on the app host; only the public recipient is passed there.
 
-- Schedule: unchanged. 04:15 IST is the existing slot — Hermes cron job
-  `13d03e073334` (`15 4 * * *`, Asia/Kolkata), which still runs the pre-v2
-  script and publishes plaintext `.db` files. The cutover repoints that one job
-  at v3 after `age` and the recovery identity exist; it does not add a slot.
+- Schedule: 04:15 IST — Hermes cron job `13d03e073334` (`15 4 * * *`,
+  Asia/Kolkata) runs `onesrm-db-backup-v3.sh`. The cutover is done; the job's
+  script is the rollback switch (`hermes cron edit 13d03e073334 --script ...`).
   Never run two writers at 04:15: they share `status.json`, retention and the
   artifact set. A second 16:15 run is a post-cutover option (RPO 24 h → 12 h)
   and needs `flock -n`.
+- Missed-ping alert: when `$RECOVERY_DIR/backup-ping-url` holds a URL, every
+  run pings it — `status=up` on publish, `status=down` with the error
+  otherwise. The receiver is the lab Uptime Kuma push monitor `OneSRM encrypted
+  backup` (26 h interval), which pages when a ping is missing; a down ping
+  pages at once. A failed curl never changes the script's exit or `status.json`.
 - Recovery identity: `/opt/data/recovery/onesrm/backup.agekey`, directory 700,
   file 600. Generate with `age-keygen -o <file>` once; the public recipient is
   `age-keygen -y <file>`. **A second copy lives outside this host** (password
@@ -779,7 +785,7 @@ carries a minimum-traffic term, every repeat rule a repeat count.
 | Enabled | `OneSRMHttp5xxRatioHigh`, `OneSRMRouteLatencyDegraded` | User-facing HTTP only: `/healthz` and `/internal/*` are excluded from both terms, because on a quiet day the monitor is most of the traffic |
 | Enabled | `OneSRMWalGrowing`, `OneSRMRetentionNotPruning` | Disk deadlines |
 | Needs data | Login/refresh outcome ratio | Producer exists (`onesrm_operation_total{operation,outcome}`, `outcome` includes `transport_failure`, `upstream_reject`, `bad_credentials`). A ratio over a handful of logins per hour is noise; enable only after a month of counts shows the normal mix, with a minimum-count term like the sync rule |
-| Needs a producer | Backup freshness | The backup runs on the **lab host** (`ops/oclab/onesrm-db-backup.sh`, `status.json` there), which this Prometheus cannot read. Dependency: a textfile exporter or pushgateway on the lab scraped from oclab, or a missed-ping monitor fed by the backup job. Do not add a rule against a file nothing exposes |
+| Covered off Prometheus | Backup freshness | The backup runs on the **lab host** (`ops/oclab/onesrm-db-backup.sh`, `status.json` there), which this Prometheus cannot read. Coverage is a missed-ping monitor instead: the job pings the lab Uptime Kuma push monitor `OneSRM encrypted backup` (`status=up` on publish, `status=down` on failure, 26 h interval). There is no backup series in Prometheus — do not add a rule against a file nothing exposes |
 | Needs a target | Staging availability | No `env="staging"` series exists. Dependency: a second target in the scrape pool, `METRICS_SECRET` injected into `onesrm-dev`, and `onesrm-obs-apply.sh` relaxed from its one-target assertion. Rule shape then: `up{job="onesrm",env="staging"} == 0`, never `absent()` |
 | Diagnostic only | `onesrm_helper_zip_total{outcome="partial"}`, `onesrm_faculty_refresh_total{stage}`, `onesrm_scope_call_duration_seconds` | A partial Helper archive and a slow SCOPE call are expected states with fallbacks; they stay on the dashboard |
 | Not enabled | Multi-window burn-rate paging | Traffic is too sparse for burn rates, and a paging SLO needs an independent destination so a dead Alertmanager cannot silence it |
@@ -963,6 +969,14 @@ receiver reads a third secret file,
 directory, so a new secret needs no compose edit. Point it at a **missed-ping**
 service — a dead-man endpoint that pages when the ping stops. A plain ntfy topic
 only displays the pings; it is not an alarm on its own.
+
+Live receiver: the lab Uptime Kuma push monitor `OneSRM watchdog heartbeat`
+(15-minute interval, Telegram notification), at
+`http://<lab-host>:3001/api/push/<token>`. The URL is written to
+`secrets/watchdog_url` (644, owned `65534:65534`; `obs-apply --check` reads it
+as the operator and then tests readability as uid 65534). The push monitor
+pages after 15 minutes without a beat. The backup job's monitor
+(`OneSRM encrypted backup`, 26 h interval) uses the same Kuma instance.
 
 **Three failures, three different pieces of evidence.** The app being unhealthy
 raises its own alert (`OneSRMAppDown`, `up{job="onesrm",env="prod"} == 0` for

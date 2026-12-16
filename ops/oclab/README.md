@@ -176,23 +176,26 @@ Status and clocks:
   `state.json` (falling back to the newest complete manifest), prints one JSON
   line, and exits 1 when the pair is missing or older than `MAX_AGE_HOURS`
   (default 26 = 24 h cadence + 2 h scheduler retry margin). Wire the scheduler
-  to page on a non-zero exit and on this check.
+  to page on a non-zero exit and on this check; the missed-ping monitor above
+  also catches a run that never happened.
 
 Recovery-point and recovery-time are **targets until measured on the real
 hosts**: RPO ≤ 26 h (24 h cadence + retry margin), RTO = the drill's measured
 elapsed time plus the time to fetch the artifact and identity from their
 recovery copies. The weekly drill's local timing is not a real-world RTO.
 
-Schedule — the 04:15 IST slot is already taken by a live Hermes cron job:
-`13d03e073334` (`onesrm-db-backup`, `15 4 * * *`, Asia/Kolkata). It still runs
-the pre-v2 `/opt/data/scripts/onesrm-db-backup.sh`, which publishes plaintext
-`.db` files under `/opt/data/backups/srm`. Read the job with
-`hermes cron list`, or `$HERMES_HOME/cron/jobs.json`. Jobs run inside the Hermes
-container, where `/opt/data` is the host's `/home/nabbu/.hermes` and
-`/usr/local/bin` is the container's own.
+Schedule — the 04:15 IST slot belongs to a live Hermes cron job:
+`13d03e073334` (`onesrm-db-backup`, `15 4 * * *`, Asia/Kolkata). It runs
+`/opt/data/scripts/onesrm-db-backup-v3.sh` (the deployed copy of this v3
+script) and publishes encrypted `.db.age` artifacts under
+`/opt/data/backups/srm`. Read the job with `hermes cron list`, or
+`$HERMES_HOME/cron/jobs.json`. Jobs run inside the Hermes container, where
+`/opt/data` is the host's `/home/nabbu/.hermes` and `/usr/local/bin` is the
+container's own.
 
-Cutover — repoint that one job at v3. Never install a second 04:15 writer: two
-writers race on `status.json`, on retention and on the artifact set.
+Cutover — done on this host. The steps below are for a re-install or a new
+host. Never install a second 04:15 writer: two writers race on `status.json`,
+on retention and on the artifact set.
 
 ```bash
 # 1. age on oracle and the lab; identity + recipient on the lab (above).
@@ -206,11 +209,21 @@ hermes cron run 13d03e073334
 hermes cron runs 13d03e073334
 cat /opt/data/backups/srm/status.json
 /usr/local/bin/onesrm-db-backup.sh --check
-# 5. after the green run, apply the 14-day rule to the inherited plaintext set
+# 5. missed-ping alert (optional): write the push URL; every run then pings
+#    it — status=up on publish, status=down with the error otherwise
+printf '%s' '<push URL>' > /opt/data/recovery/onesrm/backup-ping-url
+chmod 600 /opt/data/recovery/onesrm/backup-ping-url
+# 6. after the green run, apply the 14-day rule to the inherited plaintext set
 #    by hand; v3 only prunes .db.age artifacts.
 find /opt/data/backups/srm -maxdepth 1 -name 'srm-*.db' -mtime +14 -delete
-# rollback: hermes cron edit 13d03e073334 --script onesrm-db-backup.sh
+# rollback: hermes cron edit 13d03e073334 --script onesrm-db-backup-v1.sh
 ```
+
+Missed-ping alert — active on this host. The receiver is the lab Uptime Kuma
+push monitor `OneSRM encrypted backup` (26 h interval, Telegram notification).
+`$RECOVERY_DIR/backup-ping-url` (default `/opt/data/recovery/onesrm/backup-ping-url`)
+holds the monitor URL; the job pings it from the `finish` trap, and a failed
+ping never changes the exit code or `status.json`.
 
 Legacy coexistence — the new run never touches a legacy file:
 
