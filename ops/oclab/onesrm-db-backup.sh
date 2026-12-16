@@ -6,6 +6,10 @@
 #   onesrm-db-backup.sh --check      read-only age/recovery check, exit 1 when stale
 #   onesrm-db-backup.sh --selftest   same boundary on a local WAL fixture (no ssh)
 #
+# Optional missed-ping alert: if $RECOVERY_DIR/backup-ping-url (or
+# $PING_URL_FILE) holds a URL, each run pings it — status=up on publish,
+# status=down with the error otherwise. The ping never changes the exit code.
+#
 # The snapshot is encrypted ON THE APP HOST, inside the same ssh command that
 # reads it: `docker exec ... cat | age -r <recipient>`. Only ciphertext crosses
 # the wire or is written by the lab. The age identity never exists on the app
@@ -163,11 +167,25 @@ finish() {
   IFS="|" read -r LAST_SUCCESS LAST_CAPTURED _ <<<"$(read_last_good)"
   SNAPSHOT_AGE=$(snapshot_age "$LAST_CAPTURED" 2>/dev/null) || SNAPSHOT_AGE=""
   mkdir -p "$(dirname "$STATUS_FILE")"
+  OK=$([ "$rc" -eq 0 ] && [ -n "$PUBLISHED_ART" ] && echo true || echo false)
   write_json "$STATUS_FILE" attempt_at="$STARTED" finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    ok="$([ "$rc" -eq 0 ] && [ -n "$PUBLISHED_ART" ] && echo true || echo false)" \
+    ok="$OK" \
     artifact="$PUBLISHED_ART" format="age-x25519-v1" sha256="$CIPHER_SHA" bytes="$CIPHER_BYTES" \
     duration_s="$SECONDS" snapshot_age_s="$SNAPSHOT_AGE" last_success_at="$LAST_SUCCESS" \
     error="$ERRMSG" recipient="$RECIPIENT" recipient_id="$RECIPIENT_ID"
+  # optional missed-ping (dead-man) ping; a failed ping never changes the result
+  PING_FILE=${PING_URL_FILE:-$RECOVERY_DIR/backup-ping-url}
+  PING_URL=""
+  if [ -r "$PING_FILE" ]; then PING_URL=$(head -n1 "$PING_FILE" | tr -d '\r\n '); fi
+  if [ -n "$PING_URL" ]; then
+    if [ "$OK" = true ]; then
+      PING_STATUS=up; PING_MSG="published $(basename "$PUBLISHED_ART")"
+    else
+      PING_STATUS=down; PING_MSG="failed: ${ERRMSG:-exit $rc}"
+    fi
+    curl -fsS --max-time 10 -G "$PING_URL" --data-urlencode "status=$PING_STATUS" \
+      --data-urlencode "msg=$PING_MSG" -o /dev/null 2>/dev/null || true
+  fi
   rm -rf "$WORK"
   exit "$rc"
 }

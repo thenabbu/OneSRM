@@ -669,6 +669,7 @@ def t_backup_status_real_error():
     backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
     with tempfile.TemporaryDirectory() as td:
         env = dict(os.environ, BACKUP_DEST=os.path.join(td, "dest"),
+                   RECOVERY_DIR=os.path.join(td, "recovery"),
                    BACKUP_IDENTITY_FILE=os.path.join(td, "absent.agekey"),
                    ONESRM_REMOTE="127.0.0.1")
         r = subprocess.run(["bash", backup], capture_output=True, text=True,
@@ -956,6 +957,45 @@ def t_heartbeat_check():
     assert r.returncode == 1 and "not a regular file" in r.stderr, (r.stdout, r.stderr)
 
 
+# ── 26. the optional missed-ping URL is pinged up on publish, down on failure
+def t_backup_ping_on_publish():
+    import os as _os, subprocess, tempfile
+    backup = os.path.join(REPO, "ops/oclab/onesrm-db-backup.sh")
+    age, keygen = age_tools()
+    with tempfile.TemporaryDirectory() as td:
+        bindir = os.path.join(td, "bin")
+        _os.makedirs(bindir)
+        calls = os.path.join(td, "calls")
+        curl = os.path.join(bindir, "curl")
+        with open(curl, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\nprintf "%s\\n" "$*" >> ' + calls + '\nexit 0\n')
+        _os.chmod(curl, 0o755)
+
+        def run(dest, rec, age_bin):
+            _os.makedirs(rec, exist_ok=True)
+            with open(os.path.join(rec, "backup-ping-url"), "w", encoding="utf-8") as f:
+                f.write("http://ping.invalid/tok\n")
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"],
+                       SELFTEST_DEST=dest, SELFTEST_RECOVERY=rec,
+                       AGE_BIN=age_bin, AGE_KEYGEN_BIN=keygen)
+            return subprocess.run(["bash", backup, "--selftest"], capture_output=True,
+                                  text=True, env=env, timeout=300)
+
+        r = run(os.path.join(td, "dest"), os.path.join(td, "rec"), age)
+        assert r.returncode == 0, (r.stderr or r.stdout)[-600:]
+        up = open(calls, encoding="utf-8").read()
+        assert "status=up" in up and "ping.invalid" in up, up
+
+        # a failing run paints the monitor down, so the page is immediate
+        with open(os.path.join(bindir, "age"), "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\ncase "$1" in --version) exec %s "$@" ;; esac\n'
+                    "echo 'stub refusing' >&2\nexit 1\n" % age)
+        _os.chmod(os.path.join(bindir, "age"), 0o755)
+        r = run(os.path.join(td, "dest2"), os.path.join(td, "rec2"), "age")
+        assert r.returncode != 0, "the stub cannot encrypt, so the run must fail"
+        assert "status=down" in open(calls, encoding="utf-8").read()
+
+
 for name, fn in [
     ("every onesrm_ series in compose/scrape/rules/dashboard exists in app/", t_series_exist),
     ("no netid/user/ip label in any observability asset", t_no_pii_labels),
@@ -992,6 +1032,7 @@ for name, fn in [
     ("heartbeat route: Watchdog only, exact-multiple repeat", t_heartbeat_route),
     ("url_file secrets are visible in both compose topologies", t_alertmanager_secret_mounts),
     ("obs-apply --check names the heartbeat mode and fails on a bad secret", t_heartbeat_check),
+    ("backup missed-ping URL gets up on publish, down on failure", t_backup_ping_on_publish),
 ]:
     check(name, fn)
 
