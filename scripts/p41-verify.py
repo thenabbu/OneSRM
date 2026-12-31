@@ -20,7 +20,7 @@ import urllib.request
 os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/data/cache/scratch/pw-browsers"
 DATA = "/tmp/osrm-p41-verify"
 WT = os.environ.get("WT", "/opt/data/cache/scratch/preact-p4/wt")
-PY = "/opt/data/opensrm-repo/.venv/bin/python"
+PY = "/opt/data/onesrm-repo/.venv/bin/python"
 PORT = 18211
 
 subprocess.run(["rm", "-rf", DATA], check=False)

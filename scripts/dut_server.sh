@@ -12,7 +12,7 @@
 # Port default: first free in 18177..18188 (18447 is foreign — never used).
 set -u
 
-VENV=${VENV:-/opt/data/opensrm-repo/.venv}
+VENV=${VENV:-/opt/data/onesrm-repo/.venv}
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-/opt/data/cache/scratch/pw-browsers}
 LOG_LEVEL=${LOG_LEVEL:-WARNING}
 # Same list as scripts/dut_suite.sh boots with: the app's own DEFAULT_FEATURES

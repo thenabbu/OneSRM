@@ -6,7 +6,7 @@ phone on the same Wi-Fi. Built for hands-on testing, not for users.
 ## Start it
 
 ```bash
-cd /opt/data/opensrm-repo
+cd /opt/data/onesrm-repo
 PORT=8095 bash scripts/dev-lan.sh start
 ```
 

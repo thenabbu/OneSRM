@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 WORKTREE = Path(__file__).resolve().parents[1]
-MAIN = Path(os.environ.get("OSRM_MAIN", "/opt/data/opensrm-repo"))
+MAIN = Path(os.environ.get("OSRM_MAIN", "/opt/data/onesrm-repo"))
 OUT = Path("/opt/data/cache/scratch/tt-dut")
 DB_DIR = Path("/tmp/osrm-tt-pair")
 shutil.rmtree(DB_DIR, ignore_errors=True)
@@ -34,7 +34,7 @@ c.execute("INSERT INTO timetable_groups(group_key,program,batch,semester,section
 gid = c.execute("SELECT id FROM timetable_groups WHERE group_key=?", (gk,)).fetchone()[0]
 # read the fixture's grid through the worktree parser in a child process
 proc = subprocess.run(
-    ["/opt/data/opensrm-repo/.venv/bin/python", "-c",
+    ["/opt/data/onesrm-repo/.venv/bin/python", "-c",
      f"import sys,os;sys.path.insert(0,'{WORKTREE}');os.environ['DATA_DIR']='{DB_DIR}-parse';"
      "import logging;logging.disable(logging.CRITICAL);import app.app as A;"
      f"tt=A.parse_timetable(open('{WORKTREE}/tests/fixtures/timetable_form10.html').read());"
@@ -70,7 +70,7 @@ shutil.rmtree(f"{DB_DIR}-parse", ignore_errors=True)
 def serve(cwd, extra_env=None):
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
     p = subprocess.Popen(
-        ["/opt/data/opensrm-repo/.venv/bin/gunicorn", "-w", "1", "--threads", "4",
+        ["/opt/data/onesrm-repo/.venv/bin/gunicorn", "-w", "1", "--threads", "4",
          "-b", f"127.0.0.1:{port}", "app.app:app"], cwd=cwd,
         env={**os.environ, "PYTHONPATH": str(cwd), **(extra_env or {})},
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -108,7 +108,7 @@ print("before captured")
 # ── promote the same DB to official state via the WORKTREE code ─────────
 sys.path.insert(0, str(WORKTREE))
 proc = subprocess.run(
-    ["/opt/data/opensrm-repo/.venv/bin/python", "-c",
+    ["/opt/data/onesrm-repo/.venv/bin/python", "-c",
      f"import sys,os,json;sys.path.insert(0,'{WORKTREE}');os.environ['DATA_DIR']='{DB_DIR}';"
      "import logging;logging.disable(logging.CRITICAL);import app.app as A;"
      f"tt=A.parse_timetable(open('{WORKTREE}/tests/fixtures/timetable_form10.html').read());"

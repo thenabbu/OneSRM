@@ -18,7 +18,7 @@ Built for the P9.4b CVE scan. Nothing here was scanned; this card only builds.
 ## Exact build command
 
 ```bash
-cd /opt/data/opensrm-repo
+cd /opt/data/onesrm-repo
 docker build --progress=plain -t "opensrm-scan:$(TZ='Asia/Kolkata' date +%Y%m%d-%H%M)" .
 ```
 
