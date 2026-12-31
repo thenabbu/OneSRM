@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "scanner": "pip",
+    "package": "pillow",
+    "id": "CVE-2026-137940",
+    "reason": "ImageMath DIV_I/MOD_I integer overflow; app code never calls ImageMath and Pillow is only a ddddocr runtime dependency. Pillow 13.1.0 is not published yet; remove when it ships.",
+    "owner": "thenabbu",
+    "expires": "2027-02-15"
+  }
+]
