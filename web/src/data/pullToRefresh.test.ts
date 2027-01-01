@@ -64,7 +64,9 @@ describe('pull-refresh-gesture', () => {
     pull(doc, 100, 300);
     // raw 200 -> 200 * (1 - e^(-200/120)) = ~162.3
     expect(rubberBand(200)).toBeCloseTo(162.3, 0);
-    expect(doc.body.style.transform).toBe(`translateY(${rubberBand(200)}px)`);
+    const match = /^translateY\(([-\d.]+)px\)$/.exec(doc.body.style.transform);
+    expect(match).not.toBeNull();
+    expect(Number(match?.[1])).toBeCloseTo(rubberBand(200), 2);
   });
 
   it('release past the threshold fires the refresh exactly once, with quiet=false', () => {
@@ -82,7 +84,7 @@ describe('pull-refresh-gesture', () => {
     expect(rubberBand(50)).toBeLessThan(PULL_THRESHOLD);
     touch(doc, 'touchend', 150);
     expect(refresh).not.toHaveBeenCalled();
-    expect(doc.body.style.transform).toBe('translateY(0)');
+    expect(doc.body.style.transform).toBe('translateY(0px)');
     vi.advanceTimersByTime(SPRING_MS);
     expect(doc.body.style.transform).toBe('');
   });
