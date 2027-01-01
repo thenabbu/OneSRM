@@ -10,7 +10,7 @@
 #   bash scripts/wt.sh list              # worktrees + MERGED-BUT-ALIVE branches
 #   bash scripts/wt.sh rm <slug>         # remove worktree + delete its local branch
 set -u
-REPO=${REPO:-/opt/data/opensrm-repo}
+REPO=${REPO:-/opt/data/onesrm-repo}
 SCRATCH=${SCRATCH:-/opt/data/cache/scratch}
 SLUG=${2:-}
 path_for() { echo "$SCRATCH/$1/wt"; }
@@ -44,7 +44,7 @@ harden_worktree() {
 #!/usr/bin/env bash
 # Installed by scripts/wt.sh; reached only through this worktree's core.hooksPath.
 top=$(git rev-parse --show-toplevel 2>/dev/null || true)
-if [ "$top" = "/opt/data/opensrm-repo" ]; then
+if [ "$top" = "/opt/data/onesrm-repo" ]; then
   echo "REFUSED: committing in the canonical checkout ($top)." >&2
   echo "         Create a worktree: bash scripts/wt.sh new <slug>" >&2
   exit 1

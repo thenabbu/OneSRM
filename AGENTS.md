@@ -30,7 +30,7 @@ Use the GitHub PR as the full verification entry point.
 
 ## Where things run
 
-- **Local dev**: repo at `/opt/data/opensrm-repo` on Hermes. Use pnpm under
+- **Local dev**: repo at `/opt/data/onesrm-repo` on Hermes. Use pnpm under
   `web/`. `bash scripts/build-web.sh` generates the checked-in assets and
   service worker for source checkouts.
 - **Production**: Oracle VPS (`ssh oracle`), container `onesrm`, Compose

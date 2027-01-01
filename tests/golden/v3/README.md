@@ -20,7 +20,7 @@ check).
 ```
 bash scripts/capture_golden.sh /tmp/golden-check            # HEAD of this checkout
 python scripts/capture_golden.py --repo ../wt-v2 --out /tmp/v2 \
-    --python /opt/data/opensrm-repo/.venv/bin/python         # an explicit worktree
+    --python /opt/data/onesrm-repo/.venv/bin/python         # an explicit worktree
 diff -r tests/golden/v3 /tmp/golden-check      # expect: no output but metrics revision
 ```
 
@@ -29,9 +29,9 @@ Wipes the target dir, seeds a clean
 `zz9999` only), injects the fabricated scope blob, boots gunicorn on
 127.0.0.1 (port 18185 if free, else auto-increment), captures, and
 shuts the server down. Read-only on the repo; nothing is committed.
-`--repo` (or `$OPENSRM_REPO`) sets both the app under test and the seed
+`--repo` (or `$ONESRM_REPO`) sets both the app under test and the seed
 script; `--python` (or `<repo>/.venv/bin/python`, then
-`$OPENSRM_REPO/.venv/bin/python`) is the interpreter that imports it.
+`$ONESRM_REPO/.venv/bin/python`) is the interpreter that imports it.
 Playwright chromium lives at `/opt/data/cache/scratch/pw-browsers`
 (`playwright install chromium` if missing) — or wherever
 `$PLAYWRIGHT_BROWSERS_PATH` already points.

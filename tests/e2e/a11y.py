@@ -29,7 +29,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 AXE_CANDIDATES = [
     os.path.join(REPO, "app", "static", "vendor", "axe.min.js"),
     os.path.join(REPO, "web", "node_modules", "axe-core", "axe.min.js"),
-    "/opt/data/opensrm-repo/web/node_modules/axe-core/axe.min.js",
+    "/opt/data/onesrm-repo/web/node_modules/axe-core/axe.min.js",
 ]
 
 ROUTES = [

@@ -9,7 +9,7 @@
 - Worktree `/opt/data/cache/scratch/obs-recovery-probes/wt`, branch
   `feat/obs-recovery-probes`, created with `git worktree add -b ... origin/dev`
   (not `wt.sh`, which branches from `main`). `git status` at start: clean.
-- No `.venv` in the worktree; `VENV=/opt/data/opensrm-repo/.venv` for gates.
+- No `.venv` in the worktree; `VENV=/opt/data/onesrm-repo/.venv` for gates.
 - Existing assets read before editing: `ops/observability/prometheus/rules/onesrm.yml`
   (11 rules, 5 groups), `onesrm.test.yml` (each rule proven both ways),
   `alertmanager/alertmanager.yml` (single `ntfy` receiver, `send_resolved: false`,
