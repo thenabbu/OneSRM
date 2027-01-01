@@ -9,7 +9,7 @@ cd "$ROOT" || exit 2
 FETCH=1
 [ "${1:-}" = "--no-fetch" ] && FETCH=0
 PY=python3
-[ -x /opt/data/opensrm-repo/.venv/bin/python ] && PY=/opt/data/opensrm-repo/.venv/bin/python
+[ -x /opt/data/onesrm-repo/.venv/bin/python ] && PY=/opt/data/onesrm-repo/.venv/bin/python
 
 PASS_N=0 FAIL_N=0
 res() { # res PASS|FAIL <name> <detail>

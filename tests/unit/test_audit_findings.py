@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_audit_findings — verify every audit finding's fix is present at HEAD (repo /opt/data/opensrm-repo).
+"""test_audit_findings — verify every audit finding's fix is present at HEAD (repo /opt/data/onesrm-repo).
 Static signature checks only; behavioral checks (fresh-DB boot, SW DUT, XSS DUT, prod smoke) are run separately."""
 import re, subprocess, sys, pathlib
 R = pathlib.Path(__file__).resolve().parents[2]

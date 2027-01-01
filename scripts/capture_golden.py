@@ -4,9 +4,9 @@
 REVISION-INDEPENDENT: --repo <path> says which checkout/worktree to capture; it
 drives BOTH the app under test and the seed script, so a detached worktree at an
 old SHA can be captured while HEAD stays elsewhere. Precedence:
-    --repo  >  $OPENSRM_REPO  >  /opt/data/opensrm-repo
+    --repo  >  $ONESRM_REPO  >  /opt/data/onesrm-repo
 The interpreter that imports the app comes from --python, else
-<repo>/.venv/bin/python, else $OPENSRM_REPO/.venv/bin/python (a worktree usually
+<repo>/.venv/bin/python, else $ONESRM_REPO/.venv/bin/python (a worktree usually
 has no venv of its own). The resolved SHA is printed and recorded in
 metrics.json, so a capture can never be mistaken for a different revision.
 
@@ -108,9 +108,9 @@ if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ and Path(_LAB_PW).exists():
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = _LAB_PW
 
 # Both are re-bound by --repo/--python in main(); these are the fallbacks.
-CANONICAL = Path(os.environ.get("OPENSRM_REPO", "/opt/data/opensrm-repo"))
+CANONICAL = Path(os.environ.get("ONESRM_REPO", "/opt/data/onesrm-repo"))
 REPO = CANONICAL
-PY = Path("/opt/data/opensrm-repo/.venv/bin/python")
+PY = Path("/opt/data/onesrm-repo/.venv/bin/python")
 DATA_DIR = "/tmp/osrm-premig"
 NETID = "zz9999"
 METRICS_SECRET = "onesrm-capture-baseline"   # fixed constant, never rotated
@@ -964,7 +964,7 @@ check).
 ```
 bash scripts/capture_golden.sh /tmp/golden-check            # HEAD of this checkout
 python scripts/capture_golden.py --repo ../wt-v2 --out /tmp/v2 \\
-    --python /opt/data/opensrm-repo/.venv/bin/python         # an explicit worktree
+    --python /opt/data/onesrm-repo/.venv/bin/python         # an explicit worktree
 diff -r tests/golden/v3 /tmp/golden-check      # expect: no output but metrics revision
 ```
 
@@ -973,9 +973,9 @@ Wipes the target dir, seeds a clean
 `zz9999` only), injects the fabricated scope blob, boots gunicorn on
 127.0.0.1 (port 18185 if free, else auto-increment), captures, and
 shuts the server down. Read-only on the repo; nothing is committed.
-`--repo` (or `$OPENSRM_REPO`) sets both the app under test and the seed
+`--repo` (or `$ONESRM_REPO`) sets both the app under test and the seed
 script; `--python` (or `<repo>/.venv/bin/python`, then
-`$OPENSRM_REPO/.venv/bin/python`) is the interpreter that imports it.
+`$ONESRM_REPO/.venv/bin/python`) is the interpreter that imports it.
 Playwright chromium lives at `/opt/data/cache/scratch/pw-browsers`
 (`playwright install chromium` if missing) — or wherever
 `$PLAYWRIGHT_BROWSERS_PATH` already points.
@@ -1217,11 +1217,11 @@ def resolve_python(explicit) -> Path:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deterministic golden capture of one OneSRM revision.")
     ap.add_argument("--repo", default=str(CANONICAL),
-                    help="checkout/worktree to capture (default: $OPENSRM_REPO, else "
-                         "/opt/data/opensrm-repo). Drives the app AND the seed script.")
+                    help="checkout/worktree to capture (default: $ONESRM_REPO, else "
+                         "/opt/data/onesrm-repo). Drives the app AND the seed script.")
     ap.add_argument("--python", default=None,
                     help="interpreter that imports the app (default: <repo>/.venv/bin/python, "
-                         "then $OPENSRM_REPO/.venv/bin/python)")
+                         "then $ONESRM_REPO/.venv/bin/python)")
     ap.add_argument("--out", default=None,
                     help="capture destination (default: tests/golden/v3 for a plain "
                          "capture, a throwaway dir for --check). An explicit --out "
