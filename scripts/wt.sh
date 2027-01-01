@@ -56,6 +56,18 @@ fi
 HOOK
   chmod +x "$hk/pre-commit"
 
+  cat > "$hk/pre-push" <<'HOOK'
+#!/usr/bin/env bash
+# Installed by scripts/wt.sh; this worktree's core.hooksPath hides .githooks,
+# so run the repository author guard through the worktree root.
+top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+if [ -n "$top" ] && [ -x "$top/.githooks/pre-push" ]; then
+  exec "$top/.githooks/pre-push" "$@"
+fi
+exit 0
+HOOK
+  chmod +x "$hk/pre-push"
+
   # Commit email: per-worktree too, same config file.
   git -C "$wt" config --worktree user.email "128571614+thenabbu@users.noreply.github.com"
   printf '%s' "$hk" > "$wt/.hookdir"
